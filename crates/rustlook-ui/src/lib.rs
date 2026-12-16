@@ -153,8 +153,9 @@ pub fn run() {
             std::process::exit(2);
         }
     };
-    let (config, config_problem) = match AppPaths::detect() {
-        Some(paths) => Config::load_or_default(&paths.config_file()),
+    let config_path = AppPaths::detect().map(|paths| paths.config_file());
+    let (config, config_problem) = match &config_path {
+        Some(path) => Config::load_or_default(path),
         None => (Config::default(), None),
     };
     if let Some(problem) = config_problem {
@@ -191,6 +192,10 @@ pub fn run() {
                 if let Some(session) = backend.session {
                     state = state.with_session(session);
                     state.start_polling(cx);
+                    // The settings of the demo mailbox are not worth keeping.
+                    if let Some(path) = config_path {
+                        state = state.with_config_path(path);
+                    }
                 }
                 state.load_cache(cx);
                 state.sync(cx);

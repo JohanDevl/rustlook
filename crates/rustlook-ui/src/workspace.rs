@@ -656,6 +656,7 @@ impl Workspace {
                 }
             }
             "show_images" => self.state.update(cx, |state, cx| state.show_images(cx)),
+            "trust_sender" => self.state.update(cx, |state, cx| state.trust_sender(cx)),
             "go_inbox" => self.go_to(FolderKind::Inbox, window, cx),
             "go_sent" => self.go_to(FolderKind::Sent, window, cx),
             "go_drafts" => self.go_to(FolderKind::Drafts, window, cx),
@@ -1164,6 +1165,15 @@ impl Workspace {
                                 .on_click(cx.listener(|this, _, _, cx| {
                                     this.state.update(cx, |state, cx| state.show_images(cx));
                                 })),
+                        )
+                        .child(
+                            Button::new("trust-sender")
+                                .ghost()
+                                .xsmall()
+                                .label(t(Text::AlwaysShowFrom))
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.state.update(cx, |state, cx| state.trust_sender(cx));
+                                })),
                         ),
                 )
             })
@@ -1421,6 +1431,7 @@ impl Render for Workspace {
             FocusMessages => "focus_messages",
             FocusReader => "focus_reader",
             ShowImages => "show_images",
+            TrustSender => "trust_sender",
             OpenInOutlook => "open_in_outlook",
             ToggleTheme => "toggle_theme",
             Quit => "quit",

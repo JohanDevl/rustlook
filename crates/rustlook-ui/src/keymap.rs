@@ -40,6 +40,7 @@ actions!(
         FocusMessages,
         FocusReader,
         ShowImages,
+        TrustSender,
         OpenInOutlook,
         ToggleTheme,
         ScrollDown,
@@ -175,6 +176,7 @@ pub const COMMANDS: &[Command] = &[
         everywhere
     ),
     command!("show_images", ShowImages, ShowImages, ["i"]),
+    command!("trust_sender", AlwaysShowFrom, TrustSender, ["shift-i"]),
     command!("open_in_outlook", OpenInOutlook, OpenInOutlook, ["o"]),
     command!("toggle_theme", ToggleTheme, ToggleTheme, []),
     command!("quit", Quit, Quit, ["secondary-q"], everywhere),

@@ -6,6 +6,7 @@
 
 use std::collections::HashSet;
 use std::future::Future;
+use std::path::PathBuf;
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
@@ -115,6 +116,8 @@ pub struct AppState {
     /// Whether the session answered the last time it was used.
     connected: bool,
     config: Config,
+    /// Where the settings are written when the user changes one from the window.
+    config_path: Option<PathBuf>,
     /// Whether this is the in-memory demo mailbox.
     pub demo: bool,
     pub account: Option<Account>,
@@ -171,6 +174,7 @@ impl AppState {
             session: None,
             connected: false,
             config,
+            config_path: None,
             demo,
             account: None,
             folders: Vec::new(),
@@ -194,6 +198,12 @@ impl AppState {
     /// With a connection to open before the first sync, and to sign in to when asked.
     pub fn with_session(mut self, session: Arc<dyn Session>) -> Self {
         self.session = Some(session);
+        self
+    }
+
+    /// With the file the settings changed from the window are saved to.
+    pub fn with_config_path(mut self, path: PathBuf) -> Self {
+        self.config_path = Some(path);
         self
     }
 
@@ -757,6 +767,26 @@ impl AppState {
             opened.body = ready_body(document.clone(), true, &terms);
             cx.notify();
         }
+    }
+
+    /// Shows the remote pictures of the open message, and of every message of its sender
+    /// from now on. The sender joins the trusted senders of the settings.
+    pub fn trust_sender(&mut self, cx: &mut Context<Self>) {
+        let Some(address) = self
+            .opened
+            .as_ref()
+            .map(|opened| opened.message.sender.address.clone())
+        else {
+            return;
+        };
+        if self.config.trust_sender(&address)
+            && let Some(path) = &self.config_path
+            && let Err(error) = self.config.save(path)
+        {
+            // The sender is trusted until the app closes all the same.
+            tracing::warn!(%error, "the settings could not be saved");
+        }
+        self.show_images(cx);
     }
 
     // -----------------------------------------------------------------------------------

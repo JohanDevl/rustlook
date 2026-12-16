@@ -36,6 +36,8 @@ struct Mailbox {
     signed_out: bool,
     /// Nothing may be changed in the mailbox.
     read_only: bool,
+    /// Where the settings changed from the window are saved.
+    config_path: Option<std::path::PathBuf>,
 }
 
 struct App {
@@ -74,6 +76,9 @@ impl App {
             let mut state = AppState::new(engine, config, true);
             if with_session {
                 state = state.with_session(session);
+            }
+            if let Some(path) = mailbox.config_path {
+                state = state.with_config_path(path);
             }
             state.load_cache(cx);
             state.sync(cx);
@@ -441,6 +446,37 @@ fn a_trusted_sender_shows_its_pictures_at_once(cx: &mut TestAppContext) {
         other => panic!("the body is {other:?}"),
     });
     assert!(html.contains("cdn.example.net/hero.jpg"), "{html}");
+}
+
+#[gpui_kit::test]
+fn shift_i_trusts_the_sender_for_good(cx: &mut TestAppContext) {
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("config.toml");
+    let mailbox = Mailbox {
+        config_path: Some(path.clone()),
+        ..Mailbox::default()
+    };
+    let app = App::start_on(cx, Config::default(), mailbox);
+    app.press(cx, &["j", "j", "j"]);
+    let shown = |state: &AppState| match &state.opened.as_ref().unwrap().body {
+        Body::Ready { blocked_images, .. } => *blocked_images == 0,
+        other => panic!("the body is {other:?}"),
+    };
+    assert!(!app.read(cx, shown));
+    app.press(cx, &["shift-i"]);
+    assert!(app.read(cx, shown));
+    assert!(app.read(cx, |state| {
+        state
+            .config()
+            .is_trusted_sender("example.weekly@example.com")
+    }));
+
+    // The pictures of this sender show without asking from now on, also after a restart.
+    app.press(cx, &["k", "j"]);
+    assert!(app.read(cx, shown));
+    let saved = Config::load(&path).unwrap();
+    assert!(saved.is_trusted_sender("Example.Weekly@example.com"));
+    assert!(!saved.is_trusted_sender("someone.else@example.com"));
 }
 
 #[gpui_kit::test]
