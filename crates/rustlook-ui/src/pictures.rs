@@ -88,7 +88,9 @@ impl PictureClient {
     fn build(allow_local: bool) -> Self {
         let agent = ureq::Agent::config_builder()
             .timeout_global(Some(TIMEOUT))
-            .max_redirects(MAX_REDIRECTS)
+            // Redirects are followed by `fetch`, one checked hop at a time.
+            .max_redirects(0)
+            .max_redirects_will_error(false)
             .user_agent(USER_AGENT)
             // A missing picture is an answer like another, not an error to log.
             .http_status_as_error(false)
@@ -114,24 +116,66 @@ impl Default for PictureClient {
     }
 }
 
-fn fetch(agent: &ureq::Agent, url: &str) -> anyhow::Result<Response<AsyncBody>> {
-    let mut answer = agent.get(url).call()?;
-    let status = answer.status().as_u16();
-    let content_type = answer
-        .headers()
-        .get("content-type")
-        .and_then(|value| value.to_str().ok())
-        .map(str::to_owned);
-    let bytes = answer
-        .body_mut()
-        .with_config()
-        .limit(MAX_BYTES)
-        .read_to_vec()?;
-    let mut response = Response::builder().status(status);
-    if let Some(content_type) = content_type {
-        response = response.header("content-type", content_type);
+/// Whether the name in `url` leads to this computer or to the local network once resolved.
+/// A name that does not resolve is left for the request to fail on.
+fn resolves_locally(url: &Url) -> bool {
+    use std::net::ToSocketAddrs;
+    let (Some(host), Some(port)) = (url.host_str(), url.port_or_known_default()) else {
+        return false;
+    };
+    let host = host.trim_start_matches('[').trim_end_matches(']');
+    (host, port)
+        .to_socket_addrs()
+        .is_ok_and(|mut addresses| addresses.any(|address| is_local_address(address.ip())))
+}
+
+/// Why the real client does not go to `url`, or `None` when it may.
+fn outside_only(url: &Url) -> Option<&'static str> {
+    refusal(url.as_str(), false).or_else(|| {
+        resolves_locally(url).then_some("pictures are not fetched from the local network")
+    })
+}
+
+/// Fetches `url`, following redirects by hand so that `check` sees each hop like the first:
+/// a picture on the web must not be a detour to the local network.
+fn fetch(
+    agent: &ureq::Agent,
+    url: &str,
+    check: &dyn Fn(&Url) -> Option<&'static str>,
+) -> anyhow::Result<Response<AsyncBody>> {
+    let mut url = Url::parse(url)?;
+    for _ in 0..=MAX_REDIRECTS {
+        if let Some(reason) = check(&url) {
+            anyhow::bail!(reason);
+        }
+        let mut answer = agent.get(url.as_str()).call()?;
+        let status = answer.status();
+        let header = |name: &str| {
+            answer
+                .headers()
+                .get(name)
+                .and_then(|value| value.to_str().ok())
+                .map(str::to_owned)
+        };
+        if status.is_redirection()
+            && let Some(location) = header("location")
+        {
+            url = url.join(&location)?;
+            continue;
+        }
+        let content_type = header("content-type");
+        let bytes = answer
+            .body_mut()
+            .with_config()
+            .limit(MAX_BYTES)
+            .read_to_vec()?;
+        let mut response = Response::builder().status(status.as_u16());
+        if let Some(content_type) = content_type {
+            response = response.header("content-type", content_type);
+        }
+        return Ok(response.body(AsyncBody::from(bytes))?);
     }
-    Ok(response.body(AsyncBody::from(bytes))?)
+    anyhow::bail!("too many redirects")
 }
 
 impl HttpClient for PictureClient {
@@ -155,8 +199,15 @@ impl HttpClient for PictureClient {
             return Box::pin(async move { Err(anyhow::anyhow!(reason)) });
         }
         let agent = self.agent.clone();
+        let allow_local = self.allow_local;
         // The request blocks: it runs on the threads the engine runtime keeps for that.
-        let fetching = crate::state::runtime().spawn_blocking(move || fetch(&agent, &url));
+        let fetching = crate::state::runtime().spawn_blocking(move || {
+            if allow_local {
+                fetch(&agent, &url, &|url| refusal(url.as_str(), true))
+            } else {
+                fetch(&agent, &url, &outside_only)
+            }
+        });
         Box::pin(async move { fetching.await? })
     }
 }
@@ -288,6 +339,56 @@ mod tests {
         // The real client never talks to this computer.
         let error = get(&PictureClient::new(), "http://127.0.0.1:9/a.png").unwrap_err();
         assert!(error.to_string().contains("local network"), "{error}");
+    }
+
+    #[test]
+    fn a_redirect_is_followed_but_never_into_the_local_network() {
+        // A picture that moved: the client follows.
+        let body = b"moved picture".to_vec();
+        let mut answer = format!(
+            "HTTP/1.1 200 OK\r\nContent-Type: image/gif\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+            body.len()
+        )
+        .into_bytes();
+        answer.extend_from_slice(&body);
+        let (target, target_server) = serve_once(answer);
+        let (url, server) = serve_once(
+            format!("HTTP/1.1 302 Found\r\nLocation: {target}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+                .into_bytes(),
+        );
+        let (status, content_type, bytes) = get(&PictureClient::for_tests(), &url).unwrap();
+        assert_eq!((status, content_type.as_deref()), (200, Some("image/gif")));
+        assert_eq!(bytes, body);
+        server.join().unwrap();
+        target_server.join().unwrap();
+
+        // A redirect is checked like the first URL. Here the first hop is let through, as a
+        // server on the web would be, and the rule of the real client judges the second.
+        let (url, server) = serve_once(
+            b"HTTP/1.1 302 Found\r\nLocation: http://127.0.0.1:9/secret\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                .to_vec(),
+        );
+        let first = Url::parse(&url).unwrap();
+        let agent = PictureClient::new().agent;
+        let error = fetch(&agent, &url, &|hop| {
+            if *hop == first {
+                None
+            } else {
+                outside_only(hop)
+            }
+        })
+        .err()
+        .expect("the detour is refused");
+        assert!(error.to_string().contains("local network"), "{error}");
+        server.join().unwrap();
+
+        // A name that resolves to this computer is refused too.
+        assert!(resolves_locally(
+            &Url::parse("http://localhost:1/x").unwrap()
+        ));
+        assert!(!resolves_locally(
+            &Url::parse("http://93.184.216.34/x").unwrap()
+        ));
     }
 
     #[test]
