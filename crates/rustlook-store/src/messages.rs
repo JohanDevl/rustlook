@@ -300,13 +300,13 @@ impl Store {
         Ok(keys)
     }
 
-    /// The server ids of the cached messages of the folder received at or after `since`
-    /// (all of them without `since`). Messages without a date are always included.
+    /// The server ids of the cached messages of the folder received at or after `since`.
+    /// Without `since`, all of them, including the messages that have no date.
     pub fn remote_ids_since(&self, folder_id: i64, since: Option<i64>) -> Result<Vec<String>> {
         let connection = self.lock()?;
         let mut statement = connection.prepare_cached(
             "SELECT remote_id FROM messages
-             WHERE folder_id = ?1 AND (?2 IS NULL OR received_at IS NULL OR received_at >= ?2)",
+             WHERE folder_id = ?1 AND (?2 IS NULL OR received_at >= ?2)",
         )?;
         let ids = statement
             .query_map(params![folder_id, since], |row| row.get(0))?

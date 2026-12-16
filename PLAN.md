@@ -7,16 +7,20 @@ Suivi des jalons, des décisions et des problèmes ouverts. Mis à jour à chaqu
 | Jalon | Contenu | Statut |
 |---|---|---|
 | **M0** | Dépôt, étude de rusty-teams, squelette du workspace, CI | **Terminé** (2026-12-16) : dépôt privé créé, CI verte sur Linux, Windows et macOS |
-| **M1** | Bridge : moteur web, connexion, détection de session, `rustlook-dev whoami` | En cours : moteurs validés en CI sur les 3 OS (`engine-check` : WebView2 sous Windows, Chrome sous Linux et macOS) ; `whoami` attend une première connexion réelle |
-| **M1.5** | Découverte et documentation des endpoints d'Outlook Web, fixtures anonymisées | À faire |
-| **M2** | Sync des dossiers et des messages vers SQLite | À faire |
-| **M3** | UI de lecture GPUI, au clavier | À faire |
-| **M4** | Recherche locale (FTS5) et serveur | À faire |
+| **M1** | Bridge : moteur web, connexion, détection de session, `rustlook-dev whoami` | En cours : moteurs validés en CI sur les 3 OS (`engine-check` : WebView2 sous Windows, Chrome sous Linux et macOS) ; `whoami` **attend une première connexion réelle** |
+| **M1.5** | Découverte et documentation des endpoints d'Outlook Web, fixtures anonymisées | Outil `discover` prêt ; **attend la connexion** |
+| **M2** | Sync des dossiers et des messages vers SQLite | Avancé sans attendre : schéma, moteur de sync et actions testés sur une boîte en mémoire ; reste à brancher Outlook Web et l'essai réel |
+| **M3** | UI de lecture GPUI, au clavier | Rendu HTML (cœur) fait et testé ; interface à faire |
+| **M4** | Recherche locale (FTS5) et serveur | Recherche locale avec opérateurs faite et testée ; reste l'interface et la recherche serveur |
 | **M5** | Rédaction : nouveau message, réponses, transfert, brouillons, pièces jointes | À faire |
 | M6 | Temps réel et notifications (bonus) | À faire |
 | M7 | Calendrier en lecture seule (bonus) | À faire |
 | M8 | Serveur MCP (bonus) | À faire |
 | M9 | Packaging et finitions (bonus) | À faire |
+
+M1 est bloqué tant que personne ne s'est connecté dans la fenêtre de Rustlook. En attendant,
+le travail porte sur tout ce qui ne dépend pas d'Outlook Web. Rien de ce travail d'avance
+n'a touché une vraie boîte.
 
 ## Ce qui existe
 
@@ -38,11 +42,29 @@ Suivi des jalons, des décisions et des problèmes ouverts. Mis à jour à chaqu
     affichage et masquage de la fenêtre ; trait `Bridge` et `MockBridge` pour les tests ;
   - refus de toute URL hors d'Outlook Web et des domaines Microsoft qu'il utilise ;
   - filtre de redaction des secrets.
-- `rustlook-store` : ouverture SQLite en WAL, migrations versionnées par `user_version`
-  (testées sur base vide, sur chaque version précédente et sur une base trop récente),
-  vérification que le SQLite embarqué fournit FTS5 avec `unicode61 remove_diacritics 2`.
-- `rustlook-core` : dossiers de l'application par OS, journalisation `tracing` qui passe
-  chaque ligne dans le filtre de redaction.
+- `rustlook-store` :
+  - SQLite en WAL, migrations versionnées par `user_version` (testées sur base vide, sur
+    chaque version précédente et sur une base trop récente) ;
+  - schéma : `accounts`, `folders`, `messages`, `attachments`, `outbox`, `messages_fts`
+    (FTS5, `unicode61 remove_diacritics 2`) ;
+  - recherche locale : mots par préfixe, sans accents ni casse, opérateurs `from:`, `to:`,
+    `subject:`, `has:attachment`, `is:unread`, `is:read`, `is:flagged`, `before:`, `after:`,
+    surlignage des correspondances ;
+  - actions locales (lu, drapeau, déplacement, suppression) qui tiennent les compteurs des
+    dossiers à jour ; purge des corps anciens.
+- `rustlook-core` :
+  - `html` : nettoyage (ammonia) puis conversion en arbre d'éléments natifs (paragraphes,
+    titres, listes, citations, préformaté, tableaux de données, images) ; images distantes
+    jamais chargées ici, pixels de suivi retirés ; sept mails types avec arbre attendu ;
+  - `source::MailSource` : ce que la sync attend d'une boîte ; `demo::DemoSource` : boîte
+    en mémoire pour les tests et le futur mode `--demo` ;
+  - `engine::MailEngine` : première sync, sync incrémentale, corps à la demande,
+    préchargement, purge ;
+  - `actions` : actions optimistes avec outbox, rejeu dans l'ordre, attente hors ligne ou
+    session expirée, annulation locale si le serveur refuse ;
+  - `config` : `config.toml` (thème, langue, navigateur, sync, notifications, expéditeurs
+    de confiance, MCP, raccourcis) ;
+  - dossiers de l'application par OS, journalisation avec redaction.
 - `rustlook-ui` : fenêtre GPUI vide, pour prouver que la pile graphique compile et s'ouvre.
 - `rustlook-dev` :
   - `paths` : dossiers utilisés ;
@@ -91,6 +113,18 @@ travail locales, non versionnées.
 10. **Le journal de découverte ne contient que des formes** : noms de clés et types. Les
     valeurs ne touchent jamais le disque, sauf quelques constantes de protocole (`__type`,
     `Action`, `BaseShape`…).
+11. **Rendu des mails : arbre d'éléments natifs**, pas de WebView ni de moteur HTML embarqué.
+    Le HTML est nettoyé puis réduit à quelques éléments que GPUI dessine. Limites : pas de
+    couleurs ni de polices du mail, colonnes linéarisées. Repli prévu : « Ouvrir dans
+    Outlook Web ».
+12. **Sync** : N derniers messages à la première sync, puis page par page jusqu'à une page
+    sans nouveauté ; seuls la boîte de réception et les dossiers dont les compteurs ont
+    bougé sont relus. Un vrai delta sera utilisé si Outlook Web en offre un.
+13. **Actions optimistes par outbox** : effet immédiat dans le cache, rejeu dans l'ordre,
+    attente sans perte hors ligne ou session expirée, annulation locale en cas de refus.
+    Pas de sync tant que des actions attendent.
+14. **Cœur indépendant d'Outlook Web** : `rustlook-core` ne connaît que le trait
+    `MailSource`. Une boîte en mémoire (`DemoSource`) sert aux tests et au mode démo.
 
 ## Problèmes ouverts
 
@@ -113,9 +147,17 @@ travail locales, non versionnées.
 
 ## Prochaine étape
 
-1. Première connexion réelle (action de l'utilisateur), puis `rustlook-dev discover` pour
-   voir comment Outlook Web authentifie ses appels et quel appel donne le nom et l'adresse.
-2. Écrire `owa::whoami` et la sonde de session, puis `rustlook-dev whoami`.
-3. Vérifier `whoami` sur Windows et Linux.
-4. M1.5 : compléter la découverte (dossiers, liste, lecture, recherche, brouillon, envoi,
-   déplacement, marquage) et écrire les fixtures anonymisées.
+Dès que la connexion est faite (action de l'utilisateur) :
+
+1. `rustlook-dev discover` pour voir comment Outlook Web authentifie ses appels et quel
+   appel donne le nom et l'adresse ; écrire `owa::whoami`, la sonde de session et
+   `rustlook-dev whoami` ; vérifier sur Windows et Linux.
+2. M1.5 : documenter les endpoints (dossiers, liste, lecture, recherche, brouillon, envoi,
+   déplacement, marquage), écrire les fixtures anonymisées, puis l'implémentation de
+   `MailSource` qui passe par le bridge.
+
+Sans attendre :
+
+3. M3 : interface GPUI à trois panneaux sur le mode démo (dossiers, liste virtualisée,
+   lecture), navigation au clavier, palette de commandes.
+4. M4 : champ de recherche branché sur la recherche locale.

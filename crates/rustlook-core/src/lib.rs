@@ -5,10 +5,14 @@
 //! `mcp -> core`.
 #![forbid(unsafe_code)]
 
+pub mod actions;
 pub mod config;
+pub mod demo;
+pub mod engine;
 pub mod html;
 pub mod logging;
 pub mod paths;
+pub mod source;
 
 pub use rustlook_bridge as bridge;
 pub use rustlook_store as store;

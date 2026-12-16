@@ -1,0 +1,318 @@
+//! The mail engine: keeps the cache in step with the mailbox.
+//!
+//! - First sync: the folders, then the latest messages of the inbox, then the other folders.
+//! - Later syncs: only the folders whose counters moved (and always the inbox), stopping at
+//!   the first page that brings nothing new.
+//! - Bodies are fetched when a message is opened, then cached.
+//!
+//! The local actions (mark read, move, delete...) are in [`crate::actions`].
+
+use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
+
+use rustlook_store::{Account, Folder, FolderKind, MessageBody, NewMessage, Store, StoreError};
+
+use crate::config;
+use crate::html::{Document, sanitize};
+use crate::source::{BodyContent, MailSource, SourceError};
+
+#[derive(Debug, thiserror::Error)]
+pub enum EngineError {
+    #[error(transparent)]
+    Source(#[from] SourceError),
+    #[error(transparent)]
+    Store(#[from] StoreError),
+    /// Local actions could not be sent yet. Syncing now would bring back the old state of
+    /// the messages they changed, so the sync waits for them.
+    #[error("{0} local actions are still waiting for the server")]
+    ActionsPending(i64),
+    #[error("message {0} is not in the cache")]
+    UnknownMessage(i64),
+    #[error("folder {0} is not in the cache")]
+    UnknownFolder(i64),
+    #[error("the mailbox has no {0} folder")]
+    NoSuchFolder(&'static str),
+    #[error("the messages belong to different accounts")]
+    MixedAccounts,
+}
+
+pub type EngineResult<T> = Result<T, EngineError>;
+
+/// How much the sync fetches.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SyncOptions {
+    /// Messages of the inbox fetched by the first sync.
+    pub initial_inbox_messages: usize,
+    /// Messages of every other folder fetched by the first sync.
+    pub initial_folder_messages: usize,
+    /// Messages asked from the server per call.
+    pub page_size: usize,
+}
+
+impl Default for SyncOptions {
+    fn default() -> Self {
+        SyncOptions::from(&config::Sync::default())
+    }
+}
+
+impl From<&config::Sync> for SyncOptions {
+    fn from(sync: &config::Sync) -> Self {
+        SyncOptions {
+            initial_inbox_messages: sync.initial_inbox_messages,
+            initial_folder_messages: sync.initial_folder_messages,
+            page_size: 50,
+        }
+    }
+}
+
+/// What the sync of one folder changed in the cache.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct FolderReport {
+    pub inserted: usize,
+    pub updated: usize,
+    pub removed: usize,
+    /// Calls made to the server.
+    pub pages: usize,
+}
+
+/// What a whole sync changed in the cache.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct SyncReport {
+    /// Folders whose messages were looked at.
+    pub folders_synced: usize,
+    pub inserted: usize,
+    pub updated: usize,
+    pub removed: usize,
+}
+
+impl SyncReport {
+    fn add(&mut self, folder: FolderReport) {
+        self.folders_synced += 1;
+        self.inserted += folder.inserted;
+        self.updated += folder.updated;
+        self.removed += folder.removed;
+    }
+
+    pub fn changed_anything(&self) -> bool {
+        self.inserted + self.updated + self.removed > 0
+    }
+}
+
+/// Now, in Unix milliseconds.
+pub(crate) fn now_millis() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|elapsed| elapsed.as_millis() as i64)
+        .unwrap_or_default()
+}
+
+/// The cache and the mailbox it mirrors.
+#[derive(Clone)]
+pub struct MailEngine {
+    pub(crate) store: Arc<Store>,
+    pub(crate) source: Arc<dyn MailSource>,
+    options: SyncOptions,
+}
+
+impl MailEngine {
+    pub fn new(store: Arc<Store>, source: Arc<dyn MailSource>, options: SyncOptions) -> Self {
+        MailEngine {
+            store,
+            source,
+            options,
+        }
+    }
+
+    pub fn store(&self) -> &Arc<Store> {
+        &self.store
+    }
+
+    /// Asks the mailbox who it belongs to and records the account as signed in.
+    pub async fn identify(&self) -> EngineResult<Account> {
+        let mailbox = self.source.mailbox().await?;
+        let account = self
+            .store
+            .upsert_account(&mailbox.address, &mailbox.display_name)?;
+        self.store.set_session_state(account.id, "signed_in")?;
+        Ok(Account {
+            session_state: "signed_in".to_owned(),
+            ..account
+        })
+    }
+
+    /// Makes the cached folders match the mailbox.
+    pub async fn sync_folders(&self, account_id: i64) -> EngineResult<Vec<Folder>> {
+        let folders = self.source.folders().await?;
+        Ok(self.store.replace_folders(account_id, &folders)?)
+    }
+
+    /// Syncs the messages of one folder. The first time, the latest ones up to the configured
+    /// number; afterwards, page by page until a page brings nothing new.
+    pub async fn sync_folder(&self, folder_id: i64) -> EngineResult<FolderReport> {
+        let folder = self
+            .store
+            .folder(folder_id)?
+            .ok_or(EngineError::UnknownFolder(folder_id))?;
+        let first = folder.synced_at.is_none();
+        let target = match (first, folder.kind) {
+            (false, _) => usize::MAX,
+            (true, FolderKind::Inbox) => self.options.initial_inbox_messages,
+            (true, _) => self.options.initial_folder_messages,
+        };
+        let cached: HashMap<String, Option<String>> =
+            self.store.remote_keys(folder.id)?.into_iter().collect();
+        let mut report = FolderReport::default();
+        let mut seen: HashSet<String> = HashSet::new();
+        let mut oldest_seen: Option<i64> = None;
+        let mut reached_end = false;
+        let mut offset = 0;
+        while offset < target {
+            let limit = self.options.page_size.min(target - offset).max(1);
+            let page = self
+                .source
+                .messages(&folder.remote_id, offset, limit)
+                .await?;
+            report.pages += 1;
+            let count = page.messages.len();
+            let changed: Vec<NewMessage> = page
+                .messages
+                .iter()
+                .filter(|message| match cached.get(&message.remote_id) {
+                    // Without a change key there is no telling: write it again.
+                    Some(key) => key.is_none() || *key != message.change_key,
+                    None => true,
+                })
+                .cloned()
+                .collect();
+            let stats = self.store.upsert_messages(folder.id, &changed)?;
+            report.inserted += stats.inserted;
+            report.updated += stats.updated;
+            for message in &page.messages {
+                if let Some(received) = message.received_at {
+                    oldest_seen = Some(oldest_seen.map_or(received, |oldest| oldest.min(received)));
+                }
+                seen.insert(message.remote_id.clone());
+            }
+            offset += count;
+            if count < limit {
+                reached_end = true;
+                break;
+            }
+            if !first && changed.is_empty() {
+                break;
+            }
+        }
+        // What the cache has in the window the server just listed, but the server did not
+        // list, is gone: deleted or moved elsewhere. Messages that share the timestamp of the
+        // oldest one listed may sit on the next page, so they are left alone.
+        let window = match (reached_end, oldest_seen) {
+            (true, _) => Some(None),
+            (false, Some(oldest)) => Some(Some(oldest + 1)),
+            (false, None) => None,
+        };
+        if let Some(since) = window {
+            let gone: Vec<String> = self
+                .store
+                .remote_ids_since(folder.id, since)?
+                .into_iter()
+                .filter(|remote_id| !seen.contains(remote_id))
+                .collect();
+            report.removed = self.store.forget_remote_ids(folder.account_id, &gone)?;
+        }
+        self.store.set_folder_sync(folder.id, None, now_millis())?;
+        Ok(report)
+    }
+
+    /// Sends the pending actions, then syncs the folders and the messages of those that need
+    /// it: the inbox first, then the folders never synced or whose counters moved.
+    pub async fn sync(&self, account_id: i64) -> EngineResult<SyncReport> {
+        self.sync_where(account_id, |_| true).await
+    }
+
+    /// Like [`MailEngine::sync`] for the inbox alone: what the poller runs most often.
+    pub async fn sync_inbox(&self, account_id: i64) -> EngineResult<SyncReport> {
+        self.sync_where(account_id, |folder| folder.kind == FolderKind::Inbox)
+            .await
+    }
+
+    async fn sync_where(
+        &self,
+        account_id: i64,
+        wanted: impl Fn(&Folder) -> bool,
+    ) -> EngineResult<SyncReport> {
+        let flushed = self.flush_outbox(account_id).await?;
+        if flushed.waiting > 0 {
+            return Err(EngineError::ActionsPending(flushed.waiting));
+        }
+        let before: HashMap<String, (i64, i64)> = self
+            .store
+            .folders(account_id)?
+            .into_iter()
+            .map(|folder| (folder.remote_id, (folder.total_count, folder.unread_count)))
+            .collect();
+        let mut folders = self.sync_folders(account_id).await?;
+        folders.sort_by_key(|folder| folder.kind != FolderKind::Inbox);
+        let mut report = SyncReport::default();
+        for folder in folders.iter().filter(|folder| wanted(folder)) {
+            let moved =
+                before.get(&folder.remote_id) != Some(&(folder.total_count, folder.unread_count));
+            if folder.kind == FolderKind::Inbox || folder.synced_at.is_none() || moved {
+                report.add(self.sync_folder(folder.id).await?);
+            }
+        }
+        Ok(report)
+    }
+
+    /// The body of a message: from the cache, else fetched, sanitized and cached.
+    pub async fn body(&self, message_id: i64) -> EngineResult<MessageBody> {
+        if let Some(body) = self.store.body(message_id)? {
+            return Ok(body);
+        }
+        let message = self
+            .store
+            .message(message_id)?
+            .ok_or(EngineError::UnknownMessage(message_id))?;
+        let fetched = self.source.body(&message.remote_id).await?;
+        let html = match fetched.content {
+            BodyContent::Html(html) => sanitize(&html),
+            BodyContent::Text(text) => Document::from_plain_text(&text).to_html(),
+        };
+        let text = Document::from_sanitized_html(&html).to_text();
+        self.store.set_body(message_id, &html, &text)?;
+        self.store
+            .replace_attachments(message_id, &fetched.attachments)?;
+        self.store
+            .body(message_id)?
+            .ok_or(EngineError::UnknownMessage(message_id))
+    }
+
+    /// Fetches the bodies that are not cached yet, e.g. of the neighbours of the message
+    /// being read. Stops quietly at the first failure: this is only a head start.
+    pub async fn prefetch_bodies(&self, message_ids: &[i64]) -> usize {
+        let mut fetched = 0;
+        for id in message_ids {
+            match self.store.body(*id) {
+                Ok(Some(_)) => continue,
+                Ok(None) => {}
+                Err(_) => break,
+            }
+            if self.body(*id).await.is_err() {
+                break;
+            }
+            fetched += 1;
+        }
+        fetched
+    }
+
+    /// Drops the cached bodies older than the retention of the settings.
+    pub fn purge_old_bodies(&self, sync: &config::Sync, now: i64) -> EngineResult<usize> {
+        let retention = config::Config {
+            sync: sync.clone(),
+            ..config::Config::default()
+        };
+        match retention.body_retention_cutoff(now) {
+            Some(cutoff) => Ok(self.store.purge_bodies_before(cutoff)?),
+            None => Ok(0),
+        }
+    }
+}

@@ -1,0 +1,713 @@
+//! The mail engine against an in-memory mailbox: sync, bodies, optimistic actions and outbox.
+
+use std::sync::Arc;
+
+use rustlook_core::config;
+use rustlook_core::demo::DemoSource;
+use rustlook_core::engine::{EngineError, MailEngine, SyncOptions};
+use rustlook_core::source::BodyContent;
+use rustlook_store::{FolderKind, NewMessage, OutboxState, Recipient, SearchQuery, Store};
+
+/// 2027-01-15T12:00:00Z
+const NOW: i64 = 1_800_014_400_000;
+const HOUR: i64 = 3_600_000;
+
+struct World {
+    source: Arc<DemoSource>,
+    store: Arc<Store>,
+    engine: MailEngine,
+    account: i64,
+}
+
+impl World {
+    /// A demo mailbox with `filler` extra messages in the inbox, not synced yet.
+    async fn new(filler: usize, options: SyncOptions) -> World {
+        let source = Arc::new(DemoSource::sample(NOW, filler));
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        let engine = MailEngine::new(store.clone(), source.clone(), options);
+        let account = engine.identify().await.unwrap().id;
+        source.clear_calls();
+        World {
+            source,
+            store,
+            engine,
+            account,
+        }
+    }
+
+    /// The demo mailbox after a first full sync.
+    async fn synced() -> World {
+        let world = World::new(0, options(50, 50, 20)).await;
+        world.engine.sync(world.account).await.unwrap();
+        world.source.clear_calls();
+        world
+    }
+
+    fn folder(&self, kind: FolderKind) -> rustlook_store::Folder {
+        self.store
+            .folder_by_kind(self.account, kind)
+            .unwrap()
+            .unwrap()
+    }
+
+    fn message(&self, remote_id: &str) -> rustlook_store::Message {
+        self.store
+            .message_by_remote_id(self.account, remote_id)
+            .unwrap()
+            .unwrap_or_else(|| panic!("{remote_id} is not cached"))
+    }
+
+    fn id(&self, remote_id: &str) -> i64 {
+        self.message(remote_id).id
+    }
+
+    fn cached(&self, remote_id: &str) -> bool {
+        self.store
+            .message_by_remote_id(self.account, remote_id)
+            .unwrap()
+            .is_some()
+    }
+}
+
+fn options(inbox: usize, others: usize, page: usize) -> SyncOptions {
+    SyncOptions {
+        initial_inbox_messages: inbox,
+        initial_folder_messages: others,
+        page_size: page,
+    }
+}
+
+fn incoming(remote_id: &str, subject: &str, received_at: i64) -> NewMessage {
+    NewMessage {
+        remote_id: remote_id.into(),
+        sender: Recipient::new("Ada Lovelace", "ada.lovelace@example.com"),
+        subject: subject.into(),
+        preview: subject.into(),
+        received_at: Some(received_at),
+        ..NewMessage::default()
+    }
+}
+
+// ---------------------------------------------------------------------------------------
+// Sync
+// ---------------------------------------------------------------------------------------
+
+#[tokio::test]
+async fn the_account_is_recorded_as_signed_in() {
+    let world = World::new(0, SyncOptions::default()).await;
+    let account = world.store.account(world.account).unwrap().unwrap();
+    assert_eq!(account.address, "demo.user@example.com");
+    assert_eq!(account.display_name, "Demo User");
+    assert_eq!(account.session_state, "signed_in");
+}
+
+#[tokio::test]
+async fn the_first_sync_takes_the_folders_then_the_inbox_then_the_rest() {
+    let world = World::new(30, options(20, 5, 10)).await;
+    let report = world.engine.sync(world.account).await.unwrap();
+
+    let calls = world.source.calls();
+    assert_eq!(
+        &calls[..3],
+        ["folders", "messages inbox 0 10", "messages inbox 10 10"]
+    );
+    assert!(
+        !calls.contains(&"messages inbox 20 10".to_owned()),
+        "the first sync stops at the configured number: {calls:?}"
+    );
+    assert!(
+        calls[3..]
+            .iter()
+            .all(|call| !call.starts_with("messages inbox")),
+        "{calls:?}"
+    );
+
+    let folders = world.store.folders(world.account).unwrap();
+    assert_eq!(folders.len(), 8);
+    assert_eq!(folders[0].kind, FolderKind::Inbox);
+    assert!(folders.iter().all(|folder| folder.synced_at.is_some()));
+
+    let inbox = world.folder(FolderKind::Inbox);
+    assert_eq!(
+        (inbox.total_count, inbox.unread_count),
+        (37, 8),
+        "counters come from the server"
+    );
+    assert_eq!(
+        world.store.count_messages(inbox.id).unwrap(),
+        20,
+        "only the latest are cached"
+    );
+    let newest = world.store.messages_in_folder(inbox.id, 1, 0).unwrap();
+    assert_eq!(newest[0].remote_id, "demo-01");
+    assert_eq!(report.folders_synced, 8);
+    assert_eq!(
+        report.inserted,
+        20 + 5,
+        "20 of the inbox and the 5 messages of the other folders"
+    );
+}
+
+#[tokio::test]
+async fn a_sync_without_news_only_looks_at_the_first_page_of_the_inbox() {
+    let world = World::synced().await;
+    let report = world.engine.sync(world.account).await.unwrap();
+    assert_eq!(world.source.calls(), ["folders", "messages inbox 0 20"]);
+    assert_eq!(report.folders_synced, 1);
+    assert!(!report.changed_anything());
+}
+
+#[tokio::test]
+async fn new_changed_and_deleted_messages_are_picked_up() {
+    let world = World::synced().await;
+    world.source.add_message(
+        "inbox",
+        incoming("new-1", "Fresh news", NOW + HOUR),
+        BodyContent::Text("hello".into()),
+    );
+    world
+        .source
+        .edit_message("demo-02", |message| message.is_read = true);
+    world.source.remove_message("demo-06");
+
+    let report = world.engine.sync_inbox(world.account).await.unwrap();
+    assert_eq!((report.inserted, report.updated, report.removed), (1, 1, 1));
+    assert_eq!(world.source.calls(), ["folders", "messages inbox 0 20"]);
+
+    let inbox = world.folder(FolderKind::Inbox);
+    let first = &world.store.messages_in_folder(inbox.id, 1, 0).unwrap()[0];
+    assert_eq!(first.subject, "Fresh news");
+    assert!(world.message("demo-02").is_read);
+    assert!(!world.cached("demo-06"));
+    assert_eq!((inbox.total_count, inbox.unread_count), (7, 2));
+}
+
+#[tokio::test]
+async fn an_incremental_sync_pages_until_nothing_is_new() {
+    let world = World::new(40, options(50, 50, 10)).await;
+    world.engine.sync(world.account).await.unwrap();
+    // Twelve new messages: more than a page.
+    for index in 0..12 {
+        world.source.add_message(
+            "inbox",
+            incoming(&format!("burst-{index:02}"), "Burst", NOW + HOUR + index),
+            BodyContent::Text(String::new()),
+        );
+    }
+    world.source.clear_calls();
+    let report = world.engine.sync_inbox(world.account).await.unwrap();
+    assert_eq!(report.inserted, 12);
+    assert_eq!(
+        world.source.calls(),
+        [
+            "folders",
+            "messages inbox 0 10",
+            "messages inbox 10 10",
+            "messages inbox 20 10"
+        ],
+        "two pages with news, then one without ends the sync"
+    );
+    assert_eq!(
+        report.removed, 0,
+        "what lies beyond the pages read is left alone"
+    );
+    assert_eq!(
+        world
+            .store
+            .count_messages(world.folder(FolderKind::Inbox).id)
+            .unwrap(),
+        59
+    );
+}
+
+#[tokio::test]
+async fn a_message_moved_on_the_server_follows_and_only_touched_folders_are_read() {
+    let world = World::synced().await;
+    world.source.relocate_message("demo-05", "archive");
+    let report = world.engine.sync(world.account).await.unwrap();
+    assert_eq!(
+        world.source.calls(),
+        ["folders", "messages inbox 0 20", "messages archive 0 20"],
+        "only the inbox and the folder whose counters moved"
+    );
+    assert_eq!(
+        world.message("demo-05").folder_id,
+        world.folder(FolderKind::Archive).id
+    );
+    assert_eq!(report.folders_synced, 2);
+}
+
+#[tokio::test]
+async fn messages_sharing_the_oldest_timestamp_of_a_page_are_not_taken_for_deleted() {
+    let world = World::new(0, options(50, 50, 4)).await;
+    // Six more messages with the very same date, older than the seven of the sample.
+    for index in 0..6 {
+        world.source.add_message(
+            "inbox",
+            incoming(&format!("twin-{index}"), "Twin", NOW - 1000 * HOUR),
+            BodyContent::Text(String::new()),
+        );
+    }
+    world.engine.sync(world.account).await.unwrap();
+    let inbox = world.folder(FolderKind::Inbox).id;
+    assert_eq!(world.store.count_messages(inbox).unwrap(), 13);
+    // The first page of the next syncs ends in the middle of nothing special; the pages
+    // after it are not read. Nothing may disappear.
+    world
+        .source
+        .edit_message("demo-01", |message| message.is_read = true);
+    world.engine.sync_inbox(world.account).await.unwrap();
+    world.engine.sync_inbox(world.account).await.unwrap();
+    assert_eq!(world.store.count_messages(inbox).unwrap(), 13);
+}
+
+#[tokio::test]
+async fn a_failing_server_leaves_the_cache_as_it_was() {
+    let world = World::synced().await;
+    world.source.set_offline(true);
+    let error = world.engine.sync(world.account).await.unwrap_err();
+    assert!(
+        matches!(error, EngineError::Source(ref source) if source.is_transient()),
+        "{error}"
+    );
+    assert_eq!(world.store.folders(world.account).unwrap().len(), 8);
+    assert!(world.cached("demo-01"));
+
+    world.source.set_offline(false);
+    world.source.set_signed_out(true);
+    let error = world.engine.sync(world.account).await.unwrap_err();
+    assert!(
+        matches!(
+            error,
+            EngineError::Source(rustlook_core::source::SourceError::SignInRequired)
+        ),
+        "{error}"
+    );
+}
+
+// ---------------------------------------------------------------------------------------
+// Bodies
+// ---------------------------------------------------------------------------------------
+
+#[tokio::test]
+async fn a_body_is_fetched_once_sanitized_and_made_searchable() {
+    let world = World::synced().await;
+    let junk = world.id("demo-11");
+    assert!(!world.message("demo-11").has_body);
+
+    let body = world.engine.body(junk).await.unwrap();
+    assert!(
+        !body.html.contains("script") && !body.html.contains("steal"),
+        "{}",
+        body.html
+    );
+    assert!(body.text.contains("to claim your prize"), "{}", body.text);
+    assert!(world.message("demo-11").has_body);
+
+    let again = world.engine.body(junk).await.unwrap();
+    assert_eq!(again, body);
+    assert_eq!(
+        world.source.calls(),
+        ["body demo-11"],
+        "the second read comes from the cache"
+    );
+
+    let hits = world
+        .store
+        .search(
+            world.account,
+            None,
+            &SearchQuery::parse("claim prize", 0),
+            10,
+        )
+        .unwrap();
+    assert_eq!(hits.len(), 1);
+}
+
+#[tokio::test]
+async fn a_plain_text_body_is_cached_as_html_and_attachments_are_listed() {
+    let world = World::synced().await;
+    let plain = world.engine.body(world.id("demo-12")).await.unwrap();
+    assert!(
+        plain
+            .html
+            .contains("<blockquote><p>Do we keep line breaks?<br>And quotes?</p></blockquote>"),
+        "{}",
+        plain.html
+    );
+    assert!(
+        plain
+            .html
+            .contains("<a href=\"https://example.com/plain-text\">"),
+        "{}",
+        plain.html
+    );
+
+    let with_file = world.id("demo-02");
+    world.engine.body(with_file).await.unwrap();
+    let attachments = world.store.attachments(with_file).unwrap();
+    assert_eq!(attachments.len(), 1);
+    assert_eq!(attachments[0].name, "settings.png");
+}
+
+#[tokio::test]
+async fn neighbours_are_prefetched_until_something_fails() {
+    let world = World::synced().await;
+    let ids = [
+        world.id("demo-01"),
+        world.id("demo-02"),
+        world.id("demo-03"),
+    ];
+    world.engine.body(ids[1]).await.unwrap();
+    world.source.clear_calls();
+    assert_eq!(world.engine.prefetch_bodies(&ids).await, 2);
+    assert_eq!(world.source.calls(), ["body demo-01", "body demo-03"]);
+
+    world.source.set_offline(true);
+    assert_eq!(
+        world
+            .engine
+            .prefetch_bodies(&[world.id("demo-04"), world.id("demo-05")])
+            .await,
+        0
+    );
+    let error = world.engine.body(world.id("demo-04")).await.unwrap_err();
+    assert!(matches!(error, EngineError::Source(_)), "{error}");
+    assert!(matches!(
+        world.engine.body(424_242).await.unwrap_err(),
+        EngineError::UnknownMessage(424_242)
+    ));
+}
+
+#[tokio::test]
+async fn old_bodies_are_purged_by_the_retention_setting() {
+    let world = World::synced().await;
+    let old = world.id("demo-10");
+    let recent = world.id("demo-01");
+    world.engine.body(old).await.unwrap();
+    world.engine.body(recent).await.unwrap();
+
+    let keep = |months| config::Sync {
+        body_retention_months: months,
+        ..config::Sync::default()
+    };
+    assert_eq!(
+        world.engine.purge_old_bodies(&keep(0), NOW).unwrap(),
+        0,
+        "0 keeps everything"
+    );
+    assert_eq!(world.engine.purge_old_bodies(&keep(1), NOW).unwrap(), 1);
+    assert!(!world.message("demo-10").has_body);
+    assert!(world.message("demo-01").has_body);
+}
+
+// ---------------------------------------------------------------------------------------
+// Actions
+// ---------------------------------------------------------------------------------------
+
+#[tokio::test]
+async fn an_action_shows_at_once_and_reaches_the_server_on_flush() {
+    let world = World::synced().await;
+    let id = world.id("demo-01");
+    assert_eq!(world.engine.mark_read(&[id], true).unwrap(), 1);
+
+    assert!(
+        world.message("demo-01").is_read,
+        "the cache changes before any call"
+    );
+    assert_eq!(world.folder(FolderKind::Inbox).unread_count, 1);
+    assert!(world.source.calls().is_empty());
+    assert!(!world.source.server_message("demo-01").unwrap().1.is_read);
+    assert_eq!(world.store.pending_outbox_count(world.account).unwrap(), 1);
+
+    let report = world.engine.flush_outbox(world.account).await.unwrap();
+    assert_eq!((report.sent, report.failed, report.waiting), (1, 0, 0));
+    assert!(world.source.server_message("demo-01").unwrap().1.is_read);
+    assert_eq!(world.source.calls(), ["set_read demo-01 true"]);
+
+    assert_eq!(
+        world.engine.mark_read(&[id], true).unwrap(),
+        0,
+        "nothing to do, nothing queued"
+    );
+    assert_eq!(world.store.pending_outbox_count(world.account).unwrap(), 0);
+}
+
+#[tokio::test]
+async fn flag_archive_move_and_delete_all_go_through_the_outbox() {
+    let world = World::synced().await;
+    let (first, second, third) = (
+        world.id("demo-01"),
+        world.id("demo-04"),
+        world.id("demo-05"),
+    );
+    let projects = world
+        .store
+        .folder_by_remote_id(world.account, "projects")
+        .unwrap()
+        .unwrap();
+
+    assert_eq!(
+        world.engine.set_flagged(&[first, second], true).unwrap(),
+        1,
+        "demo-01 was flagged already"
+    );
+    assert_eq!(world.engine.archive(&[first]).unwrap(), 1);
+    assert_eq!(world.engine.move_to(&[second], projects.id).unwrap(), 1);
+    assert_eq!(world.engine.delete(&[third]).unwrap(), 1);
+    assert_eq!(
+        world.message("demo-01").folder_id,
+        world.folder(FolderKind::Archive).id
+    );
+    assert_eq!(
+        world.message("demo-05").folder_id,
+        world.folder(FolderKind::Deleted).id
+    );
+
+    let report = world.engine.flush_outbox(world.account).await.unwrap();
+    assert_eq!((report.sent, report.waiting), (4, 0));
+    assert_eq!(
+        world.source.calls(),
+        [
+            "set_flagged demo-04 true",
+            "move demo-01 archive",
+            "move demo-04 projects",
+            "move demo-05 deleted"
+        ]
+    );
+    assert!(world.source.server_message("demo-04").unwrap().1.is_flagged);
+    assert_eq!(world.source.server_message("demo-05").unwrap().0, "deleted");
+
+    // Deleting from the deleted items is for good.
+    assert_eq!(world.engine.delete(&[third]).unwrap(), 1);
+    assert!(!world.cached("demo-05"));
+    world.engine.flush_outbox(world.account).await.unwrap();
+    assert!(world.source.server_message("demo-05").is_none());
+
+    // The server and the cache agree: the next sync changes nothing.
+    let report = world.engine.sync(world.account).await.unwrap();
+    assert_eq!(report.removed, 0);
+    assert_eq!(world.message("demo-04").folder_id, projects.id);
+}
+
+#[tokio::test]
+async fn offline_actions_wait_in_order_and_go_out_later() {
+    let world = World::synced().await;
+    let id = world.id("demo-01");
+    world.source.set_offline(true);
+    world.engine.mark_read(&[id], true).unwrap();
+    world.engine.archive(&[id]).unwrap();
+
+    let report = world
+        .engine
+        .flush_outbox_at(world.account, NOW)
+        .await
+        .unwrap();
+    assert_eq!((report.sent, report.failed, report.waiting), (0, 0, 2));
+    assert_eq!(
+        world.source.calls(),
+        ["set_read demo-01 true"],
+        "the second waits behind the first"
+    );
+    assert!(
+        world.message("demo-01").is_read,
+        "the cache keeps the user's intent"
+    );
+
+    // Too early for the retry: nothing is even tried.
+    world.source.set_offline(false);
+    world.source.clear_calls();
+    let report = world
+        .engine
+        .flush_outbox_at(world.account, NOW + 1_000)
+        .await
+        .unwrap();
+    assert_eq!(report.waiting, 2);
+    assert!(world.source.calls().is_empty());
+
+    let report = world
+        .engine
+        .flush_outbox_at(world.account, NOW + 60_000)
+        .await
+        .unwrap();
+    assert_eq!((report.sent, report.waiting), (2, 0));
+    assert_eq!(
+        world.source.calls(),
+        ["set_read demo-01 true", "move demo-01 archive"]
+    );
+}
+
+#[tokio::test]
+async fn an_expired_session_keeps_the_actions_for_after_the_sign_in() {
+    let world = World::synced().await;
+    world.source.set_signed_out(true);
+    world
+        .engine
+        .set_flagged(&[world.id("demo-02")], true)
+        .unwrap();
+    let report = world
+        .engine
+        .flush_outbox_at(world.account, NOW)
+        .await
+        .unwrap();
+    assert_eq!(report.waiting, 1);
+
+    // A sync must not run over the pending action and bring the old state back.
+    let error = world.engine.sync(world.account).await.unwrap_err();
+    assert!(matches!(error, EngineError::ActionsPending(1)), "{error}");
+    assert!(world.message("demo-02").is_flagged);
+
+    world.source.set_signed_out(false);
+    let report = world
+        .engine
+        .flush_outbox_at(world.account, NOW)
+        .await
+        .unwrap();
+    assert_eq!(
+        (report.sent, report.waiting),
+        (1, 0),
+        "no backoff after a sign-in"
+    );
+    assert!(world.source.server_message("demo-02").unwrap().1.is_flagged);
+}
+
+#[tokio::test]
+async fn a_refused_action_is_undone_explained_and_does_not_block_the_next() {
+    let world = World::synced().await;
+    let (first, second) = (world.id("demo-01"), world.id("demo-02"));
+    let inbox = world.folder(FolderKind::Inbox);
+    world.engine.archive(&[first]).unwrap();
+    world.engine.mark_read(&[second], true).unwrap();
+    assert_eq!(
+        world.folder(FolderKind::Inbox).total_count,
+        inbox.total_count - 1
+    );
+
+    world.source.refuse_next("the archive is full");
+    let report = world.engine.flush_outbox(world.account).await.unwrap();
+    assert_eq!((report.sent, report.failed, report.waiting), (1, 1, 0));
+
+    // The message is back in the inbox, counters included; the later action went through.
+    assert_eq!(world.message("demo-01").folder_id, inbox.id);
+    let restored = world.folder(FolderKind::Inbox);
+    assert_eq!(restored.total_count, inbox.total_count);
+    assert_eq!(restored.unread_count, inbox.unread_count - 1);
+    assert!(world.source.server_message("demo-02").unwrap().1.is_read);
+
+    let failed = world.engine.failed_actions(world.account).unwrap();
+    assert_eq!(failed.len(), 1);
+    assert_eq!(failed[0].kind, "move");
+    assert_eq!(failed[0].state, OutboxState::Failed);
+    assert!(
+        failed[0]
+            .last_error
+            .as_deref()
+            .unwrap()
+            .contains("the archive is full")
+    );
+    world.engine.dismiss_failed_action(failed[0].id).unwrap();
+    assert!(
+        world
+            .engine
+            .failed_actions(world.account)
+            .unwrap()
+            .is_empty()
+    );
+}
+
+#[tokio::test]
+async fn a_refused_read_or_flag_change_is_undone_too() {
+    let world = World::synced().await;
+    let id = world.id("demo-01");
+    world.engine.mark_read(&[id], true).unwrap();
+    world.source.refuse_next("no");
+    world.engine.flush_outbox(world.account).await.unwrap();
+    assert!(!world.message("demo-01").is_read);
+    assert_eq!(world.folder(FolderKind::Inbox).unread_count, 2);
+
+    world.engine.set_flagged(&[id], false).unwrap();
+    world.source.refuse_next("no");
+    world.engine.flush_outbox(world.account).await.unwrap();
+    assert!(world.message("demo-01").is_flagged);
+}
+
+#[tokio::test]
+async fn a_new_id_after_a_move_is_used_by_the_actions_queued_behind_it() {
+    let world = World::synced().await;
+    world.source.set_new_ids_on_move(true);
+    let id = world.id("demo-02");
+    world.engine.archive(&[id]).unwrap();
+    world.engine.mark_read(&[id], true).unwrap();
+    let report = world.engine.flush_outbox(world.account).await.unwrap();
+    assert_eq!(report.sent, 2);
+
+    let moved = world.store.message(id).unwrap().unwrap();
+    assert_ne!(moved.remote_id, "demo-02");
+    let (folder, header) = world.source.server_message(&moved.remote_id).unwrap();
+    assert_eq!(folder, "archive");
+    assert!(header.is_read, "the read flag went to the new id");
+}
+
+#[tokio::test]
+async fn actions_on_nothing_or_without_the_needed_folder_are_clear() {
+    let world = World::synced().await;
+    assert_eq!(world.engine.mark_read(&[], true).unwrap(), 0);
+    assert_eq!(world.engine.mark_read(&[987_654], true).unwrap(), 0);
+    assert!(matches!(
+        world
+            .engine
+            .move_to(&[world.id("demo-01")], 987_654)
+            .unwrap_err(),
+        EngineError::UnknownFolder(987_654)
+    ));
+
+    let bare = Arc::new(DemoSource::empty("me@example.com", "Me"));
+    bare.add_folder("inbox", "Inbox", FolderKind::Inbox, None);
+    bare.add_message(
+        "inbox",
+        incoming("m1", "Hello", NOW),
+        BodyContent::Text("hi".into()),
+    );
+    let store = Arc::new(Store::open_in_memory().unwrap());
+    let engine = MailEngine::new(store.clone(), bare, SyncOptions::default());
+    let account = engine.identify().await.unwrap().id;
+    engine.sync(account).await.unwrap();
+    let id = store
+        .message_by_remote_id(account, "m1")
+        .unwrap()
+        .unwrap()
+        .id;
+    assert!(matches!(
+        engine.archive(&[id]).unwrap_err(),
+        EngineError::NoSuchFolder("archive")
+    ));
+    assert!(matches!(
+        engine.delete(&[id]).unwrap_err(),
+        EngineError::NoSuchFolder("deleted items")
+    ));
+    assert_eq!(store.pending_outbox_count(account).unwrap(), 0);
+}
+
+#[tokio::test]
+async fn a_folder_removed_on_the_server_disappears_with_its_messages() {
+    let source = Arc::new(DemoSource::empty("me@example.com", "Me"));
+    source.add_folder("inbox", "Inbox", FolderKind::Inbox, None);
+    source.add_folder("temp", "Temp", FolderKind::Custom, None);
+    source.add_message(
+        "temp",
+        incoming("t1", "Temporary", NOW),
+        BodyContent::Text(String::new()),
+    );
+    let store = Arc::new(Store::open_in_memory().unwrap());
+    let engine = MailEngine::new(store.clone(), source.clone(), SyncOptions::default());
+    let account = engine.identify().await.unwrap().id;
+    engine.sync(account).await.unwrap();
+    assert!(store.message_by_remote_id(account, "t1").unwrap().is_some());
+
+    let rebuilt = Arc::new(DemoSource::empty("me@example.com", "Me"));
+    rebuilt.add_folder("inbox", "Inbox", FolderKind::Inbox, None);
+    let engine = MailEngine::new(store.clone(), rebuilt, SyncOptions::default());
+    engine.sync(account).await.unwrap();
+    assert_eq!(store.folders(account).unwrap().len(), 1);
+    assert!(store.message_by_remote_id(account, "t1").unwrap().is_none());
+}

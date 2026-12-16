@@ -1,0 +1,761 @@
+//! A mailbox that lives in memory.
+//!
+//! [`DemoSource`] implements [`MailSource`] without any server. The tests drive the sync and
+//! the actions with it, and `rustlook --demo` shows the app with invented mail, so nobody
+//! needs a real account to try, develop or take a screenshot.
+
+use std::sync::Mutex;
+
+use rustlook_bridge::engine::BoxFuture;
+use rustlook_store::{FolderKind, Importance, NewAttachment, NewFolder, NewMessage, Recipient};
+
+use crate::source::{
+    BodyContent, FetchedBody, MailSource, Mailbox, MessagePage, SourceError, SourceResult,
+};
+
+const MINUTE: i64 = 60_000;
+const HOUR: i64 = 60 * MINUTE;
+const DAY: i64 = 24 * HOUR;
+
+struct DemoMessage {
+    folder: String,
+    header: NewMessage,
+    body: BodyContent,
+    attachments: Vec<NewAttachment>,
+}
+
+#[derive(Default)]
+struct State {
+    mailbox: Mailbox,
+    folders: Vec<NewFolder>,
+    messages: Vec<DemoMessage>,
+    offline: bool,
+    signed_out: bool,
+    refusal: Option<String>,
+    new_ids_on_move: bool,
+    calls: Vec<String>,
+    revision: u64,
+}
+
+impl State {
+    /// What every call starts with: the log, then the failures the test asked for.
+    fn enter(&mut self, call: String) -> SourceResult<()> {
+        self.calls.push(call);
+        if self.signed_out {
+            return Err(SourceError::SignInRequired);
+        }
+        if self.offline {
+            return Err(SourceError::Unavailable("offline".into()));
+        }
+        match self.refusal.take() {
+            Some(reason) => Err(SourceError::Refused(reason)),
+            None => Ok(()),
+        }
+    }
+
+    fn touch(&mut self, index: usize) {
+        self.revision += 1;
+        self.messages[index].header.change_key = Some(format!("ck{}", self.revision));
+    }
+
+    fn position(&self, remote_id: &str) -> Option<usize> {
+        self.messages
+            .iter()
+            .position(|message| message.header.remote_id == remote_id)
+    }
+}
+
+/// An in-memory mailbox.
+#[derive(Default)]
+pub struct DemoSource {
+    state: Mutex<State>,
+}
+
+impl DemoSource {
+    /// A mailbox without folders or messages.
+    pub fn empty(address: &str, display_name: &str) -> Self {
+        let source = DemoSource::default();
+        source.lock().mailbox = Mailbox {
+            address: address.to_owned(),
+            display_name: display_name.to_owned(),
+        };
+        source
+    }
+
+    fn lock(&self) -> std::sync::MutexGuard<'_, State> {
+        self.state.lock().expect("demo mailbox")
+    }
+
+    pub fn add_folder(&self, remote_id: &str, name: &str, kind: FolderKind, parent: Option<&str>) {
+        self.lock().folders.push(NewFolder {
+            remote_id: remote_id.to_owned(),
+            parent_remote_id: parent.map(str::to_owned),
+            name: name.to_owned(),
+            kind,
+            ..NewFolder::default()
+        });
+    }
+
+    /// Puts a message on the "server".
+    pub fn add_message(&self, folder_remote_id: &str, mut header: NewMessage, body: BodyContent) {
+        let mut state = self.lock();
+        state.revision += 1;
+        header.change_key = Some(format!("ck{}", state.revision));
+        state.messages.push(DemoMessage {
+            folder: folder_remote_id.to_owned(),
+            header,
+            body,
+            attachments: Vec::new(),
+        });
+    }
+
+    pub fn add_attachments(&self, remote_id: &str, attachments: Vec<NewAttachment>) {
+        let mut state = self.lock();
+        if let Some(index) = state.position(remote_id) {
+            state.messages[index].header.has_attachments =
+                attachments.iter().any(|attachment| !attachment.is_inline);
+            state.messages[index].attachments = attachments;
+        }
+    }
+
+    /// Removes a message as another device would.
+    pub fn remove_message(&self, remote_id: &str) {
+        self.lock()
+            .messages
+            .retain(|message| message.header.remote_id != remote_id);
+    }
+
+    /// Changes a message as another device would.
+    pub fn edit_message(&self, remote_id: &str, edit: impl FnOnce(&mut NewMessage)) {
+        let mut state = self.lock();
+        if let Some(index) = state.position(remote_id) {
+            edit(&mut state.messages[index].header);
+            state.touch(index);
+        }
+    }
+
+    /// Moves a message as another device would.
+    pub fn relocate_message(&self, remote_id: &str, folder_remote_id: &str) {
+        let mut state = self.lock();
+        if let Some(index) = state.position(remote_id) {
+            state.messages[index].folder = folder_remote_id.to_owned();
+            state.touch(index);
+        }
+    }
+
+    /// The folder and header of a message as the "server" has them.
+    pub fn server_message(&self, remote_id: &str) -> Option<(String, NewMessage)> {
+        let state = self.lock();
+        state.position(remote_id).map(|index| {
+            (
+                state.messages[index].folder.clone(),
+                state.messages[index].header.clone(),
+            )
+        })
+    }
+
+    pub fn message_count(&self) -> usize {
+        self.lock().messages.len()
+    }
+
+    /// Every call fails as if the network was down.
+    pub fn set_offline(&self, offline: bool) {
+        self.lock().offline = offline;
+    }
+
+    /// Every call fails as if the session had expired.
+    pub fn set_signed_out(&self, signed_out: bool) {
+        self.lock().signed_out = signed_out;
+    }
+
+    /// The next call is refused by the "server" with `reason`.
+    pub fn refuse_next(&self, reason: &str) {
+        self.lock().refusal = Some(reason.to_owned());
+    }
+
+    /// Whether a move gives the message a new id, as some servers do.
+    pub fn set_new_ids_on_move(&self, enabled: bool) {
+        self.lock().new_ids_on_move = enabled;
+    }
+
+    /// The calls made so far, e.g. `messages inbox 0 50`.
+    pub fn calls(&self) -> Vec<String> {
+        self.lock().calls.clone()
+    }
+
+    pub fn clear_calls(&self) {
+        self.lock().calls.clear();
+    }
+}
+
+impl MailSource for DemoSource {
+    fn mailbox(&self) -> BoxFuture<'_, SourceResult<Mailbox>> {
+        Box::pin(async move {
+            let mut state = self.lock();
+            state.enter("mailbox".into())?;
+            Ok(state.mailbox.clone())
+        })
+    }
+
+    fn folders(&self) -> BoxFuture<'_, SourceResult<Vec<NewFolder>>> {
+        Box::pin(async move {
+            let mut state = self.lock();
+            state.enter("folders".into())?;
+            let folders = state
+                .folders
+                .iter()
+                .map(|folder| {
+                    let inside = || {
+                        state
+                            .messages
+                            .iter()
+                            .filter(|message| message.folder == folder.remote_id)
+                    };
+                    NewFolder {
+                        total_count: inside().count() as i64,
+                        unread_count: inside().filter(|message| !message.header.is_read).count()
+                            as i64,
+                        ..folder.clone()
+                    }
+                })
+                .collect();
+            Ok(folders)
+        })
+    }
+
+    fn messages<'a>(
+        &'a self,
+        folder_remote_id: &'a str,
+        offset: usize,
+        limit: usize,
+    ) -> BoxFuture<'a, SourceResult<MessagePage>> {
+        Box::pin(async move {
+            let mut state = self.lock();
+            state.enter(format!("messages {folder_remote_id} {offset} {limit}"))?;
+            let mut headers: Vec<&NewMessage> = state
+                .messages
+                .iter()
+                .filter(|message| message.folder == folder_remote_id)
+                .map(|message| &message.header)
+                .collect();
+            headers.sort_by(|left, right| {
+                right
+                    .received_at
+                    .cmp(&left.received_at)
+                    .then_with(|| right.remote_id.cmp(&left.remote_id))
+            });
+            Ok(MessagePage {
+                messages: headers
+                    .into_iter()
+                    .skip(offset)
+                    .take(limit)
+                    .cloned()
+                    .collect(),
+            })
+        })
+    }
+
+    fn body<'a>(&'a self, remote_id: &'a str) -> BoxFuture<'a, SourceResult<FetchedBody>> {
+        Box::pin(async move {
+            let mut state = self.lock();
+            state.enter(format!("body {remote_id}"))?;
+            let index = state
+                .position(remote_id)
+                .ok_or_else(|| SourceError::Refused(format!("no message {remote_id}")))?;
+            Ok(FetchedBody {
+                content: state.messages[index].body.clone(),
+                attachments: state.messages[index].attachments.clone(),
+            })
+        })
+    }
+
+    fn set_read<'a>(
+        &'a self,
+        remote_ids: &'a [String],
+        read: bool,
+    ) -> BoxFuture<'a, SourceResult<()>> {
+        Box::pin(async move {
+            let mut state = self.lock();
+            state.enter(format!("set_read {} {read}", remote_ids.join(",")))?;
+            for remote_id in remote_ids {
+                if let Some(index) = state.position(remote_id) {
+                    state.messages[index].header.is_read = read;
+                    state.touch(index);
+                }
+            }
+            Ok(())
+        })
+    }
+
+    fn set_flagged<'a>(
+        &'a self,
+        remote_ids: &'a [String],
+        flagged: bool,
+    ) -> BoxFuture<'a, SourceResult<()>> {
+        Box::pin(async move {
+            let mut state = self.lock();
+            state.enter(format!("set_flagged {} {flagged}", remote_ids.join(",")))?;
+            for remote_id in remote_ids {
+                if let Some(index) = state.position(remote_id) {
+                    state.messages[index].header.is_flagged = flagged;
+                    state.touch(index);
+                }
+            }
+            Ok(())
+        })
+    }
+
+    fn move_messages<'a>(
+        &'a self,
+        remote_ids: &'a [String],
+        to_folder_remote_id: &'a str,
+    ) -> BoxFuture<'a, SourceResult<Vec<Option<String>>>> {
+        Box::pin(async move {
+            let mut state = self.lock();
+            state.enter(format!(
+                "move {} {to_folder_remote_id}",
+                remote_ids.join(",")
+            ))?;
+            if !state
+                .folders
+                .iter()
+                .any(|folder| folder.remote_id == to_folder_remote_id)
+            {
+                return Err(SourceError::Refused(format!(
+                    "no folder {to_folder_remote_id}"
+                )));
+            }
+            let mut new_ids = Vec::with_capacity(remote_ids.len());
+            for remote_id in remote_ids {
+                let Some(index) = state.position(remote_id) else {
+                    new_ids.push(None);
+                    continue;
+                };
+                state.messages[index].folder = to_folder_remote_id.to_owned();
+                state.touch(index);
+                if state.new_ids_on_move {
+                    let new_id = format!("{remote_id}+{}", state.revision);
+                    state.messages[index].header.remote_id = new_id.clone();
+                    new_ids.push(Some(new_id));
+                } else {
+                    new_ids.push(None);
+                }
+            }
+            Ok(new_ids)
+        })
+    }
+
+    fn delete_messages<'a>(&'a self, remote_ids: &'a [String]) -> BoxFuture<'a, SourceResult<()>> {
+        Box::pin(async move {
+            let mut state = self.lock();
+            state.enter(format!("delete {}", remote_ids.join(",")))?;
+            state
+                .messages
+                .retain(|message| !remote_ids.contains(&message.header.remote_id));
+            Ok(())
+        })
+    }
+}
+
+// ---------------------------------------------------------------------------------------
+// Invented mail for `--demo`
+// ---------------------------------------------------------------------------------------
+
+fn person(name: &str) -> Recipient {
+    let address = format!("{}@example.com", name.to_lowercase().replace(' ', "."));
+    Recipient::new(name, address)
+}
+
+struct Sample {
+    id: &'static str,
+    folder: &'static str,
+    from: &'static str,
+    subject: &'static str,
+    /// How long ago it arrived, in minutes.
+    age_minutes: i64,
+    read: bool,
+    flagged: bool,
+    body: &'static str,
+}
+
+const SAMPLES: [Sample; 12] = [
+    Sample {
+        id: "demo-01",
+        folder: "inbox",
+        from: "Grace Hopper",
+        subject: "Release plan for 0.2",
+        age_minutes: 12,
+        read: false,
+        flagged: true,
+        body: "<p>Hi,</p><p>The <b>release plan</b> is almost ready. What is left:</p><ul><li>keyboard shortcuts in the command palette</li><li>the <a href=\"https://example.com/review/42\">design review</a> on Thursday</li><li>packaging for the three OS</li></ul><p>Can you look at it before <i>Friday</i>?</p><p>Grace</p>",
+    },
+    Sample {
+        id: "demo-02",
+        folder: "inbox",
+        from: "Alan Turing",
+        subject: "Re: Screenshot of the settings bug",
+        age_minutes: 47,
+        read: false,
+        flagged: false,
+        body: "<p>Reproduced on my machine. The toggle sends the right value, the list just does not refresh.</p><blockquote><p>The setting looks saved, but the old value comes back after a restart.</p><blockquote><p>Which build is it?</p></blockquote></blockquote><p>Alan</p>",
+    },
+    Sample {
+        id: "demo-03",
+        folder: "inbox",
+        from: "Example Weekly",
+        subject: "Meet the new dashboard",
+        age_minutes: 3 * 60,
+        read: true,
+        flagged: false,
+        body: "<div style=\"display:none\">This week: the new dashboard</div><table role=\"presentation\"><tr><td><img src=\"https://cdn.example.net/hero.jpg\" alt=\"The new dashboard\" width=\"600\" height=\"280\"><h1>Meet the new dashboard</h1><p>All your numbers in <strong>one place</strong>.</p><p><a href=\"https://click.example.net/c/def456\">Try it now</a></p></td></tr></table><img src=\"https://track.example.net/open.gif\" width=\"1\" height=\"1\">",
+    },
+    Sample {
+        id: "demo-04",
+        folder: "inbox",
+        from: "Ada Lovelace",
+        subject: "Chiffres du trimestre",
+        age_minutes: 26 * 60,
+        read: true,
+        flagged: false,
+        body: "<p>Bonjour,</p><p>Voici les chiffres du trimestre :</p><table border=\"1\"><tr><th>Produit</th><th>Ventes</th><th>Écart</th></tr><tr><td>Thé vert</td><td>1 240</td><td>+12 %</td></tr><tr><td>Café moulu</td><td>980</td><td>−3 %</td></tr></table><p>Bonne lecture,<br>Ada</p>",
+    },
+    Sample {
+        id: "demo-05",
+        folder: "inbox",
+        from: "Build Bot",
+        subject: "[ci] main is green again",
+        age_minutes: 2 * 24 * 60,
+        read: true,
+        flagged: false,
+        body: "<p>All checks passed on <code>main</code>.</p><pre>ubuntu-latest   ok   6m 12s\nwindows-latest  ok  11m 40s\nmacos-latest    ok   8m 03s</pre>",
+    },
+    Sample {
+        id: "demo-06",
+        folder: "inbox",
+        from: "Katherine Johnson",
+        subject: "Déjeuner jeudi ?",
+        age_minutes: 4 * 24 * 60,
+        read: true,
+        flagged: false,
+        body: "<p>Salut, tu es libre jeudi midi ? Il y a un nouveau restaurant près du bureau.</p><p>Katherine</p>",
+    },
+    Sample {
+        id: "demo-07",
+        folder: "inbox",
+        from: "Margaret Hamilton",
+        subject: "Notes from the architecture review",
+        age_minutes: 9 * 24 * 60,
+        read: true,
+        flagged: false,
+        body: "<h2>Decisions</h2><ol><li>The cache is the source of truth for the UI.</li><li>Every action goes through the outbox.</li></ol><h2>Open questions</h2><p>How do we show a failed action? See the <a href=\"https://example.com/notes/review\">full notes</a>.</p>",
+    },
+    Sample {
+        id: "demo-08",
+        folder: "sent",
+        from: "Demo User",
+        subject: "Re: Release plan for 0.2",
+        age_minutes: 5,
+        read: true,
+        flagged: false,
+        body: "<p>Looks good to me. I will review the packaging part tomorrow.</p>",
+    },
+    Sample {
+        id: "demo-09",
+        folder: "drafts",
+        from: "Demo User",
+        subject: "Ideas for the offline mode",
+        age_minutes: 90,
+        read: true,
+        flagged: false,
+        body: "<p>Draft: queue everything, replay in order, show what is pending in the status bar.</p>",
+    },
+    Sample {
+        id: "demo-10",
+        folder: "archive",
+        from: "Grace Hopper",
+        subject: "Welcome to the team",
+        age_minutes: 40 * 24 * 60,
+        read: true,
+        flagged: false,
+        body: "<p>Welcome! Here is everything you need for your first week.</p>",
+    },
+    Sample {
+        id: "demo-11",
+        folder: "junk",
+        from: "Prize Office",
+        subject: "You have won!!!",
+        age_minutes: 6 * 60,
+        read: false,
+        flagged: false,
+        body: "<p>Click <a href=\"https://prize.example.net/claim\">https://bank.example.com/login</a> to claim your prize.</p><script>steal()</script>",
+    },
+    Sample {
+        id: "demo-12",
+        folder: "projects-rustlook",
+        from: "Alan Turing",
+        subject: "Plain text still matters",
+        age_minutes: 3 * 24 * 60 + 30,
+        read: true,
+        flagged: false,
+        body: "",
+    },
+];
+
+const PLAIN_BODY: &str = "Hi,\n\nNot every mail is HTML. This one is plain text, with a link:\nhttps://example.com/plain-text\n\n> Do we keep line breaks?\n> And quotes?\n\nYes to both.\n\nAlan";
+
+impl DemoSource {
+    /// A mailbox with a few folders and invented messages. `now` is the current time in Unix
+    /// milliseconds; `filler` adds that many short messages to the inbox, to try long lists.
+    pub fn sample(now: i64, filler: usize) -> Self {
+        let source = DemoSource::empty("demo.user@example.com", "Demo User");
+        for (remote_id, name, kind, parent) in [
+            ("inbox", "Inbox", FolderKind::Inbox, None),
+            ("drafts", "Drafts", FolderKind::Drafts, None),
+            ("sent", "Sent Items", FolderKind::Sent, None),
+            ("deleted", "Deleted Items", FolderKind::Deleted, None),
+            ("junk", "Junk Email", FolderKind::Junk, None),
+            ("archive", "Archive", FolderKind::Archive, None),
+            ("projects", "Projects", FolderKind::Custom, None),
+            (
+                "projects-rustlook",
+                "Rustlook",
+                FolderKind::Custom,
+                Some("projects"),
+            ),
+        ] {
+            source.add_folder(remote_id, name, kind, parent);
+        }
+        let me = Recipient::new("Demo User", "demo.user@example.com");
+        for sample in &SAMPLES {
+            let received = now - sample.age_minutes * MINUTE;
+            let (body, preview) = if sample.body.is_empty() {
+                (
+                    BodyContent::Text(PLAIN_BODY.to_owned()),
+                    PLAIN_BODY.to_owned(),
+                )
+            } else {
+                let text = crate::html::Document::from_html(sample.body).to_text();
+                (BodyContent::Html(sample.body.to_owned()), text)
+            };
+            let from_me = sample.from == "Demo User";
+            let header = NewMessage {
+                remote_id: sample.id.to_owned(),
+                conversation_id: Some(format!(
+                    "conversation-{}",
+                    sample.subject.trim_start_matches("Re: ")
+                )),
+                sender: if from_me {
+                    me.clone()
+                } else {
+                    person(sample.from)
+                },
+                to: vec![if from_me {
+                    person("Grace Hopper")
+                } else {
+                    me.clone()
+                }],
+                subject: sample.subject.to_owned(),
+                preview: preview
+                    .split_whitespace()
+                    .collect::<Vec<_>>()
+                    .join(" ")
+                    .chars()
+                    .take(140)
+                    .collect(),
+                received_at: Some(received),
+                sent_at: Some(received - MINUTE),
+                is_read: sample.read,
+                is_flagged: sample.flagged,
+                is_draft: sample.folder == "drafts",
+                importance: if sample.flagged {
+                    Importance::High
+                } else {
+                    Importance::Normal
+                },
+                size: sample.body.len() as i64 + 2048,
+                ..NewMessage::default()
+            };
+            source.add_message(sample.folder, header, body);
+        }
+        source.add_attachments(
+            "demo-02",
+            vec![NewAttachment {
+                remote_id: "demo-02-a1".into(),
+                name: "settings.png".into(),
+                mime_type: "image/png".into(),
+                size: 184_320,
+                ..NewAttachment::default()
+            }],
+        );
+        let senders = [
+            "Grace Hopper",
+            "Alan Turing",
+            "Ada Lovelace",
+            "Katherine Johnson",
+            "Build Bot",
+        ];
+        let topics = [
+            "Weekly sync",
+            "Budget review",
+            "Lunch menu",
+            "Deploy finished",
+            "Question about the roadmap",
+            "Meeting notes",
+        ];
+        for index in 0..filler {
+            let received = now - 10 * DAY - index as i64 * 7 * HOUR;
+            let subject = format!("{} #{}", topics[index % topics.len()], index + 1);
+            let header = NewMessage {
+                remote_id: format!("filler-{index:05}"),
+                conversation_id: Some(format!("filler-conversation-{index}")),
+                sender: person(senders[index % senders.len()]),
+                to: vec![me.clone()],
+                preview: format!("This is filler message {} of the demo mailbox.", index + 1),
+                subject,
+                received_at: Some(received),
+                sent_at: Some(received),
+                is_read: index % 5 != 0,
+                size: 1500,
+                ..NewMessage::default()
+            };
+            let body = BodyContent::Html(format!(
+                "<p>This is filler message {} of the demo mailbox.</p>",
+                index + 1
+            ));
+            source.add_message("inbox", header, body);
+        }
+        source.clear_calls();
+        source
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn run<T>(future: impl Future<Output = T>) -> T {
+        tokio::runtime::Builder::new_current_thread()
+            .build()
+            .unwrap()
+            .block_on(future)
+    }
+
+    #[test]
+    fn the_sample_mailbox_has_the_usual_folders_and_counts_its_messages() {
+        let source = DemoSource::sample(1_800_000_000_000, 0);
+        let folders = run(source.folders()).unwrap();
+        let inbox = folders
+            .iter()
+            .find(|folder| folder.kind == FolderKind::Inbox)
+            .unwrap();
+        assert_eq!(inbox.total_count, 7);
+        assert_eq!(inbox.unread_count, 2);
+        for kind in [
+            FolderKind::Sent,
+            FolderKind::Drafts,
+            FolderKind::Deleted,
+            FolderKind::Junk,
+            FolderKind::Archive,
+        ] {
+            assert!(folders.iter().any(|folder| folder.kind == kind), "{kind:?}");
+        }
+        let child = folders
+            .iter()
+            .find(|folder| folder.remote_id == "projects-rustlook")
+            .unwrap();
+        assert_eq!(child.parent_remote_id.as_deref(), Some("projects"));
+    }
+
+    #[test]
+    fn messages_come_newest_first_in_pages() {
+        let source = DemoSource::sample(1_800_000_000_000, 30);
+        let first = run(source.messages("inbox", 0, 10)).unwrap().messages;
+        let second = run(source.messages("inbox", 10, 10)).unwrap().messages;
+        assert_eq!(first.len(), 10);
+        assert_eq!(first[0].remote_id, "demo-01");
+        assert!(
+            first
+                .iter()
+                .chain(&second)
+                .collect::<Vec<_>>()
+                .windows(2)
+                .all(|pair| pair[0].received_at >= pair[1].received_at)
+        );
+        assert_eq!(
+            run(source.messages("inbox", 30, 10))
+                .unwrap()
+                .messages
+                .len(),
+            7
+        );
+        assert_eq!(
+            source.calls(),
+            [
+                "messages inbox 0 10",
+                "messages inbox 10 10",
+                "messages inbox 30 10"
+            ]
+        );
+    }
+
+    #[test]
+    fn failures_can_be_staged() {
+        let source = DemoSource::sample(0, 0);
+        source.set_offline(true);
+        assert!(matches!(
+            run(source.folders()),
+            Err(SourceError::Unavailable(_))
+        ));
+        source.set_offline(false);
+        source.set_signed_out(true);
+        assert_eq!(run(source.mailbox()), Err(SourceError::SignInRequired));
+        source.set_signed_out(false);
+        source.refuse_next("quota");
+        assert_eq!(
+            run(source.folders()).unwrap_err(),
+            SourceError::Refused("quota".into())
+        );
+        assert!(
+            run(source.folders()).is_ok(),
+            "only the next call is refused"
+        );
+    }
+
+    #[test]
+    fn actions_change_the_server_side() {
+        let source = DemoSource::sample(0, 0);
+        let ids = vec!["demo-01".to_owned()];
+        run(source.set_read(&ids, true)).unwrap();
+        run(source.set_flagged(&ids, false)).unwrap();
+        let (folder, header) = source.server_message("demo-01").unwrap();
+        assert_eq!(folder, "inbox");
+        assert!(header.is_read && !header.is_flagged);
+
+        assert_eq!(run(source.move_messages(&ids, "archive")).unwrap(), [None]);
+        assert_eq!(source.server_message("demo-01").unwrap().0, "archive");
+        assert!(run(source.move_messages(&ids, "nowhere")).is_err());
+
+        source.set_new_ids_on_move(true);
+        let new_id = run(source.move_messages(&ids, "inbox")).unwrap()[0]
+            .clone()
+            .unwrap();
+        assert!(source.server_message("demo-01").is_none());
+        run(source.delete_messages(std::slice::from_ref(&new_id))).unwrap();
+        assert!(source.server_message(&new_id).is_none());
+    }
+
+    #[test]
+    fn bodies_are_html_or_text() {
+        let source = DemoSource::sample(0, 0);
+        assert!(matches!(
+            run(source.body("demo-01")).unwrap().content,
+            BodyContent::Html(_)
+        ));
+        assert!(matches!(
+            run(source.body("demo-12")).unwrap().content,
+            BodyContent::Text(_)
+        ));
+        assert_eq!(run(source.body("demo-02")).unwrap().attachments.len(), 1);
+        assert!(run(source.body("missing")).is_err());
+    }
+}
