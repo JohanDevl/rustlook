@@ -42,8 +42,9 @@ Rust 1.100 or newer (MSRV). The toolchain is pinned in `rust-toolchain.toml`, so
 installs the right one by itself.
 
 ```bash
-cargo run -p rustlook-ui            # the app (binary `rustlook`)
-cargo run -p rustlook-dev -- paths  # developer tools
+cargo run -p rustlook-ui                   # the app (binary `rustlook`)
+cargo run -p rustlook-dev -- engine-check  # checks the web engine, no account needed
+cargo run -p rustlook-dev -- --help        # the other developer tools
 cargo test --workspace
 ```
 

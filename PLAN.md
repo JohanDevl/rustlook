@@ -6,8 +6,8 @@ Suivi des jalons, des décisions et des problèmes ouverts. Mis à jour à chaqu
 
 | Jalon | Contenu | Statut |
 |---|---|---|
-| **M0** | Dépôt, étude de rusty-teams, squelette du workspace, CI | En cours : squelette et CI écrits, validation de la CI sur les 3 OS en attente |
-| **M1** | Bridge : moteur web, connexion, détection de session, `rustlook-dev whoami` | À faire |
+| **M0** | Dépôt, étude de rusty-teams, squelette du workspace, CI | **Terminé** (2026-12-16) : dépôt privé créé, CI verte sur Linux, Windows et macOS |
+| **M1** | Bridge : moteur web, connexion, détection de session, `rustlook-dev whoami` | En cours : moteurs, client CDP, file d'appels et détection de session écrits ; `whoami` attend une première connexion réelle |
 | **M1.5** | Découverte et documentation des endpoints d'Outlook Web, fixtures anonymisées | À faire |
 | **M2** | Sync des dossiers et des messages vers SQLite | À faire |
 | **M3** | UI de lecture GPUI, au clavier | À faire |
@@ -23,16 +23,37 @@ Suivi des jalons, des décisions et des problèmes ouverts. Mis à jour à chaqu
 - Workspace Cargo de six crates : `rustlook-bridge`, `rustlook-store`, `rustlook-core`,
   `rustlook-ui` (binaire `rustlook`), `rustlook-mcp`, `rustlook-dev`.
   Sens des dépendances : `ui -> core -> (bridge, store)` et `mcp -> core`.
-- `rustlook-bridge` : états de session, type d'erreur, filtre de redaction des secrets (testé).
+- `rustlook-bridge` :
+  - client CDP minimal (`cdp`) sur WebSocket local, ou servi par le moteur lui-même ;
+  - moteur Chromium (`engine::chromium`) : détection Chrome, Edge, Chromium, Brave, profil
+    isolé, `--remote-debugging-port=0` lu dans `DevToolsActivePort`, fenêtre visible pour la
+    connexion puis minimisée, arrêt propre, reprise d'un navigateur laissé par un run planté ;
+  - moteur WebView2 (`engine::webview2`, Windows) : fenêtre native sur un thread dédié, CDP
+    par l'API native `CallDevToolsProtocolMethod`, aucun port ouvert ;
+  - script injecté versionné (`script/rustlook.js`) : `__rustlook.call` fait le `fetch` dans
+    la page et ne renvoie que `{status, quelques en-têtes, json}` ;
+  - file d'appels (`queue`) : concurrence bornée, backoff exponentiel, respect de
+    `Retry-After` sur 429 et 503, une écriture n'est jamais rejouée après un timeout ;
+  - `LiveBridge` : état de session (déconnecté, connexion en cours, connecté, expiré),
+    affichage et masquage de la fenêtre ; trait `Bridge` et `MockBridge` pour les tests ;
+  - refus de toute URL hors d'Outlook Web et des domaines Microsoft qu'il utilise ;
+  - filtre de redaction des secrets.
 - `rustlook-store` : ouverture SQLite en WAL, migrations versionnées par `user_version`
   (testées sur base vide, sur chaque version précédente et sur une base trop récente),
   vérification que le SQLite embarqué fournit FTS5 avec `unicode61 remove_diacritics 2`.
 - `rustlook-core` : dossiers de l'application par OS, journalisation `tracing` qui passe
-  chaque ligne dans le filtre de redaction (testé).
+  chaque ligne dans le filtre de redaction.
 - `rustlook-ui` : fenêtre GPUI vide, pour prouver que la pile graphique compile et s'ouvre.
-- `rustlook-dev` : sous-commande `paths` ; `whoami` et `discover` arrivent avec M1 et M1.5.
-- CI GitHub Actions : format, clippy, build et tests. Matrice Linux, Windows et macOS sur
-  `main` et sur les PR, Linux seul sur les autres branches. Build release sur les tags.
+- `rustlook-dev` :
+  - `paths` : dossiers utilisés ;
+  - `engine-check` : vérifie le moteur web de la machine sur une page locale, sans compte ;
+  - `signin` : ouvre la fenêtre de connexion et attend la session ;
+  - `discover` : journalise la forme des appels d'Outlook Web (URL, actions, noms
+    d'en-têtes, structure des payloads), sans aucune valeur ni secret ;
+  - `whoami` : à écrire après la première connexion réelle.
+- CI GitHub Actions : format, clippy, build, tests et `engine-check`. Matrice Linux, Windows
+  et macOS sur `main` et sur les PR, Linux seul sur les autres branches. Build release sur
+  les tags.
 
 ## Décisions
 
@@ -55,18 +76,44 @@ travail locales, non versionnées.
 6. **Dossiers** : dossier de données local de l'OS, nommé `Rustlook` (cache, profil du
    navigateur, logs) ; `RUSTLOOK_HOME` regroupe tout sous une racine pour le développement.
 
+7. **Client CDP maison** sur `tokio-tungstenite` (environ 250 lignes), comme rusty-teams,
+   plutôt que `chromiumoxide` : il suffit d'envoyer des commandes et de recevoir des
+   événements, et le même canal sert à WebView2 qui n'a pas de WebSocket.
+8. **Fenêtre cachée = fenêtre minimisée** (Linux, macOS), via `Browser.setWindowBounds`.
+   Testé sur macOS : la page reste réactive avec les options anti-throttling. Le hors écran
+   ne marche pas (macOS ramène la fenêtre sur un écran) et le headless est exclu pour la
+   connexion. Sous Windows, la fenêtre hôte de WebView2 est simplement masquée.
+9. **Détection de session provisoire** : sans sonde, un document resté 8 secondes sur
+   Outlook Web compte comme connecté (Outlook Web charge d'abord, puis redirige vers la
+   connexion au bout d'une seconde). À remplacer par un vrai appel dès qu'il est connu.
+10. **Le journal de découverte ne contient que des formes** : noms de clés et types. Les
+    valeurs ne touchent jamais le disque, sauf quelques constantes de protocole (`__type`,
+    `Action`, `BaseShape`…).
+
 ## Problèmes ouverts
 
-- **Tests réels sur Windows et Linux.** Le développement se fait sur macOS. La CI compile et
-  teste les trois OS, mais les critères qui demandent une vraie session (`whoami` à partir de
-  M1) devront être vérifiés à la main sur Windows et sur Linux.
+- **Outlook Web s'authentifie par jetons MSAL**, pas par cookies seuls : la page de démarrage
+  charge MSAL puis redirige vers `login.microsoftonline.com`. Il faudra donc que le script
+  injecté obtienne les bons en-têtes *dans la page*, sans jamais renvoyer de jeton à Rust.
+  Pistes : réutiliser les en-têtes des appels que la page fait elle-même, ou demander le
+  jeton à MSAL depuis la page. À trancher sur une session réelle.
+- **Outlook Web redirige vers `outlook.cloud.microsoft`.** Les trois hôtes
+  (`outlook.office.com`, `outlook.office365.com`, `outlook.cloud.microsoft`) sont acceptés et
+  les appels utilisent des chemins relatifs à l'origine de la page.
+- **Tests réels sur Windows et Linux.** Le développement se fait sur macOS. La CI lance le
+  vrai moteur de chaque OS sur une page locale (`engine-check`), mais les critères qui
+  demandent une vraie session (`whoami`) devront être vérifiés à la main sur Windows et Linux.
+- **Icône Chrome dans le Dock (macOS)** pendant que Rustlook tourne, avec la fenêtre
+  minimisée. Amélioration possible plus tard : relancer sans fenêtre une fois connecté.
 - **Toolchains anciennes sur macOS récent.** Sur la machine de développement, Rust 1.96 et
   antérieur ne chargent plus les proc-macros (éditeur de liens du système trop récent).
   D'où la toolchain épinglée.
 
 ## Prochaine étape
 
-1. Vérifier que la CI passe sur Linux, Windows et macOS, corriger si besoin, clore M0.
-2. M1 : hôte Chromium (Linux, macOS) avec profil isolé et port de débogage aléatoire sur
-   `127.0.0.1`, hôte WebView2 (Windows), client CDP, script injecté `rustlook.call`,
-   détection de l'état de session, puis `rustlook-dev whoami`.
+1. Première connexion réelle (action de l'utilisateur), puis `rustlook-dev discover` pour
+   voir comment Outlook Web authentifie ses appels et quel appel donne le nom et l'adresse.
+2. Écrire `owa::whoami` et la sonde de session, puis `rustlook-dev whoami`.
+3. Vérifier `whoami` sur Windows et Linux.
+4. M1.5 : compléter la découverte (dossiers, liste, lecture, recherche, brouillon, envoi,
+   déplacement, marquage) et écrire les fixtures anonymisées.
