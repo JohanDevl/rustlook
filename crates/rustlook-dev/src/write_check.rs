@@ -32,7 +32,14 @@ pub struct Options {
     pub sign_in: bool,
     /// The kinds of writes the owner of the mailbox agreed to try.
     pub writes: Writes,
+    /// Only counts what earlier checks left in the mailbox. Reads, changes nothing.
+    pub leftovers: bool,
+    /// Moves what earlier checks left to the deleted items. Needs the right to move.
+    pub clean: bool,
 }
+
+/// What every message of a check starts its subject with.
+const SUBJECT_PREFIX: &str = "Rustlook write check";
 
 /// How long a message sent to oneself gets to arrive.
 const DELIVERY_TIMEOUT: Duration = Duration::from_secs(120);
@@ -104,10 +111,85 @@ impl Check {
     }
 }
 
+/// Counts the messages earlier checks left, folder by folder. Reads only.
+async fn leftovers(bridge: Arc<LiveBridge>) -> anyhow::Result<()> {
+    let source = Arc::new(OwaSource::new(bridge));
+    let check = Check {
+        folders: source.folders().await.context("folders")?,
+        source,
+    };
+    println!("messages of earlier write checks, among the 50 newest of each folder:");
+    for (kind, name) in [
+        (FolderKind::Drafts, "drafts"),
+        (FolderKind::Inbox, "inbox"),
+        (FolderKind::Sent, "sent items"),
+        (FolderKind::Archive, "archive"),
+        (FolderKind::Deleted, "deleted items"),
+    ] {
+        let Ok(folder) = check.folder(kind) else {
+            continue;
+        };
+        let page = check.source.messages(folder, 0, 50).await?;
+        let found: Vec<&NewMessage> = page
+            .messages
+            .iter()
+            .filter(|message| message.subject.starts_with(SUBJECT_PREFIX))
+            .collect();
+        let drafts = found.iter().filter(|message| message.is_draft).count();
+        println!("  {name}: {} ({drafts} still drafts)", found.len());
+    }
+    Ok(())
+}
+
+/// Moves the messages earlier checks left in the folders to the deleted items. Only
+/// messages whose subject starts as the checks write it are touched.
+async fn clean(bridge: Arc<LiveBridge>, writes: Writes) -> anyhow::Result<()> {
+    let source = Arc::new(OwaSource::new(bridge).allowing(writes));
+    let check = Check {
+        folders: source.folders().await.context("folders")?,
+        source: source.clone(),
+    };
+    let mut left: Vec<String> = Vec::new();
+    for kind in [
+        FolderKind::Drafts,
+        FolderKind::Inbox,
+        FolderKind::Sent,
+        FolderKind::Archive,
+    ] {
+        let Ok(folder) = check.folder(kind) else {
+            continue;
+        };
+        let page = source.messages(folder, 0, 50).await?;
+        left.extend(
+            page.messages
+                .into_iter()
+                .filter(|message| message.subject.starts_with(SUBJECT_PREFIX))
+                .map(|message| message.remote_id),
+        );
+    }
+    if left.is_empty() {
+        println!("nothing left by earlier write checks");
+        return Ok(());
+    }
+    source
+        .delete_messages(&left)
+        .await
+        .context("deleting what earlier checks left")?;
+    println!(
+        "{} message(s) of earlier write checks moved to the deleted items",
+        left.len()
+    );
+    Ok(())
+}
+
 pub async fn run(options: Options) -> anyhow::Result<()> {
     let writes = options.writes;
     ensure!(
-        writes.drafts,
+        !options.clean || writes.moves,
+        "--clean moves messages to the deleted items: --moves is needed"
+    );
+    ensure!(
+        writes.drafts || options.leftovers || options.clean,
         "every check works on a draft the tool creates: --drafts is needed"
     );
     let mut config = EngineConfig::new(options.profile_dir);
@@ -127,13 +209,19 @@ pub async fn run(options: Options) -> anyhow::Result<()> {
             println!("Sign in to Microsoft 365 in the browser window that just opened.");
             bridge.sign_in(options.sign_in_timeout).await?;
         }
-        checks(bridge.clone(), writes).await
+        if options.leftovers {
+            leftovers(bridge.clone()).await
+        } else if options.clean {
+            clean(bridge.clone(), writes).await
+        } else {
+            checks(bridge.clone(), writes)
+                .await
+                .map(|()| println!("write check passed"))
+        }
     }
     .await;
     bridge.shutdown().await?;
-    outcome?;
-    println!("write check passed");
-    Ok(())
+    outcome
 }
 
 async fn checks(bridge: Arc<LiveBridge>, writes: Writes) -> anyhow::Result<()> {
@@ -157,7 +245,7 @@ async fn checks(bridge: Arc<LiveBridge>, writes: Writes) -> anyhow::Result<()> {
         folders: source.folders().await.context("folders")?,
         source: source.clone(),
     };
-    let subject = format!("Rustlook write check {}", now_seconds());
+    let subject = format!("{SUBJECT_PREFIX} {}", now_seconds());
     println!("        the test message is \"{subject}\"");
 
     // Drafts: create, then edit.
@@ -288,32 +376,48 @@ async fn checks(bridge: Arc<LiveBridge>, writes: Writes) -> anyhow::Result<()> {
             .send_draft(&draft.outgoing(0))
             .await
             .context("sending the draft")?;
-        ensure!(
-            check
-                .find_subject(FolderKind::Drafts, &subject)
-                .await?
-                .is_none(),
-            "the sent draft is still in the Drafts folder"
-        );
-        step("the draft is sent and leaves the Drafts folder");
+        step("Outlook Web accepted the draft for sending");
+        // Sending is not instant: the draft leaves its folder, the message arrives and the
+        // copy is filed a moment later, in no fixed order.
         let deadline = tokio::time::Instant::now() + DELIVERY_TIMEOUT;
-        let received = loop {
-            if let Some(message) = check.find_subject(FolderKind::Inbox, &subject).await? {
-                break message;
+        let (mut left_drafts, mut received, mut sent) = (false, None, None);
+        loop {
+            if !left_drafts {
+                left_drafts = check
+                    .find_subject(FolderKind::Drafts, &subject)
+                    .await?
+                    .is_none();
             }
-            ensure!(
-                tokio::time::Instant::now() < deadline,
-                "the message sent to yourself did not arrive in the inbox in time"
-            );
+            if received.is_none() {
+                received = check.find_subject(FolderKind::Inbox, &subject).await?;
+            }
+            if sent.is_none() {
+                sent = check.find_subject(FolderKind::Sent, &subject).await?;
+            }
+            if left_drafts && received.is_some() && sent.is_some() {
+                break;
+            }
+            if tokio::time::Instant::now() >= deadline {
+                ensure!(left_drafts, "the sent draft is still in the Drafts folder");
+                ensure!(
+                    received.is_some(),
+                    "the message sent to yourself did not arrive in the inbox in time"
+                );
+                ensure!(sent.is_some(), "no copy was kept in the sent items");
+            }
             tokio::time::sleep(POLL).await;
-        };
+        }
+        step("the draft left the Drafts folder");
+        let received = received.context("the message arrived")?;
         ensure!(
             received.sender.address.eq_ignore_ascii_case(&owner.address),
             "the message that arrived was not sent by the owner of the mailbox"
         );
+        ensure!(
+            !received.is_draft,
+            "the message that arrived is still a draft"
+        );
         step("it arrives in the inbox, from yourself");
-        let sent = check.find_subject(FolderKind::Sent, &subject).await?;
-        ensure!(sent.is_some(), "no copy was kept in the sent items");
         step("a copy is kept in the sent items");
 
         if writes.moves {

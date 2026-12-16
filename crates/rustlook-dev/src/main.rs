@@ -116,6 +116,13 @@ enum Command {
         /// Sends that draft, to yourself only.
         #[arg(long)]
         send_to_self: bool,
+        /// Only counts what earlier checks left in the mailbox. Changes nothing.
+        #[arg(long)]
+        leftovers: bool,
+        /// With --moves: moves what earlier checks left to the deleted items, and nothing
+        /// else.
+        #[arg(long)]
+        clean: bool,
         /// Gives up when there is no session, instead of showing the sign-in window.
         #[arg(long)]
         no_sign_in: bool,
@@ -229,6 +236,8 @@ fn main() -> anyhow::Result<()> {
             marks,
             moves,
             send_to_self,
+            leftovers,
+            clean,
             no_sign_in,
         } => runtime.block_on(write_check::run(write_check::Options {
             kind: session.engine.into(),
@@ -236,6 +245,8 @@ fn main() -> anyhow::Result<()> {
             profile_dir: session.profile_dir()?,
             sign_in_timeout: session.sign_in_timeout(),
             sign_in: !no_sign_in,
+            leftovers,
+            clean,
             writes: rustlook_core::owa_source::Writes {
                 marks,
                 moves,
