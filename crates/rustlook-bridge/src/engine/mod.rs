@@ -14,6 +14,7 @@ use crate::error::BridgeError;
 
 pub mod chromium;
 pub mod locate;
+pub mod session_restore;
 #[cfg(windows)]
 pub mod webview2;
 

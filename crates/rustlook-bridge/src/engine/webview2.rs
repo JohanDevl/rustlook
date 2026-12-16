@@ -50,8 +50,11 @@ const START_TIMEOUT: Duration = Duration::from_secs(30);
 const STOP_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// The page is the backend: it must keep answering while its window is hidden.
+/// The last run is marked as crashed so that the session cookies come back (see
+/// `session_restore`); the engine must not offer to restore pages because of it.
 const BROWSER_ARGUMENTS: &str = "--disable-background-timer-throttling \
-    --disable-renderer-backgrounding --disable-backgrounding-occluded-windows";
+    --disable-renderer-backgrounding --disable-backgrounding-occluded-windows \
+    --hide-crash-restore-bubble";
 
 /// The protocol events passed on to channels opened with events. WebView2 needs one
 /// subscription per event name.
@@ -145,6 +148,16 @@ impl WebView2Engine {
                 self.config.user_data_dir.display()
             ))
         })?;
+        // WebView2 keeps its profile in `EBWebView/Default` under the user data folder.
+        let preferences = self
+            .config
+            .user_data_dir
+            .join("EBWebView")
+            .join("Default")
+            .join("Preferences");
+        if let Err(error) = crate::engine::session_restore::keep_session(&preferences) {
+            tracing::warn!(%error, "the session may not survive this restart");
+        }
         let (requests, receiver) = mpsc::channel();
         let (ready_sender, ready) = tokio::sync::oneshot::channel::<Result<isize, String>>();
         let config = self.config.clone();

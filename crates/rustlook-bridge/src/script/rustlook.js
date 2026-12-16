@@ -1,4 +1,4 @@
-// The script Rustlook injects into the Outlook Web page. Version 2.
+// The script Rustlook injects into the Outlook Web page. Version 3.
 //
 // It adds `__rustlook.call(request)`, which runs a `fetch` from inside the page and returns
 // `{status, headers, json}`.
@@ -10,9 +10,11 @@
 // them, logs them or stores them, and `__rustlook.session()` only says whether they are there.
 //
 // What the script must never do: return a cookie, an `Authorization` value or any other
-// credential. Only the response headers listed in USEFUL_HEADERS are passed on.
+// credential. Only the response headers listed in USEFUL_HEADERS are passed on, and string
+// fields of an answer whose name says they are a credential (some answers of Outlook Web
+// carry download tokens) are blanked before the answer leaves the page.
 (() => {
-  const VERSION = 2;
+  const VERSION = 3;
   if (window.__rustlook && window.__rustlook.version === VERSION) return;
 
   const USEFUL_HEADERS = ['content-type', 'retry-after', 'x-owa-error', 'x-calculatedbetarget'];
@@ -28,6 +30,21 @@
     'prefer',
   ];
   const SESSION_PATH = '/owa/service.svc';
+  const SECRET_FIELD = /token|canary|secret|password|credential/i;
+  const REDACTED = '[REDACTED]';
+
+  // Blanks credential-like string fields, in place.
+  const scrub = (value, depth) => {
+    if (value === null || typeof value !== 'object' || depth > 64) return;
+    if (Array.isArray(value)) {
+      for (const item of value) scrub(item, depth + 1);
+      return;
+    }
+    for (const key of Object.keys(value)) {
+      if (typeof value[key] === 'string' && SECRET_FIELD.test(key)) value[key] = REDACTED;
+      else scrub(value[key], depth + 1);
+    }
+  };
   const MAX_TEXT = 4000;
 
   // Installed before the page's own scripts when the document was still loading.
@@ -76,7 +93,7 @@
       let json = null;
       let parsed = false;
       try {
-        if (text) { json = JSON.parse(text); parsed = true; }
+        if (text) { json = JSON.parse(text); parsed = true; scrub(json, 0); }
       } catch (error) {}
       const picked = {};
       for (const name of USEFUL_HEADERS) {

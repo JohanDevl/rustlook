@@ -86,6 +86,11 @@ impl Fetch for PageSlot {
     }
 }
 
+/// A URL without its query and fragment, which is all a log needs of it.
+fn without_query(url: &str) -> &str {
+    url.split(['?', '#']).next().unwrap_or_default()
+}
+
 /// The bridge to a real Outlook Web page.
 pub struct LiveBridge {
     engine: Arc<dyn Engine>,
@@ -173,6 +178,7 @@ impl LiveBridge {
             }
         };
         let location = snapshot.location();
+        tracing::debug!(page = %without_query(&snapshot.url), ?location, "page");
         let previous = *self.state.borrow();
         let state = match location {
             PageLocation::Owa => {

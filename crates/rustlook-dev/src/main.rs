@@ -10,6 +10,7 @@ use rustlook_bridge::{LiveBridge, LiveOptions, SessionState};
 use rustlook_core::logging;
 use rustlook_core::paths::AppPaths;
 
+mod call;
 mod discover;
 mod engine_check;
 mod eval;
@@ -81,6 +82,17 @@ enum Command {
         /// Starts the log without waiting for a session, to test the tool without an account.
         #[arg(long, hide = true)]
         without_session: bool,
+    },
+    /// Sends read-only calls to Outlook Web and prints the shape of each answer.
+    Call {
+        #[command(flatten)]
+        session: SessionArgs,
+        /// A JSON array of `{"action": "...", "payload": {...}}` or `{"get": "/path"}`.
+        #[arg(long)]
+        script: PathBuf,
+        /// Leaves the browser running for the next run to take over.
+        #[arg(long)]
+        keep_browser: bool,
     },
     /// Evaluates JavaScript in the signed-in page and prints the shape of the result: key
     /// names and value types, never the values.
@@ -161,6 +173,18 @@ fn main() -> anyhow::Result<()> {
             sign_in_timeout: session.sign_in_timeout(),
             reload: !no_reload,
             without_session,
+        })),
+        Command::Call {
+            session,
+            script,
+            keep_browser,
+        } => runtime.block_on(call::run(call::Options {
+            kind: session.engine.into(),
+            browser_path: session.browser.clone(),
+            profile_dir: session.profile_dir()?,
+            script,
+            keep_browser,
+            sign_in_timeout: session.sign_in_timeout(),
         })),
         Command::Eval {
             session,

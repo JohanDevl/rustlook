@@ -15,6 +15,7 @@ use tokio::sync::Mutex;
 
 use crate::cdp::CdpChannel;
 use crate::engine::locate::find_installed_browser;
+use crate::engine::session_restore::keep_session;
 use crate::engine::{BoxFuture, Engine, OpenedPage};
 use crate::error::BridgeError;
 
@@ -70,6 +71,9 @@ pub fn arguments(config: &ChromiumConfig) -> Vec<String> {
         "--disable-background-timer-throttling".to_owned(),
         "--disable-renderer-backgrounding".to_owned(),
         "--disable-backgrounding-occluded-windows".to_owned(),
+        // The last run is marked as crashed so that the session cookies come back (see
+        // `session_restore`); Chromium must not offer to restore pages because of it.
+        "--hide-crash-restore-bubble".to_owned(),
     ];
     arguments.extend(config.extra_arguments.iter().cloned());
     arguments
@@ -191,6 +195,9 @@ impl ChromiumEngine {
             return Ok(());
         }
         let _ = std::fs::remove_file(profile_dir.join(PORT_FILE));
+        if let Err(error) = keep_session(&profile_dir.join("Default").join("Preferences")) {
+            tracing::warn!(%error, "the session may not survive this restart");
+        }
         let executable = find_installed_browser(self.config.executable.as_deref())?;
         let mut child = Command::new(&executable)
             .args(arguments(&self.config))

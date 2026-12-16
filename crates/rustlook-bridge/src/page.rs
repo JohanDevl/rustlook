@@ -14,7 +14,7 @@ use crate::session::{PageLocation, classify_url};
 
 /// The script injected into the page. Its version is in its first line and in `VERSION`.
 pub const SCRIPT: &str = include_str!("script/rustlook.js");
-pub const SCRIPT_VERSION: u32 = 2;
+pub const SCRIPT_VERSION: u32 = 3;
 
 /// What the evaluate call gets beyond the fetch timeout, for the round trip.
 const EVALUATE_MARGIN: Duration = Duration::from_secs(5);
@@ -247,6 +247,9 @@ mod tests {
             SCRIPT.contains("const answer = {status: response.status, headers: picked, json};")
         );
         assert!(!SCRIPT.contains("answer.session") && !SCRIPT.contains("answer.sent"));
+        // Credential-like fields of an answer are blanked before it is returned.
+        assert!(SCRIPT.contains("json = JSON.parse(text); parsed = true; scrub(json, 0);"));
+        assert!(SCRIPT.contains("/token|canary|secret|password|credential/i"));
         // And the session only goes to the page's own origin.
         assert!(SCRIPT.contains("if (target.origin !== location.origin) return"));
     }
@@ -360,7 +363,7 @@ mod tests {
             match counter.fetch_add(1, std::sync::atomic::Ordering::SeqCst) {
                 0 => Ok(json!({"result": {}, "exceptionDetails": {"text": "Uncaught", "exception": {"description": "TypeError: Cannot read properties of undefined (reading 'call')\n    at window.__rustlook.call"}}})),
                 1 => {
-                    assert!(expression.contains("const VERSION = 2;"), "the script is injected");
+                    assert!(expression.contains("const VERSION = 3;"), "the script is injected");
                     Ok(json!({"result": {}}))
                 }
                 _ => Ok(json!({"result": {"value": {"status": 204, "headers": {}, "json": null}}})),

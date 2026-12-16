@@ -6529,6 +6529,7 @@ dependencies = [
  "clap",
  "rustlook-bridge",
  "rustlook-core",
+ "serde",
  "serde_json",
  "tempfile",
  "tokio",

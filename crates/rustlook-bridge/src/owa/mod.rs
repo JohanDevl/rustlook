@@ -93,7 +93,8 @@ struct AccountInfo {
 /// The name and address of the signed-in user: the first real call Rustlook makes.
 ///
 /// The REST profile gives both. If it is not available, `GetAccountInformation` still gives
-/// the name.
+/// the name. `GetOwaUserConfiguration` would give both too, but its answer also carries
+/// download tokens, so Rustlook never asks for it.
 pub async fn whoami(bridge: &dyn Bridge) -> Result<Mailbox, BridgeError> {
     let profile = Request::get("/api/beta/me").with_session().label("me");
     match bridge.call::<RestUser>(profile).await {

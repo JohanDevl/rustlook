@@ -123,6 +123,8 @@ async fn serve(mut stream: TcpStream, throttled: Arc<AtomicUsize>) {
                         "authorized": true,
                         "anchored": header("x-anchormailbox").is_some(),
                         "action": header("action"),
+                        // Some answers of Outlook Web carry tokens: they must not come back.
+                        "Settings": {"FirstDownloadToken": "engine-check-download-token"},
                     })
                     .to_string(),
                 )
@@ -135,6 +137,19 @@ async fn serve(mut stream: TcpStream, throttled: Arc<AtomicUsize>) {
                 )
             }
         }
+        // A session cookie, as the Microsoft sign-in sets when it may not persist.
+        "/set-session" => (
+            "200 OK",
+            "Set-Cookie: engine-check-session=1; Path=/; HttpOnly\r\n".to_owned(),
+            "application/json",
+            json!({"ok": true}).to_string(),
+        ),
+        "/has-session" => (
+            "200 OK",
+            String::new(),
+            "application/json",
+            json!({"session": head.to_lowercase().contains("engine-check-session=1")}).to_string(),
+        ),
         "/expired" => (
             "440 Login Timeout",
             String::new(),
@@ -196,7 +211,13 @@ async fn session_checks(page: &Page) -> anyhow::Result<()> {
         response.status
     );
     ensure!(
-        response.body == json!({"authorized": true, "anchored": true, "action": "Probe"}),
+        response.body
+            == json!({
+                "authorized": true,
+                "anchored": true,
+                "action": "Probe",
+                "Settings": {"FirstDownloadToken": "[REDACTED]"},
+            }),
         "unexpected answer {}",
         response.body
     );
@@ -232,9 +253,9 @@ pub async fn run(options: Options) -> anyhow::Result<()> {
     config.kind = options.kind;
     config.browser_path = options.browser_path;
     config.start_url = site.url();
-    let engine = engine::create(config);
 
     println!("engine check on {}", site.url());
+    let engine = engine::create(config.clone());
     engine.start().await.context("the engine did not start")?;
     step("engine started");
     let outcome = checks(&*engine, &site, options.linger).await;
@@ -246,7 +267,49 @@ pub async fn run(options: Options) -> anyhow::Result<()> {
         "the engine still runs after stop"
     );
     step("engine stopped");
+
+    // A second run on the same profile, as when the app is started again.
+    let engine = engine::create(config);
+    engine
+        .start()
+        .await
+        .context("the engine did not start again")?;
+    let outcome = restart_checks(&*engine, &site).await;
+    let stopped = engine.stop().await;
+    outcome?;
+    stopped.context("the engine did not stop the second time")?;
     println!("engine check passed");
+    Ok(())
+}
+
+/// Opens the page of the test site, waiting for the engine to get there.
+async fn open_site_page(engine: &dyn engine::Engine, site: &TestSite) -> anyhow::Result<Page> {
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(20);
+    loop {
+        let (channel, _) = engine.open_page(false).await?;
+        let page = Page::attach(channel).await?;
+        if page.url().await?.starts_with(&site.url()) {
+            return Ok(page);
+        }
+        ensure!(
+            tokio::time::Instant::now() < deadline,
+            "the page never reached {}",
+            site.url()
+        );
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    }
+}
+
+/// The sign-in of many organizations lives in session cookies: they must survive a restart.
+async fn restart_checks(engine: &dyn engine::Engine, site: &TestSite) -> anyhow::Result<()> {
+    let page = open_site_page(engine, site).await?;
+    let response = page.fetch(&Request::get("/has-session")).await?;
+    ensure!(
+        response.body == json!({"session": true}),
+        "the session cookie did not survive the restart: {}",
+        response.body
+    );
+    step("the session survives a restart of the engine");
     Ok(())
 }
 
@@ -257,23 +320,7 @@ async fn checks(
 ) -> anyhow::Result<()> {
     ensure!(engine.is_running().await, "the engine does not answer");
 
-    // The page may still be on about:blank right after the start.
-    let page = {
-        let deadline = tokio::time::Instant::now() + Duration::from_secs(20);
-        loop {
-            let (channel, _) = engine.open_page(false).await?;
-            let page = Page::attach(channel).await?;
-            if page.url().await?.starts_with(&site.url()) {
-                break page;
-            }
-            ensure!(
-                tokio::time::Instant::now() < deadline,
-                "the page never reached {}",
-                site.url()
-            );
-            tokio::time::sleep(Duration::from_millis(200)).await;
-        }
-    };
+    let page = open_site_page(engine, site).await?;
     step("page opened and DevTools channel attached");
 
     ensure!(
@@ -342,6 +389,19 @@ async fn checks(
     }
 
     session_checks(&page).await?;
+
+    let response = page.fetch(&Request::get("/set-session")).await?;
+    ensure!(
+        response.status == 200,
+        "/set-session answered {}",
+        response.status
+    );
+    let response = page.fetch(&Request::get("/has-session")).await?;
+    ensure!(
+        response.body == json!({"session": true}),
+        "the session cookie was not kept: {}",
+        response.body
+    );
 
     engine.hide().await.context("hide")?;
     tokio::time::sleep(Duration::from_millis(800)).await;
