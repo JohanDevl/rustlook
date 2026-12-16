@@ -103,6 +103,25 @@ confirm.
 Keys can be changed in the `[keys]` table of `config.toml`; `rustlook-dev paths` prints where
 that file, the cache and the browser profile live.
 
+## Limits
+
+- **Read-only on a real mailbox, for now.** Marking, filing, deleting, drafts and sending work
+  on the demo mailbox. Against Outlook on the web each of them is switched on only after it
+  has been tried on a real mailbox with its owner watching; none has been yet.
+- **Mail is drawn with native widgets, not a web engine.** Text, headings, lists, quotes,
+  simple tables, links and pictures are shown; the colors, fonts and multi-column layouts of
+  a newsletter are not. `o` opens Outlook on the web for those.
+- **Messages are written in Markdown.** There is no rich-text editor, and a draft written in
+  another client opens as plain text. Attachments are not sent through Outlook on the web yet.
+- **One account, mail only.** No calendar, no contacts, no shared mailboxes, no rules.
+- **No push.** New mail is checked for every 30 seconds while the window is in front, every
+  5 minutes otherwise (`[sync]` in `config.toml`).
+- **Windows keeps the session only where it can** (see Requirements).
+- **Internal APIs.** Everything rests on what Outlook on the web does today. When Microsoft
+  changes it, Rustlook breaks until it is updated.
+- **No installers yet.** Build from source. Binaries built by the release workflow are not
+  signed, so Windows and macOS warn before running them.
+
 ## Build from source
 
 Rust 1.100 or newer (MSRV). The toolchain is pinned in `rust-toolchain.toml`, so `rustup`
@@ -110,7 +129,9 @@ installs the right one by itself.
 
 ```bash
 cargo run -p rustlook-ui                   # the app (binary `rustlook`)
+cargo run -p rustlook-ui -- --demo         # the app on an invented mailbox
 cargo run -p rustlook-dev -- engine-check  # checks the web engine, no account needed
+cargo run -p rustlook-dev -- read-check    # reads your mailbox like the app, reports numbers
 cargo run -p rustlook-dev -- --help        # the other developer tools
 cargo test --workspace
 ```
