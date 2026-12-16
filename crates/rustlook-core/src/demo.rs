@@ -11,8 +11,8 @@ use rustlook_store::{FolderKind, Importance, NewAttachment, NewFolder, NewMessag
 
 use crate::compose::OutgoingMessage;
 use crate::source::{
-    BodyContent, FetchedBody, MailSource, Mailbox, MessagePage, SavedDraft, Session, SourceError,
-    SourceResult,
+    BodyContent, FetchedBody, FoundMessage, MailSource, Mailbox, MessagePage, SavedDraft, Session,
+    SourceError, SourceResult,
 };
 
 const MINUTE: i64 = 60_000;
@@ -542,6 +542,44 @@ impl MailSource for DemoSource {
                 state.touch(last);
             }
             Ok(())
+        })
+    }
+
+    fn search<'a>(
+        &'a self,
+        text: &'a str,
+        limit: usize,
+    ) -> BoxFuture<'a, SourceResult<Vec<FoundMessage>>> {
+        Box::pin(async move {
+            let mut state = self.lock();
+            state.enter(format!("search {text}"))?;
+            let words: Vec<String> = rustlook_store::fold(text)
+                .split_whitespace()
+                .map(str::to_owned)
+                .collect();
+            let mut found: Vec<FoundMessage> = state
+                .messages
+                .iter()
+                .filter(|message| {
+                    let body = match &message.body {
+                        BodyContent::Html(html) => crate::html::Document::from_html(html).to_text(),
+                        BodyContent::Text(text) => text.clone(),
+                    };
+                    let header = &message.header;
+                    let everything = rustlook_store::fold(&format!(
+                        "{} {} {} {} {body}",
+                        header.subject, header.sender.name, header.sender.address, header.preview
+                    ));
+                    !words.is_empty() && words.iter().all(|word| everything.contains(word))
+                })
+                .map(|message| FoundMessage {
+                    folder_remote_id: message.folder.clone(),
+                    message: message.header.clone(),
+                })
+                .collect();
+            found.sort_by_key(|found| std::cmp::Reverse(found.message.received_at));
+            found.truncate(limit);
+            Ok(found)
         })
     }
 

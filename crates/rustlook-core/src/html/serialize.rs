@@ -62,6 +62,7 @@ fn write_inlines(content: &[Inline], html: &mut String) {
                     (style.underline, "u"),
                     (style.strikethrough, "s"),
                     (style.code, "code"),
+                    (style.highlight, "mark"),
                 ]
                 .iter()
                 .filter_map(|(set, tag)| set.then_some(*tag))

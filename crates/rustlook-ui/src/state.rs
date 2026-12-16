@@ -25,6 +25,12 @@ const LIST_LIMIT: usize = 5000;
 const SEARCH_LIMIT: usize = 500;
 /// How many people a recipient field offers at once.
 const PEOPLE_LIMIT: usize = 6;
+/// The server is asked by itself when the cache finds fewer messages than this.
+const SERVER_SEARCH_BELOW: usize = 10;
+const SERVER_SEARCH_MIN_CHARS: usize = 3;
+const SERVER_SEARCH_LIMIT: usize = 50;
+/// How long after the last keystroke the server is asked.
+const SERVER_SEARCH_DELAY: Duration = Duration::from_millis(600);
 
 /// The async runtime the engine runs on. GPUI has its own executor for the interface.
 pub fn runtime() -> &'static tokio::runtime::Runtime {
@@ -78,6 +84,18 @@ pub struct Opened {
 pub struct Search {
     pub text: String,
     pub hits: Vec<SearchHit>,
+    /// Where the search of the whole mailbox on the server stands.
+    pub server: ServerSearch,
+}
+
+/// The search on the server completes the search of the cache, which answers at once.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ServerSearch {
+    NotAsked,
+    Running,
+    /// The server answered, with this many messages the cache did not have.
+    Done(usize),
+    Failed(String),
 }
 
 /// Something the views have to react to beyond redrawing.
@@ -116,6 +134,7 @@ pub struct AppState {
     sync_task: Option<Task<()>>,
     body_task: Option<Task<()>>,
     poll_task: Option<Task<()>>,
+    search_task: Option<Task<()>>,
 }
 
 impl EventEmitter<StateEvent> for AppState {}
@@ -168,6 +187,7 @@ impl AppState {
             sync_task: None,
             body_task: None,
             poll_task: None,
+            search_task: None,
         }
     }
 
@@ -486,6 +506,7 @@ impl AppState {
     pub fn set_search(&mut self, text: &str, cx: &mut Context<Self>) {
         let text = text.trim();
         if text.is_empty() {
+            self.search_task = None;
             if self.search.take().is_some() {
                 self.close_message();
                 self.reload_messages(cx);
@@ -503,10 +524,88 @@ impl AppState {
         self.search = Some(Search {
             text: text.to_owned(),
             hits: Vec::new(),
+            server: ServerSearch::NotAsked,
         });
         self.close_message();
         self.reload_messages(cx);
         cx.emit(StateEvent::SelectionChanged);
+        self.schedule_server_search(cx);
+    }
+
+    /// The words of the search, to mark in the list and in the open message.
+    pub fn highlight_terms(&self) -> Vec<String> {
+        self.search
+            .as_ref()
+            .map(|search| {
+                SearchQuery::parse(&search.text, local_offset_minutes())
+                    .highlight_terms()
+                    .into_iter()
+                    .map(str::to_owned)
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
+    /// Asks the server by itself when the cache finds little, once the typing has stopped.
+    fn schedule_server_search(&mut self, cx: &mut Context<Self>) {
+        let few = self
+            .search
+            .as_ref()
+            .is_some_and(|search| search.hits.len() < SERVER_SEARCH_BELOW);
+        let long_enough = self
+            .search
+            .as_ref()
+            .is_some_and(|search| search.text.chars().count() >= SERVER_SEARCH_MIN_CHARS);
+        if !few || !long_enough {
+            self.search_task = None;
+            return;
+        }
+        self.search_task = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(SERVER_SEARCH_DELAY).await;
+            _ = this.update(cx, |state, cx| state.search_server(cx));
+        }));
+    }
+
+    /// Searches the whole mailbox on the server, and shows what it adds to the results.
+    pub fn search_server(&mut self, cx: &mut Context<Self>) {
+        let (Some(search), Some(account_id)) = (
+            &mut self.search,
+            self.account.as_ref().map(|account| account.id),
+        ) else {
+            return;
+        };
+        if search.server == ServerSearch::Running {
+            return;
+        }
+        search.server = ServerSearch::Running;
+        let text = search.text.clone();
+        cx.notify();
+        let engine = self.engine.clone();
+        let asked = text.clone();
+        let work = self.engine_task(cx, async move {
+            engine
+                .search_server(account_id, &asked, SERVER_SEARCH_LIMIT)
+                .await
+        });
+        self.search_task = Some(cx.spawn(async move |this, cx| {
+            let outcome = work.await;
+            _ = this.update(cx, |state, cx| {
+                // The answer to a search the user has left is of no use any more.
+                let Some(search) = state.search.as_mut().filter(|search| search.text == text)
+                else {
+                    return;
+                };
+                search.server = match outcome {
+                    Some(Ok(added)) => ServerSearch::Done(added),
+                    Some(Err(error)) => {
+                        tracing::warn!(%error, "server search failed");
+                        ServerSearch::Failed(error.to_string())
+                    }
+                    None => ServerSearch::Failed("the search stopped unexpectedly".into()),
+                };
+                state.reload(cx);
+            });
+        }));
     }
 
     /// Nothing selected, nothing in the reading pane.
@@ -609,6 +708,7 @@ impl AppState {
                 .is_trusted_sender(&opened.message.sender.address)
         });
         let allow_remote = trusted || self.images_allowed.contains(&id);
+        let terms = self.highlight_terms();
         let Some(opened) = self
             .opened
             .as_mut()
@@ -618,7 +718,11 @@ impl AppState {
         };
         opened.attachments = attachments;
         opened.body = match outcome {
-            Some(Ok(body)) => ready_body(Document::from_sanitized_html(&body.html), allow_remote),
+            Some(Ok(body)) => ready_body(
+                Document::from_sanitized_html(&body.html),
+                allow_remote,
+                &terms,
+            ),
             Some(Err(error)) => {
                 if let EngineError::Source(_) = &error {
                     self.activity = activity_for(&error);
@@ -644,12 +748,13 @@ impl AppState {
 
     /// Shows the remote pictures of the open message.
     pub fn show_images(&mut self, cx: &mut Context<Self>) {
+        let terms = self.highlight_terms();
         let Some(opened) = &mut self.opened else {
             return;
         };
         self.images_allowed.insert(opened.message.id);
         if let Body::Ready { document, .. } = &opened.body {
-            opened.body = ready_body(document.clone(), true);
+            opened.body = ready_body(document.clone(), true, &terms);
             cx.notify();
         }
     }
@@ -861,8 +966,11 @@ impl AppState {
     }
 }
 
-fn ready_body(document: Document, allow_remote: bool) -> Body {
-    let shown = document.for_display(allow_remote, &|_| None);
+fn ready_body(document: Document, allow_remote: bool, terms: &[String]) -> Body {
+    let terms: Vec<&str> = terms.iter().map(String::as_str).collect();
+    let shown = document
+        .for_display(allow_remote, &|_| None)
+        .highlighted(&terms);
     Body::Ready {
         blocked_images: document.remote_image_count() - shown.remote_image_count(),
         html: shown.to_html(),

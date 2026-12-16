@@ -72,6 +72,8 @@ pub struct TextStyle {
     pub strikethrough: bool,
     /// `code`, `kbd`, `tt`: fixed-width.
     pub code: bool,
+    /// A word the user searched for, marked in the opened message.
+    pub highlight: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

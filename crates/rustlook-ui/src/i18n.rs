@@ -184,6 +184,9 @@ texts! {
     Dismiss: "Dismiss", "Ignorer";
     Results: "results", "résultats";
     OneResult: "result", "résultat";
+    SearchingServer: "searching the whole mailbox…", "recherche dans toute la boîte…";
+    FromServer: "from the server", "du serveur";
+    ServerSearchFailed: "the server could not be searched", "recherche sur le serveur impossible";
     Messages: "Messages", "Messages";
     CloseSearch: "Close search", "Fermer la recherche";
 }

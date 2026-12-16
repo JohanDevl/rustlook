@@ -10,23 +10,25 @@ use crate::store::Store;
 /// A mail the owner sent counts more than one received: those are the people written to.
 const SENT_WEIGHT: i64 = 3;
 
-/// `text` in lower case and without the accents of Western European languages, so that
-/// `helene` finds `Hélène`.
-fn fold(text: &str) -> String {
-    text.chars()
-        .flat_map(char::to_lowercase)
-        .map(|character| match character {
-            'à' | 'á' | 'â' | 'ã' | 'ä' | 'å' => 'a',
-            'ç' => 'c',
-            'è' | 'é' | 'ê' | 'ë' => 'e',
-            'ì' | 'í' | 'î' | 'ï' => 'i',
-            'ñ' => 'n',
-            'ò' | 'ó' | 'ô' | 'õ' | 'ö' | 'ø' => 'o',
-            'ù' | 'ú' | 'û' | 'ü' => 'u',
-            'ý' | 'ÿ' => 'y',
-            other => other,
-        })
-        .collect()
+/// A character in lower case and without the accents of Western European languages, so
+/// that `helene` finds `Hélène`. Always one character for one, so positions stay aligned.
+pub fn fold_char(character: char) -> char {
+    match character.to_lowercase().next().unwrap_or(character) {
+        'à' | 'á' | 'â' | 'ã' | 'ä' | 'å' => 'a',
+        'ç' => 'c',
+        'è' | 'é' | 'ê' | 'ë' => 'e',
+        'ì' | 'í' | 'î' | 'ï' => 'i',
+        'ñ' => 'n',
+        'ò' | 'ó' | 'ô' | 'õ' | 'ö' | 'ø' => 'o',
+        'ù' | 'ú' | 'û' | 'ü' => 'u',
+        'ý' | 'ÿ' => 'y',
+        other => other,
+    }
+}
+
+/// `text` folded character by character with [`fold_char`].
+pub fn fold(text: &str) -> String {
+    text.chars().map(fold_char).collect()
 }
 
 /// Whether `typed` (already folded) is found in the name or in the address, at the start of

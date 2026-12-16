@@ -328,6 +328,44 @@ impl MailEngine {
             .ok_or(EngineError::UnknownMessage(message_id))
     }
 
+    /// Asks the server to search the whole mailbox and adds what it finds to the cache, each
+    /// message in its folder. Returns how many messages the cache did not have. Searching
+    /// the cache again then gives local and server results merged, each message once.
+    pub async fn search_server(
+        &self,
+        account_id: i64,
+        text: &str,
+        limit: usize,
+    ) -> EngineResult<usize> {
+        if text.trim().is_empty() {
+            return Ok(0);
+        }
+        let found = self.source.search(text, limit).await?;
+        let folders: HashMap<String, i64> = self
+            .store
+            .folders(account_id)?
+            .into_iter()
+            .map(|folder| (folder.remote_id, folder.id))
+            .collect();
+        let mut added = 0;
+        for found in found {
+            // A folder Rustlook does not show (calendar, contacts) or does not know yet.
+            let Some(folder_id) = folders.get(&found.folder_remote_id) else {
+                continue;
+            };
+            let known = self
+                .store
+                .message_by_remote_id(account_id, &found.message.remote_id)?;
+            // What the cache has is at least as fresh as a search result, and may carry
+            // local changes that are still waiting to be sent.
+            if known.is_none() {
+                self.store.upsert_messages(*folder_id, &[found.message])?;
+                added += 1;
+            }
+        }
+        Ok(added)
+    }
+
     /// Fetches the bodies that are not cached yet, e.g. of the neighbours of the message
     /// being read. Stops quietly at the first failure: this is only a head start.
     pub async fn prefetch_bodies(&self, message_ids: &[i64]) -> usize {

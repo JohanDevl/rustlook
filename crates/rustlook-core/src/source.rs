@@ -91,6 +91,13 @@ impl Default for BodyContent {
     }
 }
 
+/// A message the server found, with the folder it is in.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FoundMessage {
+    pub folder_remote_id: String,
+    pub message: NewMessage,
+}
+
 /// A draft as the server keeps it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SavedDraft {
@@ -161,6 +168,14 @@ pub trait MailSource: Send + Sync {
 
     /// Sends a saved draft. This is the one call that mail leaves with.
     fn send_draft<'a>(&'a self, remote_id: &'a str) -> BoxFuture<'a, SourceResult<()>>;
+
+    /// Searches the whole mailbox on the server, newest first. This complements the search
+    /// of the cache, which only knows what was synced.
+    fn search<'a>(
+        &'a self,
+        text: &'a str,
+        limit: usize,
+    ) -> BoxFuture<'a, SourceResult<Vec<FoundMessage>>>;
 
     /// People of the directory whose name or address starts with `text`.
     fn find_people<'a>(

@@ -1,5 +1,8 @@
 //! The main window: folders, message list and reading pane side by side, a status bar below.
 
+use std::collections::HashMap;
+use std::ops::Range;
+
 use gpui_kit::base::actions::Confirm;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::label::Label;
@@ -14,21 +17,23 @@ use gpui_kit::component::{
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    App, AppContext as _, Context, Entity, FocusHandle, Focusable, FontWeight,
+    App, AppContext as _, Context, Entity, FocusHandle, Focusable, FontWeight, HighlightStyle,
     InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Render, ScrollHandle,
-    ScrollStrategy, SharedString, StatefulInteractiveElement as _, Styled as _, Subscription,
-    Window, div, point, px,
+    ScrollStrategy, SharedString, StatefulInteractiveElement as _, Styled as _, StyledText,
+    Subscription, Window, div, point, px,
 };
 use jiff::tz::TimeZone;
 use rustlook_core::compose::{Draft, QuoteLabels};
+use rustlook_core::html::find_matches;
 use rustlook_core::store::{Folder, FolderKind, Message};
+use rustlook_core::store::{HIGHLIGHT_END, HIGHLIGHT_START};
 
 use crate::compose::{ComposeEvent, ComposeView};
 use crate::dates::{self, DateGroup};
 use crate::i18n::{Text, language, t};
 use crate::keymap::{self, *};
 use crate::palette::{self, Entry, Mode};
-use crate::state::{Activity, AppState, Body, Opened, StateEvent};
+use crate::state::{Activity, AppState, Body, Opened, ServerSearch, StateEvent};
 
 const ROW_HEIGHT: f32 = 66.;
 
@@ -39,6 +44,10 @@ struct Row {
     sender: SharedString,
     subject: SharedString,
     preview: SharedString,
+    /// Where the words of the search are in each line, to mark them.
+    sender_marks: Vec<Range<usize>>,
+    subject_marks: Vec<Range<usize>>,
+    preview_marks: Vec<Range<usize>>,
     date: SharedString,
     unread: bool,
     flagged: bool,
@@ -51,7 +60,13 @@ fn now_millis() -> i64 {
 }
 
 impl Row {
-    fn new(message: &Message, sent_folder: bool, now: i64, zone: &TimeZone) -> Row {
+    fn new(
+        message: &Message,
+        sent_folder: bool,
+        now: i64,
+        zone: &TimeZone,
+        found: Option<&Found<'_>>,
+    ) -> Row {
         // In the sent items and the drafts, who it goes to says more than who wrote it.
         let who = if sent_folder {
             let names: Vec<&str> = message
@@ -68,11 +83,24 @@ impl Row {
         } else {
             message.subject.clone()
         };
+        // In search results, the line under the subject is the excerpt around the match.
+        let preview = found
+            .and_then(|found| found.excerpts.get(&message.id))
+            .filter(|excerpt| !excerpt.is_empty())
+            .cloned()
+            .unwrap_or_else(|| message.preview.clone());
+        let marks = |text: &str| match found {
+            Some(found) => find_matches(text, &found.terms),
+            None => Vec::new(),
+        };
         Row {
             id: message.id,
+            sender_marks: marks(&who),
+            subject_marks: marks(&subject),
+            preview_marks: marks(&preview),
             sender: who.into(),
             subject: subject.into(),
-            preview: message.preview.clone().into(),
+            preview: preview.into(),
             date: dates::short(message.received_at, now, zone, language()).into(),
             unread: !message.is_read,
             flagged: message.is_flagged,
@@ -82,6 +110,27 @@ impl Row {
     }
 }
 
+/// What a search adds to the lines of the list.
+struct Found<'a> {
+    terms: Vec<&'a str>,
+    /// The excerpt around the first match of each message, by message id.
+    excerpts: HashMap<i64, String>,
+}
+
+/// A line of the list with the words of the search marked.
+fn marked(text: SharedString, marks: &[Range<usize>], color: gpui_kit::Hsla) -> StyledText {
+    let highlights = marks.iter().map(|range| {
+        (
+            range.clone(),
+            HighlightStyle {
+                background_color: Some(color),
+                ..HighlightStyle::default()
+            },
+        )
+    });
+    StyledText::new(text).with_highlights(highlights)
+}
+
 /// The message list grouped by date.
 struct MessageListDelegate {
     sections: Vec<(DateGroup, Vec<Row>)>,
@@ -89,13 +138,18 @@ struct MessageListDelegate {
 }
 
 impl MessageListDelegate {
-    fn set_messages(&mut self, messages: &[&Message], sent_folder: bool) {
+    fn set_messages(
+        &mut self,
+        messages: &[&Message],
+        sent_folder: bool,
+        found: Option<&Found<'_>>,
+    ) {
         let now = now_millis();
         let zone = TimeZone::system();
         self.sections.clear();
         for message in messages {
             let group = dates::group(message.received_at, now, &zone);
-            let row = Row::new(message, sent_folder, now, &zone);
+            let row = Row::new(message, sent_folder, now, &zone, found);
             match self.sections.last_mut() {
                 Some((last, rows)) if *last == group => rows.push(row),
                 _ => self.sections.push((group, vec![row])),
@@ -144,6 +198,7 @@ impl ListDelegate for MessageListDelegate {
         } else {
             FontWeight::NORMAL
         };
+        let mark = cx.theme().warning.opacity(0.35);
         Some(
             ListItem::new(("message", row.id as u64))
                 .selected(selected)
@@ -175,7 +230,7 @@ impl ListDelegate for MessageListDelegate {
                                         .text_ellipsis()
                                         .text_sm()
                                         .font_weight(weight)
-                                        .child(row.sender),
+                                        .child(marked(row.sender, &row.sender_marks, mark)),
                                 )
                                 .when(row.has_attachments, |line| {
                                     line.child(
@@ -218,7 +273,7 @@ impl ListDelegate for MessageListDelegate {
                                         .text_ellipsis()
                                         .text_sm()
                                         .font_weight(weight)
-                                        .child(row.subject),
+                                        .child(marked(row.subject, &row.subject_marks, mark)),
                                 ),
                         )
                         .child(
@@ -229,7 +284,7 @@ impl ListDelegate for MessageListDelegate {
                                 .text_ellipsis()
                                 .text_xs()
                                 .text_color(muted)
-                                .child(row.preview),
+                                .child(marked(row.preview, &row.preview_marks, mark)),
                         ),
                 ),
         )
@@ -392,9 +447,32 @@ impl Workspace {
                 .is_some_and(|folder| matches!(folder.kind, FolderKind::Sent | FolderKind::Drafts));
         let selected = state.selected;
         let listed: Vec<Message> = state.listed().into_iter().cloned().collect();
+        let terms = state.highlight_terms();
+        let excerpts: Option<HashMap<i64, String>> = state.search.as_ref().map(|search| {
+            search
+                .hits
+                .iter()
+                .map(|hit| {
+                    let excerpt: String = hit
+                        .snippet
+                        .chars()
+                        .filter(|character| ![HIGHLIGHT_START, HIGHLIGHT_END].contains(character))
+                        .collect();
+                    (
+                        hit.message.id,
+                        excerpt.split_whitespace().collect::<Vec<_>>().join(" "),
+                    )
+                })
+                .collect()
+        });
         self.list.update(cx, |list, cx| {
             let references: Vec<&Message> = listed.iter().collect();
-            list.delegate_mut().set_messages(&references, sent_folder);
+            let found = excerpts.map(|excerpts| Found {
+                terms: terms.iter().map(String::as_str).collect(),
+                excerpts,
+            });
+            list.delegate_mut()
+                .set_messages(&references, sent_folder, found.as_ref());
             let index = selected.and_then(|id| list.delegate().index_of(id));
             list.set_selected_index(index, window, cx);
             cx.notify();
@@ -457,6 +535,8 @@ impl Workspace {
             InputEvent::PressEnter { .. } => {
                 self.focus_list(window, cx);
                 self.state.update(cx, |state, cx| {
+                    // Enter also asks the server, whatever the cache found.
+                    state.search_server(cx);
                     if state.selected.is_none() {
                         state.select_relative(1, cx);
                     }
@@ -830,7 +910,13 @@ impl Workspace {
                 } else {
                     Text::Results
                 };
-                format!("{} {}", search.hits.len(), t(unit)).into()
+                let server = match &search.server {
+                    ServerSearch::NotAsked | ServerSearch::Done(0) => String::new(),
+                    ServerSearch::Running => format!(" · {}", t(Text::SearchingServer)),
+                    ServerSearch::Done(added) => format!(" · +{added} {}", t(Text::FromServer)),
+                    ServerSearch::Failed(_) => format!(" · {}", t(Text::ServerSearchFailed)),
+                };
+                format!("{} {}{server}", search.hits.len(), t(unit)).into()
             }
             (None, Some(folder)) => folder_name(folder),
             (None, None) => "".into(),

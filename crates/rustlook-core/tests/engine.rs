@@ -1091,3 +1091,116 @@ async fn people_come_from_the_cache_first_then_from_the_directory() {
             .is_empty()
     );
 }
+
+// ---------------------------------------------------------------------------------------
+// Server search
+// ---------------------------------------------------------------------------------------
+
+fn local_search(world: &World, text: &str) -> Vec<String> {
+    world
+        .store
+        .search(world.account, None, &SearchQuery::parse(text, 0), 100)
+        .unwrap()
+        .into_iter()
+        .map(|hit| hit.message.remote_id)
+        .collect()
+}
+
+#[tokio::test]
+async fn the_server_finds_what_the_cache_never_synced_and_results_merge_without_doubles() {
+    // Only the ten newest messages of the inbox are synced; the mailbox has many more.
+    let world = World::new(60, options(10, 10, 10)).await;
+    world.engine.sync(world.account).await.unwrap();
+    let old = NewMessage {
+        remote_id: "old-contract".into(),
+        subject: "Contrat de maintenance signé".into(),
+        sender: Recipient::new("Hélène Dupont", "helene@example.org"),
+        preview: "Le contrat est signé.".into(),
+        received_at: Some(NOW - 900 * 24 * HOUR),
+        is_read: true,
+        ..NewMessage::default()
+    };
+    world.source.add_message(
+        "inbox",
+        old,
+        BodyContent::Text("Le contrat est signé.".into()),
+    );
+    assert!(
+        local_search(&world, "contrat").is_empty(),
+        "too old to be in the cache"
+    );
+
+    let added = world
+        .engine
+        .search_server(world.account, "contrat", 25)
+        .await
+        .unwrap();
+    assert_eq!(added, 1);
+    assert_eq!(local_search(&world, "contrat"), ["old-contract"]);
+    assert_eq!(
+        local_search(&world, "from:helene signe"),
+        ["old-contract"],
+        "operators work on it"
+    );
+    let cached = world.message("old-contract");
+    assert_eq!(cached.folder_id, world.folder(FolderKind::Inbox).id);
+
+    // Asking again adds nothing: each message is there once.
+    assert_eq!(
+        world
+            .engine
+            .search_server(world.account, "contrat", 25)
+            .await
+            .unwrap(),
+        0
+    );
+    assert_eq!(local_search(&world, "contrat").len(), 1);
+
+    // The next sync leaves it alone: it is older than what the sync looks at.
+    world.engine.sync(world.account).await.unwrap();
+    assert!(world.cached("old-contract"));
+    // And it opens like any other message.
+    let body = world.engine.body(cached.id).await.unwrap();
+    assert!(body.text.contains("signé"));
+}
+
+#[tokio::test]
+async fn a_server_result_never_overwrites_a_local_change_that_is_waiting() {
+    let world = World::synced().await;
+    let id = world.id("demo-01");
+    assert!(!world.message("demo-01").is_read);
+    world.source.set_offline(true);
+    world.engine.mark_read(&[id], true).unwrap();
+    world.source.set_offline(false);
+    // The server still says unread; the cache keeps the user's change.
+    let subject = world.message("demo-01").subject;
+    let word = subject.split_whitespace().next().unwrap();
+    let added = world
+        .engine
+        .search_server(world.account, word, 25)
+        .await
+        .unwrap();
+    assert_eq!(added, 0);
+    assert!(world.message("demo-01").is_read);
+}
+
+#[tokio::test]
+async fn an_empty_search_asks_nothing_and_a_failure_is_reported() {
+    let world = World::synced().await;
+    assert_eq!(
+        world
+            .engine
+            .search_server(world.account, "  ", 25)
+            .await
+            .unwrap(),
+        0
+    );
+    assert!(world.source.calls().is_empty());
+    world.source.set_offline(true);
+    let error = world
+        .engine
+        .search_server(world.account, "plan", 25)
+        .await
+        .unwrap_err();
+    assert!(matches!(error, EngineError::Source(_)), "{error:?}");
+}

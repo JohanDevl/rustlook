@@ -21,7 +21,7 @@ use rustlook_core::store::{FolderKind, NewMessage, Store};
 use rustlook_ui::compose::{ComposeView, Status};
 use rustlook_ui::i18n::{self, Lang};
 use rustlook_ui::keymap;
-use rustlook_ui::state::{Activity, AppState, Body};
+use rustlook_ui::state::{Activity, AppState, Body, ServerSearch};
 use rustlook_ui::workspace::Workspace;
 
 /// 2027-01-15T12:00:00Z
@@ -931,4 +931,115 @@ fn nothing_can_be_written_in_a_read_only_mailbox(cx: &mut TestAppContext) {
     assert!(!app.composing(cx));
     app.press(cx, &["a", "f"]);
     assert!(!app.composing(cx));
+}
+
+// ---------------------------------------------------------------------------------------
+// Search: marks and the server
+// ---------------------------------------------------------------------------------------
+
+/// A message of the mailbox that is too old to have been synced.
+fn old_contract(app: &App) {
+    app.source.add_message(
+        "archive",
+        NewMessage {
+            remote_id: "old-contract".into(),
+            subject: "Contrat de maintenance signé".into(),
+            sender: rustlook_core::store::Recipient::new("Hélène Dupont", "helene@example.org"),
+            preview: "Le contrat est signé.".into(),
+            received_at: Some(NOW - 900 * 24 * 3_600_000),
+            is_read: true,
+            ..NewMessage::default()
+        },
+        BodyContent::Text("Bonjour, le contrat est signé. Hélène".into()),
+    );
+}
+
+#[gpui_kit::test]
+fn the_words_searched_for_are_marked_in_the_open_message(cx: &mut TestAppContext) {
+    let app = App::start(cx);
+    app.press(cx, &["/"]);
+    app.type_text(cx, "packag");
+    assert!(!app.listed(cx).is_empty());
+    app.press(cx, &["enter"]);
+    let html = app.read(cx, |state| {
+        match state.opened.as_ref().map(|opened| &opened.body) {
+            Some(Body::Ready { html, .. }) => html.clone(),
+            other => panic!("the message is not open: {other:?}"),
+        }
+    });
+    assert!(html.contains("<mark>packag</mark>ing"), "{html}");
+
+    // Out of the search, the same message has no mark.
+    app.press(cx, &["escape", "j"]);
+    let html = app.read(cx, |state| {
+        match state.opened.as_ref().map(|opened| &opened.body) {
+            Some(Body::Ready { html, .. }) => html.clone(),
+            other => panic!("the message is not open: {other:?}"),
+        }
+    });
+    assert!(!html.contains("<mark>"), "{html}");
+}
+
+#[gpui_kit::test]
+fn the_server_is_asked_by_itself_when_the_cache_finds_little(cx: &mut TestAppContext) {
+    let app = App::start(cx);
+    old_contract(&app);
+    app.source.clear_calls();
+    app.press(cx, &["/"]);
+    app.type_text(cx, "contrat");
+    assert!(app.listed(cx).is_empty(), "the cache does not have it");
+    assert!(
+        app.source.calls().is_empty(),
+        "the server is not asked at every keystroke"
+    );
+
+    cx.executor().advance_clock(Duration::from_secs(1));
+    cx.run_until_parked();
+    assert_eq!(app.listed(cx), ["old-contract"]);
+    assert_eq!(
+        app.read(cx, |state| state
+            .search
+            .as_ref()
+            .map(|search| search.server.clone())),
+        Some(ServerSearch::Done(1))
+    );
+    assert_eq!(app.source.calls(), ["search contrat"]);
+
+    // It opens like any message of the cache, with the word marked.
+    app.press(cx, &["enter"]);
+    assert_eq!(app.selected(cx).as_deref(), Some("old-contract"));
+    let html = app.read(cx, |state| {
+        match state.opened.as_ref().map(|opened| &opened.body) {
+            Some(Body::Ready { html, .. }) => html.clone(),
+            other => panic!("the message is not open: {other:?}"),
+        }
+    });
+    assert!(html.contains("<mark>contrat</mark>"), "{html}");
+}
+
+#[gpui_kit::test]
+fn enter_asks_the_server_at_once_and_a_failure_leaves_the_local_results(cx: &mut TestAppContext) {
+    let app = App::start(cx);
+    old_contract(&app);
+    app.press(cx, &["/"]);
+    app.type_text(cx, "signé");
+    app.press(cx, &["enter"]);
+    assert_eq!(app.listed(cx), ["old-contract"], "no need to wait");
+
+    // A search with plenty of local results does not go to the server by itself.
+    app.press(cx, &["/"]);
+    app.source.clear_calls();
+    app.source.set_offline(true);
+    app.press(cx, &["secondary-a"]);
+    app.type_text(cx, "the");
+    let local = app.listed(cx);
+    app.press(cx, &["enter"]);
+    assert_eq!(app.listed(cx), local, "what the cache found stays");
+    assert!(matches!(
+        app.read(cx, |state| state
+            .search
+            .as_ref()
+            .map(|search| search.server.clone())),
+        Some(ServerSearch::Failed(_))
+    ));
 }

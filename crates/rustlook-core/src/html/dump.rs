@@ -62,6 +62,7 @@ fn dump_inlines(content: &[Inline], depth: usize, text: &mut String) {
                     (style.underline, "underline"),
                     (style.strikethrough, "strikethrough"),
                     (style.code, "code"),
+                    (style.highlight, "highlight"),
                 ]
                 .iter()
                 .filter_map(|(set, name)| set.then_some(*name))

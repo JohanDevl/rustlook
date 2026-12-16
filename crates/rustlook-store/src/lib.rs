@@ -21,5 +21,6 @@ pub use models::{
     Account, Attachment, Folder, FolderKind, Importance, Message, MessageBody, NewAttachment,
     NewFolder, NewMessage, OutboxEntry, OutboxState, Recipient, UpsertStats,
 };
+pub use people::{fold, fold_char};
 pub use search::{Field, HIGHLIGHT_END, HIGHLIGHT_START, SearchHit, SearchQuery};
 pub use store::Store;

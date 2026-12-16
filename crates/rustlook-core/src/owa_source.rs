@@ -17,8 +17,8 @@ use rustlook_store::{FolderKind, Importance, NewAttachment, NewFolder, NewMessag
 
 use crate::compose::OutgoingMessage;
 use crate::source::{
-    BodyContent, FetchedBody, MailSource, Mailbox, MessagePage, Recipients, SavedDraft, Session,
-    SourceError, SourceResult,
+    BodyContent, FetchedBody, FoundMessage, MailSource, Mailbox, MessagePage, Recipients,
+    SavedDraft, Session, SourceError, SourceResult,
 };
 
 /// How long the user gets to sign in once the browser window is shown.
@@ -246,6 +246,15 @@ impl MailSource for OwaSource {
 
     fn send_draft<'a>(&'a self, _: &'a str) -> BoxFuture<'a, SourceResult<()>> {
         Box::pin(async { not_enabled() })
+    }
+
+    fn search<'a>(
+        &'a self,
+        _: &'a str,
+        _: usize,
+    ) -> BoxFuture<'a, SourceResult<Vec<FoundMessage>>> {
+        // The search of Outlook Web is not wired yet: the cache answers alone.
+        Box::pin(async { Ok(Vec::new()) })
     }
 
     fn find_people<'a>(
