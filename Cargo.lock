@@ -6107,8 +6107,10 @@ dependencies = [
  "markup5ever_rcdom 0.40.1+unofficial",
  "rustlook-bridge",
  "rustlook-store",
+ "serde",
  "tempfile",
  "thiserror 2.0.21",
+ "toml 1.2.3+spec-1.1.0",
  "tracing",
  "tracing-subscriber",
 ]

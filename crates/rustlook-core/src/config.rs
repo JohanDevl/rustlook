@@ -1,0 +1,400 @@
+//! The user's settings: `config.toml` in the standard configuration folder of the OS.
+//!
+//! Every key is optional. A missing file or a missing key means the default, and keys this
+//! build does not know are ignored, so a file written for a newer version still loads.
+
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+
+use serde::{Deserialize, Serialize};
+
+#[derive(Debug, thiserror::Error)]
+pub enum ConfigError {
+    #[error("cannot read {path}: {source}")]
+    Read {
+        path: String,
+        source: std::io::Error,
+    },
+    #[error("cannot write {path}: {source}")]
+    Write {
+        path: String,
+        source: std::io::Error,
+    },
+    #[error("{path} is not valid: {message}")]
+    Invalid { path: String, message: String },
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Theme {
+    /// Follows the OS setting.
+    #[default]
+    System,
+    Dark,
+    Light,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Language {
+    /// The language of the OS when it is French, English otherwise.
+    #[default]
+    Auto,
+    En,
+    Fr,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct General {
+    pub theme: Theme,
+    pub language: Language,
+    /// The base size of the text, in pixels.
+    pub font_size: f32,
+}
+
+impl Default for General {
+    fn default() -> Self {
+        General {
+            theme: Theme::default(),
+            language: Language::default(),
+            font_size: 14.0,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Engine {
+    /// The Chromium browser to use on Linux and macOS, instead of the first one found among
+    /// Chrome, Edge, Chromium and Brave. Windows uses WebView2.
+    pub browser_path: Option<PathBuf>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Sync {
+    /// Seconds between two checks for new mail while the window has the focus.
+    pub poll_focused_seconds: u64,
+    /// Seconds between two checks while the window is in the background.
+    pub poll_background_seconds: u64,
+    /// How many of the latest messages of the inbox the first sync fetches.
+    pub initial_inbox_messages: usize,
+    /// How many of the latest messages of every other folder the first sync fetches.
+    pub initial_folder_messages: usize,
+    /// Message bodies older than this many months are dropped from the cache (the headers
+    /// stay). `0` keeps them forever.
+    pub body_retention_months: u32,
+}
+
+impl Default for Sync {
+    fn default() -> Self {
+        Sync {
+            poll_focused_seconds: 30,
+            poll_background_seconds: 300,
+            initial_inbox_messages: 200,
+            initial_folder_messages: 50,
+            body_retention_months: 12,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Notifications {
+    /// A system notification for each new message of the inbox.
+    pub enabled: bool,
+    pub do_not_disturb: bool,
+}
+
+impl Default for Notifications {
+    fn default() -> Self {
+        Notifications {
+            enabled: true,
+            do_not_disturb: false,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Images {
+    /// Senders whose remote pictures load without asking: full addresses, or `@domain` for
+    /// everybody at a domain.
+    pub trusted_senders: Vec<String>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Mcp {
+    /// Whether the local MCP server for AI agents runs. Off unless the user turns it on.
+    pub enabled: bool,
+}
+
+/// Everything in `config.toml`.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Config {
+    pub general: General,
+    pub engine: Engine,
+    pub sync: Sync,
+    pub notifications: Notifications,
+    pub images: Images,
+    pub mcp: Mcp,
+    /// Keyboard shortcuts that differ from the defaults: action name to keystroke, e.g.
+    /// `archive = "e"`. The UI knows the actions and their defaults.
+    pub keys: BTreeMap<String, String>,
+}
+
+impl Config {
+    /// Parses the content of a `config.toml`.
+    pub fn parse(text: &str) -> Result<Config, String> {
+        toml::from_str::<Config>(text)
+            .map(Config::sanitized)
+            .map_err(|error| error.to_string())
+    }
+
+    /// Values a typo could make harmful are brought back into range.
+    fn sanitized(mut self) -> Config {
+        self.general.font_size = self.general.font_size.clamp(9.0, 32.0);
+        self.sync.poll_focused_seconds = self.sync.poll_focused_seconds.max(5);
+        self.sync.poll_background_seconds = self
+            .sync
+            .poll_background_seconds
+            .max(self.sync.poll_focused_seconds);
+        self.sync.initial_inbox_messages = self.sync.initial_inbox_messages.clamp(10, 5000);
+        self.sync.initial_folder_messages = self.sync.initial_folder_messages.clamp(0, 5000);
+        self
+    }
+
+    /// The settings in `path`. A missing file gives the defaults.
+    pub fn load(path: &Path) -> Result<Config, ConfigError> {
+        let text = match std::fs::read_to_string(path) {
+            Ok(text) => text,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                return Ok(Config::default());
+            }
+            Err(source) => {
+                return Err(ConfigError::Read {
+                    path: path.display().to_string(),
+                    source,
+                });
+            }
+        };
+        Config::parse(&text).map_err(|message| ConfigError::Invalid {
+            path: path.display().to_string(),
+            message,
+        })
+    }
+
+    /// Like [`Config::load`], but a broken file gives the defaults and the error to show,
+    /// so that a typo never keeps the app from starting.
+    pub fn load_or_default(path: &Path) -> (Config, Option<ConfigError>) {
+        match Config::load(path) {
+            Ok(config) => (config, None),
+            Err(error) => (Config::default(), Some(error)),
+        }
+    }
+
+    /// Writes the settings to `path`, creating its folder. Comments in the file are lost.
+    pub fn save(&self, path: &Path) -> Result<(), ConfigError> {
+        let failed = |source| ConfigError::Write {
+            path: path.display().to_string(),
+            source,
+        };
+        let text = toml::to_string_pretty(self)
+            .map_err(|error| failed(std::io::Error::other(error.to_string())))?;
+        if let Some(parent) = path
+            .parent()
+            .filter(|parent| !parent.as_os_str().is_empty())
+        {
+            std::fs::create_dir_all(parent).map_err(failed)?;
+        }
+        std::fs::write(path, text).map_err(failed)
+    }
+
+    /// Whether remote pictures of mail from `address` load without asking.
+    pub fn is_trusted_sender(&self, address: &str) -> bool {
+        let address = address.trim().to_lowercase();
+        if address.is_empty() {
+            return false;
+        }
+        self.images.trusted_senders.iter().any(|trusted| {
+            let trusted = trusted.trim().to_lowercase();
+            match trusted.strip_prefix('@') {
+                Some(domain) => !domain.is_empty() && address.ends_with(&format!("@{domain}")),
+                None => !trusted.is_empty() && address == trusted,
+            }
+        })
+    }
+
+    /// Adds `address` to the trusted senders. Returns whether the list changed.
+    pub fn trust_sender(&mut self, address: &str) -> bool {
+        let address = address.trim().to_lowercase();
+        if address.is_empty() || self.is_trusted_sender(&address) {
+            return false;
+        }
+        self.images.trusted_senders.push(address);
+        true
+    }
+
+    /// The cutoff before which cached bodies are dropped, given the time now in Unix
+    /// milliseconds. `None` when bodies are kept forever.
+    pub fn body_retention_cutoff(&self, now: i64) -> Option<i64> {
+        const MONTH: i64 = 30 * 86_400_000;
+        (self.sync.body_retention_months > 0)
+            .then(|| now - i64::from(self.sync.body_retention_months) * MONTH)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_empty_file_gives_the_defaults() {
+        let config = Config::parse("").unwrap();
+        assert_eq!(config, Config::default());
+        assert_eq!(config.general.theme, Theme::System);
+        assert_eq!(config.general.language, Language::Auto);
+        assert!(config.notifications.enabled);
+        assert!(
+            !config.mcp.enabled,
+            "the MCP server is off unless asked for"
+        );
+        assert_eq!(config.engine.browser_path, None);
+    }
+
+    #[test]
+    fn every_section_can_be_set() {
+        let config = Config::parse(
+            r#"
+            [general]
+            theme = "light"
+            language = "fr"
+            font_size = 16
+
+            [engine]
+            browser_path = "/opt/chromium/chrome"
+
+            [sync]
+            poll_focused_seconds = 15
+            poll_background_seconds = 600
+            initial_inbox_messages = 500
+            body_retention_months = 0
+
+            [notifications]
+            enabled = false
+            do_not_disturb = true
+
+            [images]
+            trusted_senders = ["news@example.com", "@example.org"]
+
+            [mcp]
+            enabled = true
+
+            [keys]
+            archive = "y"
+            delete = "d"
+            "#,
+        )
+        .unwrap();
+        assert_eq!(config.general.theme, Theme::Light);
+        assert_eq!(config.general.language, Language::Fr);
+        assert_eq!(config.general.font_size, 16.0);
+        assert_eq!(
+            config.engine.browser_path.as_deref(),
+            Some(Path::new("/opt/chromium/chrome"))
+        );
+        assert_eq!(config.sync.poll_focused_seconds, 15);
+        assert_eq!(config.sync.initial_inbox_messages, 500);
+        assert_eq!(
+            config.sync.initial_folder_messages, 50,
+            "an unset key keeps its default"
+        );
+        assert!(!config.notifications.enabled && config.notifications.do_not_disturb);
+        assert!(config.mcp.enabled);
+        assert_eq!(config.keys["archive"], "y");
+        assert_eq!(config.body_retention_cutoff(1_000_000), None);
+    }
+
+    #[test]
+    fn unknown_keys_are_ignored_and_bad_values_are_errors() {
+        let config =
+            Config::parse("future_option = 1\n[general]\nshiny = true\ntheme = \"dark\"").unwrap();
+        assert_eq!(config.general.theme, Theme::Dark);
+        assert!(Config::parse("[general]\ntheme = \"purple\"").is_err());
+        assert!(Config::parse("[general\ntheme = ").is_err());
+    }
+
+    #[test]
+    fn out_of_range_values_are_brought_back() {
+        let config = Config::parse(
+            "[general]\nfont_size = 400\n[sync]\npoll_focused_seconds = 0\npoll_background_seconds = 1\ninitial_inbox_messages = 1",
+        )
+        .unwrap();
+        assert_eq!(config.general.font_size, 32.0);
+        assert_eq!(config.sync.poll_focused_seconds, 5);
+        assert_eq!(config.sync.poll_background_seconds, 5);
+        assert_eq!(config.sync.initial_inbox_messages, 10);
+    }
+
+    #[test]
+    fn a_missing_file_is_the_defaults_and_a_broken_one_does_not_stop_the_app() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("config.toml");
+        assert_eq!(Config::load(&path).unwrap(), Config::default());
+
+        std::fs::write(&path, "[general]\ntheme = 12").unwrap();
+        let (config, error) = Config::load_or_default(&path);
+        assert_eq!(config, Config::default());
+        let error = error.unwrap().to_string();
+        assert!(
+            error.contains("config.toml") && error.contains("theme"),
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn saved_settings_load_back_the_same() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("nested").join("config.toml");
+        let mut config = Config::default();
+        config.general.theme = Theme::Dark;
+        config.engine.browser_path = Some(PathBuf::from("/usr/bin/chromium"));
+        config.keys.insert("archive".into(), "y".into());
+        assert!(config.trust_sender("News@Example.com"));
+        config.save(&path).unwrap();
+        assert_eq!(Config::load(&path).unwrap(), config);
+    }
+
+    #[test]
+    fn trusted_senders_match_addresses_and_whole_domains() {
+        let mut config = Config::default();
+        config.images.trusted_senders = vec![
+            "News@Example.com".into(),
+            "@example.org".into(),
+            "@".into(),
+            " ".into(),
+        ];
+        assert!(config.is_trusted_sender("news@example.com"));
+        assert!(config.is_trusted_sender(" NEWS@EXAMPLE.COM "));
+        assert!(config.is_trusted_sender("anyone@example.org"));
+        assert!(!config.is_trusted_sender("other@example.com"));
+        assert!(!config.is_trusted_sender("anyone@sub.example.org"));
+        assert!(!config.is_trusted_sender("anyone@notexample.org"));
+        assert!(!config.is_trusted_sender(""));
+        assert!(!config.trust_sender("news@example.com"), "already trusted");
+        assert!(config.trust_sender("ada@example.net"));
+    }
+
+    #[test]
+    fn the_retention_cutoff_counts_months_back() {
+        let config = Config::default();
+        let now = 2_000_000_000_000;
+        assert_eq!(
+            config.body_retention_cutoff(now),
+            Some(now - 12 * 30 * 86_400_000)
+        );
+    }
+}
