@@ -74,6 +74,9 @@ enum Command {
         /// Does not reload Outlook Web when the log starts (skips the start-up calls).
         #[arg(long)]
         no_reload: bool,
+        /// Starts the log without waiting for a session, to test the tool without an account.
+        #[arg(long, hide = true)]
+        without_session: bool,
     },
 }
 
@@ -129,6 +132,7 @@ fn main() -> anyhow::Result<()> {
             output,
             duration,
             no_reload,
+            without_session,
         } => runtime.block_on(discover::run(discover::Options {
             kind: session.engine.into(),
             browser_path: session.browser.clone(),
@@ -137,6 +141,7 @@ fn main() -> anyhow::Result<()> {
             duration: duration.map(Duration::from_secs),
             sign_in_timeout: session.sign_in_timeout(),
             reload: !no_reload,
+            without_session,
         })),
     }
 }

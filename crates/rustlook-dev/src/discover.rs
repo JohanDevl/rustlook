@@ -32,6 +32,9 @@ pub struct Options {
     pub sign_in_timeout: Duration,
     /// Reloads Outlook Web once the log is on, to capture its start-up calls.
     pub reload: bool,
+    /// Starts the log without waiting for a session. Only calls to Outlook Web's own hosts
+    /// are logged in any case; this exists to test the tool without an account.
+    pub without_session: bool,
 }
 
 /// Resource types worth logging. Scripts, styles, images and fonts are not API calls.
@@ -98,7 +101,10 @@ pub async fn run(options: Options) -> anyhow::Result<()> {
 }
 
 async fn capture(bridge: &LiveBridge, options: &Options) -> anyhow::Result<()> {
-    if bridge.start().await? != SessionState::SignedIn {
+    let state = bridge.start().await?;
+    if options.without_session {
+        println!("Logging without waiting for a session.");
+    } else if state != SessionState::SignedIn {
         println!("Sign in to Microsoft 365 in the browser window that just opened.");
         println!("Nothing is logged until Outlook Web is back.");
         bridge
@@ -106,14 +112,24 @@ async fn capture(bridge: &LiveBridge, options: &Options) -> anyhow::Result<()> {
             .await
             .context("the sign-in did not finish")?;
     }
-    println!("Signed in. Logging the shape of Outlook Web's API calls.");
+    println!("Logging the shape of Outlook Web's API calls.");
     let (page, mut events) = bridge.open_events().await?;
     page.channel()
         .call("Network.enable", json!({"maxPostDataSize": 1024 * 1024}))
         .await?;
     bridge.engine().show().await?;
     if options.reload {
-        page.channel().call("Page.reload", json!({})).await?;
+        if state == SessionState::SignedIn || !options.without_session {
+            page.channel().call("Page.reload", json!({})).await?;
+        } else {
+            // The page already left for the sign-in: load Outlook Web again to see its calls.
+            page.channel()
+                .call(
+                    "Page.navigate",
+                    json!({"url": rustlook_bridge::OWA_START_URL}),
+                )
+                .await?;
+        }
     }
     let mut log = Log::create(&options.output_dir)?;
     println!("Use Outlook Web in the window. Close the window or press Ctrl-C to stop.");
@@ -186,6 +202,11 @@ async fn handle(
             let url = text(params, "/request/url");
             let kind = text(params, "/type");
             if !is_allowed_url(url) || !API_RESOURCE_TYPES.contains(&kind) {
+                tracing::debug!(
+                    host = text(&shape_url(url), "/host"),
+                    kind,
+                    "not an API call of Outlook Web, skipped"
+                );
                 return Ok(());
             }
             let shaped_url = shape_url(url);
@@ -352,7 +373,222 @@ fn finish(mut entry: Pending, log: &mut Log) -> anyhow::Result<()> {
 
 #[cfg(test)]
 mod tests {
+    use rustlook_bridge::cdp::CdpChannel;
+
     use super::*;
+
+    /// A page whose DevTools answer `Network.getResponseBody` with `body`.
+    async fn page_answering(body: &'static str) -> Page {
+        let mut endpoints = CdpChannel::endpoints(false);
+        tokio::spawn(async move {
+            while let Some(command) = endpoints.commands.recv().await {
+                let answer = match command.method.as_str() {
+                    "Network.getResponseBody" => json!({"body": body, "base64Encoded": false}),
+                    "Network.getRequestPostData" => json!({"postData": "{\"late\": \"body\"}"}),
+                    _ => json!({"result": {}}),
+                };
+                command.respond(Ok(answer));
+            }
+        });
+        Page::attach(endpoints.channel).await.unwrap()
+    }
+
+    fn event(method: &str, params: Value) -> CdpEvent {
+        CdpEvent {
+            method: method.to_owned(),
+            params,
+        }
+    }
+
+    async fn replay(page: &Page, events: Vec<CdpEvent>) -> (Vec<Value>, String) {
+        let directory = tempfile::tempdir().unwrap();
+        let mut log = Log::create(&directory.path().to_path_buf()).unwrap();
+        let mut pending = HashMap::new();
+        let mut sockets = HashMap::new();
+        for event in &events {
+            handle(page, event, &mut pending, &mut sockets, &mut log)
+                .await
+                .unwrap();
+        }
+        log.file.flush().unwrap();
+        let raw = std::fs::read_to_string(&log.path).unwrap();
+        let records = raw
+            .lines()
+            .map(|line| serde_json::from_str(line).unwrap())
+            .collect();
+        (records, raw)
+    }
+
+    const ANSWER: &str = r#"{"Body":{"ResponseMessages":{"Items":[{"__type":"FindItemResponseMessage:#Exchange","ResponseClass":"Success","RootFolder":{"Items":[{"Subject":"Salary of Ada","From":{"Mailbox":{"EmailAddress":"ada@example.com"}}}]}}]}}}"#;
+
+    #[tokio::test]
+    async fn a_call_is_logged_as_shapes_without_values_or_credentials() {
+        let page = page_answering(ANSWER).await;
+        let (records, raw) = replay(
+            &page,
+            vec![
+                event(
+                    "Network.requestWillBeSent",
+                    json!({
+                        "requestId": "1",
+                        "type": "Fetch",
+                        "request": {
+                            "url": "https://outlook.cloud.microsoft/owa/service.svc?action=FindItem&app=Mail&n=7",
+                            "method": "POST",
+                            "headers": {
+                                "Action": "FindItem",
+                                "Authorization": "Bearer abc.def.ghi",
+                                "X-AnchorMailbox": "PUID:1@2",
+                                "Content-Type": "application/json; charset=utf-8",
+                            },
+                            "postData": "{\"__type\":\"FindItemJsonRequest:#Exchange\",\"Body\":{\"Traversal\":\"Shallow\",\"QueryString\":\"salary ada\"}}",
+                        }
+                    }),
+                ),
+                event(
+                    "Network.responseReceived",
+                    json!({
+                        "requestId": "1",
+                        "response": {
+                            "status": 200,
+                            "mimeType": "application/json",
+                            "headers": {"Set-Cookie": "session=secret", "Content-Type": "application/json"},
+                        }
+                    }),
+                ),
+                event(
+                    "Network.loadingFinished",
+                    json!({"requestId": "1", "encodedDataLength": 512}),
+                ),
+            ],
+        )
+        .await;
+        assert_eq!(records.len(), 1);
+        let record = &records[0];
+        assert_eq!(record["kind"], "http");
+        assert_eq!(record["method"], "POST");
+        assert_eq!(record["action"], "FindItem");
+        assert_eq!(record["status"], 200);
+        assert_eq!(record["url"]["path"], "/owa/service.svc");
+        assert_eq!(record["request_headers"]["authorization"], "[REDACTED]");
+        assert_eq!(record["request_headers"]["x-anchormailbox"], "[REDACTED]");
+        assert_eq!(
+            record["request_body"]["__type"],
+            "FindItemJsonRequest:#Exchange"
+        );
+        assert_eq!(record["request_body"]["Body"]["Traversal"], "Shallow");
+        assert_eq!(
+            record["response_headers"],
+            json!(["content-type", "set-cookie"])
+        );
+        assert_eq!(
+            record["response_body"]["Body"]["ResponseMessages"]["Items"]["of"]["__type"],
+            "FindItemResponseMessage:#Exchange"
+        );
+        for leaked in [
+            "abc.def.ghi",
+            "PUID",
+            "session=secret",
+            "Salary",
+            "salary",
+            "ada",
+        ] {
+            assert!(!raw.contains(leaked), "{leaked} leaked in {raw}");
+        }
+    }
+
+    #[tokio::test]
+    async fn scripts_and_foreign_hosts_are_not_logged() {
+        let page = page_answering("{}").await;
+        let request = |id: &str, kind: &str, url: &str| {
+            event(
+                "Network.requestWillBeSent",
+                json!({"requestId": id, "type": kind, "request": {"url": url, "method": "GET", "headers": {}}}),
+            )
+        };
+        let finished = |id: &str| {
+            event(
+                "Network.loadingFinished",
+                json!({"requestId": id, "encodedDataLength": 1}),
+            )
+        };
+        let (records, _) = replay(
+            &page,
+            vec![
+                request("1", "Script", "https://outlook.cloud.microsoft/mail/app.js"),
+                request(
+                    "2",
+                    "XHR",
+                    "https://login.microsoftonline.com/common/oauth2/v2.0/token",
+                ),
+                request(
+                    "3",
+                    "XHR",
+                    "https://browser.events.data.microsoft.com/OneCollector/1.0/",
+                ),
+                finished("1"),
+                finished("2"),
+                finished("3"),
+            ],
+        )
+        .await;
+        assert!(records.is_empty(), "{records:?}");
+    }
+
+    #[tokio::test]
+    async fn a_post_body_the_event_left_out_is_fetched_and_a_failure_is_logged() {
+        let page = page_answering("{}").await;
+        let (records, _) = replay(
+            &page,
+            vec![
+                event(
+                    "Network.requestWillBeSent",
+                    json!({"requestId": "1", "type": "XHR", "request": {
+                        "url": "https://outlook.office.com/owa/service.svc?action=CreateItem",
+                        "method": "POST", "headers": {}, "hasPostData": true,
+                    }}),
+                ),
+                event(
+                    "Network.loadingFailed",
+                    json!({"requestId": "1", "errorText": "net::ERR_INTERNET_DISCONNECTED"}),
+                ),
+            ],
+        )
+        .await;
+        assert_eq!(records.len(), 1);
+        assert_eq!(records[0]["request_body"], json!({"late": "<string:4>"}));
+        assert_eq!(records[0]["failed"], "net::ERR_INTERNET_DISCONNECTED");
+        assert_eq!(records[0]["action"], "CreateItem");
+    }
+
+    #[tokio::test]
+    async fn websocket_frames_are_logged_as_shapes() {
+        let page = page_answering("{}").await;
+        let (records, raw) = replay(
+            &page,
+            vec![
+                event(
+                    "Network.webSocketCreated",
+                    json!({"requestId": "9", "url": "wss://outlook.office.com/notificationchannel/hub?access_token=SECRET"}),
+                ),
+                event(
+                    "Network.webSocketFrameReceived",
+                    json!({"requestId": "9", "response": {"opcode": 1, "payloadData": "{\"type\":1,\"target\":\"NewMail\",\"arguments\":[{\"Subject\":\"Hi Ada\"}]}\u{1e}{\"type\":6}\u{1e}"}}),
+                ),
+                event(
+                    "Network.webSocketFrameReceived",
+                    json!({"requestId": "unknown", "response": {"payloadData": "{}"}}),
+                ),
+            ],
+        )
+        .await;
+        assert_eq!(records.len(), 2);
+        assert_eq!(records[0]["kind"], "websocket");
+        assert_eq!(records[0]["url"]["path"], "/notificationchannel/hub");
+        assert_eq!(records[1]["direction"], "received");
+        assert_eq!(records[1]["payloads"].as_array().unwrap().len(), 2);
+        assert!(!raw.contains("SECRET") && !raw.contains("Hi Ada"), "{raw}");
+    }
 
     #[test]
     fn the_action_comes_from_the_header_then_the_query() {
