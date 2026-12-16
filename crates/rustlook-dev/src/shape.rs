@@ -62,8 +62,24 @@ fn is_identifier(text: &str) -> bool {
             .all(|character| character.is_ascii_alphanumeric() || "_:#.-".contains(character))
 }
 
+/// The names `typeof` gives. They say nothing about anybody, and exploring the page with
+/// `typeof` is how its API surface is mapped.
+const TYPE_NAMES: [&str; 8] = [
+    "function",
+    "object",
+    "string",
+    "number",
+    "boolean",
+    "undefined",
+    "symbol",
+    "bigint",
+];
+
 /// What a string looks like, without giving it away.
 fn describe(text: &str) -> String {
+    if TYPE_NAMES.contains(&text) {
+        return text.to_owned();
+    }
     let length = text.chars().count();
     let digits = text.chars().filter(char::is_ascii_digit).count();
     let kind = if text.is_empty() {
@@ -405,6 +421,16 @@ mod tests {
         for leaked in ["abc.def.ghi", "a=b", "PUID", "canary-value", "Ada"] {
             assert!(!text.contains(leaked), "{leaked} leaked in {text}");
         }
+    }
+
+    #[test]
+    fn typeof_names_are_kept_for_mapping_the_page() {
+        let shaped =
+            shape(&json!({"acquireTokenSilent": "function", "config": "object", "name": "Ada"}));
+        assert_eq!(
+            shaped,
+            json!({"acquireTokenSilent": "function", "config": "object", "name": "<string:3>"})
+        );
     }
 
     #[test]

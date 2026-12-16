@@ -12,6 +12,7 @@ use rustlook_core::paths::AppPaths;
 
 mod discover;
 mod engine_check;
+mod eval;
 mod shape;
 
 #[derive(Parser)]
@@ -78,6 +79,21 @@ enum Command {
         #[arg(long, hide = true)]
         without_session: bool,
     },
+    /// Evaluates JavaScript in the signed-in page and prints the shape of the result: key
+    /// names and value types, never the values.
+    Eval {
+        #[command(flatten)]
+        session: SessionArgs,
+        /// An expression; a promise is awaited. May be given several times.
+        #[arg(long = "expr")]
+        expressions: Vec<String>,
+        /// Files holding one expression each.
+        #[arg(long = "file")]
+        files: Vec<PathBuf>,
+        /// Seconds each expression may take.
+        #[arg(long, default_value_t = 60)]
+        timeout: u64,
+    },
 }
 
 /// How to reach the signed-in page.
@@ -143,6 +159,28 @@ fn main() -> anyhow::Result<()> {
             reload: !no_reload,
             without_session,
         })),
+        Command::Eval {
+            session,
+            mut expressions,
+            files,
+            timeout,
+        } => {
+            for file in files {
+                let source = std::fs::read_to_string(&file)
+                    .with_context(|| format!("cannot read {}", file.display()))?;
+                expressions.push(source);
+            }
+            if expressions.is_empty() {
+                bail!("give at least one --expr or --file");
+            }
+            runtime.block_on(eval::run(eval::Options {
+                kind: session.engine.into(),
+                browser_path: session.browser.clone(),
+                profile_dir: session.profile_dir()?,
+                expressions,
+                timeout: Duration::from_secs(timeout),
+            }))
+        }
     }
 }
 
