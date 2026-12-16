@@ -1,0 +1,385 @@
+//! `rustlook-dev write-check`: tries the requests that change a mailbox, on a message the
+//! tool creates itself, and checks each effect by reading the mailbox again.
+//!
+//! This is how a kind of write gets proven before the app is allowed to make it. Nothing of
+//! the user's mail is touched: every step acts on one draft the tool creates, addressed to
+//! the owner of the mailbox, with a subject that says what it is. Each kind of write needs
+//! its own flag on the command line, which is the owner's consent for it:
+//!
+//! - `--drafts`: creates the draft, edits it, and throws it away at the end;
+//! - `--marks`: marks that draft unread and read, flags and unflags it;
+//! - `--moves`: moves that draft to the archive and back, and deletes what the check left
+//!   (to the deleted items, never for good);
+//! - `--send-to-self`: sends that draft, to the owner of the mailbox only.
+
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::time::Duration;
+
+use anyhow::{Context, ensure};
+use rustlook_bridge::engine::{self, EngineConfig, EngineKind};
+use rustlook_bridge::{LiveBridge, LiveOptions, SessionState};
+use rustlook_core::compose::Draft;
+use rustlook_core::owa_source::{OwaSource, Writes};
+use rustlook_core::source::MailSource;
+use rustlook_core::store::{FolderKind, NewFolder, NewMessage, Recipient};
+
+pub struct Options {
+    pub kind: EngineKind,
+    pub browser_path: Option<PathBuf>,
+    pub profile_dir: PathBuf,
+    pub sign_in_timeout: Duration,
+    pub sign_in: bool,
+    /// The kinds of writes the owner of the mailbox agreed to try.
+    pub writes: Writes,
+}
+
+/// How long a message sent to oneself gets to arrive.
+const DELIVERY_TIMEOUT: Duration = Duration::from_secs(120);
+const POLL: Duration = Duration::from_secs(3);
+
+fn step(text: &str) {
+    println!("  ok    {text}");
+}
+
+fn now_seconds() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |elapsed| elapsed.as_secs())
+}
+
+struct Check {
+    source: Arc<OwaSource>,
+    folders: Vec<NewFolder>,
+}
+
+impl Check {
+    fn folder(&self, kind: FolderKind) -> anyhow::Result<&str> {
+        self.folders
+            .iter()
+            .find(|folder| folder.kind == kind)
+            .map(|folder| folder.remote_id.as_str())
+            .with_context(|| format!("the mailbox has no {} folder", kind.as_str()))
+    }
+
+    /// The message with this id among the newest of a folder.
+    async fn find(&self, kind: FolderKind, remote_id: &str) -> anyhow::Result<Option<NewMessage>> {
+        let page = self.source.messages(self.folder(kind)?, 0, 50).await?;
+        Ok(page
+            .messages
+            .into_iter()
+            .find(|message| message.remote_id == remote_id))
+    }
+
+    /// The message with this subject among the newest of a folder.
+    async fn find_subject(
+        &self,
+        kind: FolderKind,
+        subject: &str,
+    ) -> anyhow::Result<Option<NewMessage>> {
+        let page = self.source.messages(self.folder(kind)?, 0, 50).await?;
+        Ok(page
+            .messages
+            .into_iter()
+            .find(|message| message.subject == subject))
+    }
+
+    /// Reads the draft again and checks what the last request should have changed.
+    async fn expect(
+        &self,
+        remote_id: &str,
+        what: &str,
+        test: impl Fn(&NewMessage) -> bool,
+    ) -> anyhow::Result<()> {
+        let message = self
+            .find(FolderKind::Drafts, remote_id)
+            .await?
+            .with_context(|| format!("{what}: the draft is not in the Drafts folder any more"))?;
+        ensure!(
+            test(&message),
+            "{what}: the mailbox does not show the change"
+        );
+        step(what);
+        Ok(())
+    }
+}
+
+pub async fn run(options: Options) -> anyhow::Result<()> {
+    let writes = options.writes;
+    ensure!(
+        writes.drafts,
+        "every check works on a draft the tool creates: --drafts is needed"
+    );
+    let mut config = EngineConfig::new(options.profile_dir);
+    config.kind = options.kind;
+    config.browser_path = options.browser_path;
+    let live = LiveOptions {
+        expect_session: true,
+        ..LiveOptions::default()
+    };
+    let bridge = Arc::new(LiveBridge::new(engine::create(config), live));
+    let outcome = async {
+        if bridge.start().await? != SessionState::SignedIn {
+            ensure!(
+                options.sign_in,
+                "there is no session: run again without --no-sign-in and sign in"
+            );
+            println!("Sign in to Microsoft 365 in the browser window that just opened.");
+            bridge.sign_in(options.sign_in_timeout).await?;
+        }
+        checks(bridge.clone(), writes).await
+    }
+    .await;
+    bridge.shutdown().await?;
+    outcome?;
+    println!("write check passed");
+    Ok(())
+}
+
+async fn checks(bridge: Arc<LiveBridge>, writes: Writes) -> anyhow::Result<()> {
+    let kinds: Vec<&str> = [
+        (writes.drafts, "drafts"),
+        (writes.marks, "marks"),
+        (writes.moves, "moves"),
+        (writes.send, "sending to yourself"),
+    ]
+    .iter()
+    .filter_map(|(allowed, name)| allowed.then_some(*name))
+    .collect();
+    println!(
+        "write check on the signed-in mailbox: {}. Only a draft made by this check is touched.",
+        kinds.join(", ")
+    );
+    let source = Arc::new(OwaSource::new(bridge).allowing(writes));
+    let owner = source.mailbox().await.context("who owns the mailbox")?;
+    ensure!(owner.address.contains('@'), "the mailbox gave no address");
+    let check = Check {
+        folders: source.folders().await.context("folders")?,
+        source: source.clone(),
+    };
+    let subject = format!("Rustlook write check {}", now_seconds());
+    println!("        the test message is \"{subject}\"");
+
+    // Drafts: create, then edit.
+    let mut draft = Draft::new();
+    draft.to = vec![Recipient::new(
+        owner.display_name.clone(),
+        owner.address.clone(),
+    )];
+    draft.subject = format!("{subject} (first save)");
+    draft.body =
+        "This message was written by `rustlook-dev write-check`. It can be deleted.".into();
+    let saved = source
+        .save_draft(&draft.outgoing(0))
+        .await
+        .context("creating the draft")?;
+    draft.remote_id = Some(saved.remote_id.clone());
+    draft.change_key = saved.change_key;
+    let mut id = saved.remote_id;
+    check
+        .expect(&id, "a draft is created in the Drafts folder", |message| {
+            message.is_draft && message.subject.ends_with("(first save)")
+        })
+        .await?;
+
+    draft.subject = subject.clone();
+    let saved = source
+        .save_draft(&draft.outgoing(0))
+        .await
+        .context("editing the draft")?;
+    ensure!(
+        saved.remote_id == id,
+        "editing the draft gave it another id"
+    );
+    draft.change_key = saved.change_key;
+    check
+        .expect(&id, "the draft is edited in place", |message| {
+            message.subject == subject
+        })
+        .await?;
+
+    if writes.marks {
+        let ids = [id.clone()];
+        source
+            .set_read(&ids, false)
+            .await
+            .context("marking unread")?;
+        check
+            .expect(&id, "it is marked unread", |message| !message.is_read)
+            .await?;
+        source.set_read(&ids, true).await.context("marking read")?;
+        check
+            .expect(&id, "it is marked read", |message| message.is_read)
+            .await?;
+        source.set_flagged(&ids, true).await.context("flagging")?;
+        check
+            .expect(&id, "it is flagged", |message| message.is_flagged)
+            .await?;
+        source
+            .set_flagged(&ids, false)
+            .await
+            .context("unflagging")?;
+        check
+            .expect(&id, "its flag is cleared", |message| !message.is_flagged)
+            .await?;
+        // The marks changed the version of the draft: the next save must not be refused.
+        draft.change_key = None;
+    }
+
+    if writes.moves {
+        let archive = check.folder(FolderKind::Archive)?.to_owned();
+        let drafts = check.folder(FolderKind::Drafts)?.to_owned();
+        let moved = source
+            .move_messages(std::slice::from_ref(&id), &archive)
+            .await
+            .context("moving to the archive")?;
+        let in_archive = match moved.into_iter().next().flatten() {
+            Some(new_id) => new_id,
+            None => {
+                check
+                    .find_subject(FolderKind::Archive, &subject)
+                    .await?
+                    .context("the moved draft is not in the archive")?
+                    .remote_id
+            }
+        };
+        ensure!(
+            check
+                .find(FolderKind::Archive, &in_archive)
+                .await?
+                .is_some(),
+            "the moved draft is not in the archive"
+        );
+        ensure!(
+            check
+                .find_subject(FolderKind::Drafts, &subject)
+                .await?
+                .is_none(),
+            "the moved draft is still in the Drafts folder"
+        );
+        step(if in_archive == id {
+            "it is moved to the archive, under the same id"
+        } else {
+            "it is moved to the archive, under a new id"
+        });
+        let back = source
+            .move_messages(std::slice::from_ref(&in_archive), &drafts)
+            .await
+            .context("moving back to the drafts")?;
+        id = match back.into_iter().next().flatten() {
+            Some(new_id) => new_id,
+            None => {
+                check
+                    .find_subject(FolderKind::Drafts, &subject)
+                    .await?
+                    .context("the draft did not come back to the Drafts folder")?
+                    .remote_id
+            }
+        };
+        check
+            .expect(&id, "it is moved back to the Drafts folder", |_| true)
+            .await?;
+        draft.remote_id = Some(id.clone());
+        draft.change_key = None;
+    }
+
+    if writes.send {
+        source
+            .send_draft(&draft.outgoing(0))
+            .await
+            .context("sending the draft")?;
+        ensure!(
+            check
+                .find_subject(FolderKind::Drafts, &subject)
+                .await?
+                .is_none(),
+            "the sent draft is still in the Drafts folder"
+        );
+        step("the draft is sent and leaves the Drafts folder");
+        let deadline = tokio::time::Instant::now() + DELIVERY_TIMEOUT;
+        let received = loop {
+            if let Some(message) = check.find_subject(FolderKind::Inbox, &subject).await? {
+                break message;
+            }
+            ensure!(
+                tokio::time::Instant::now() < deadline,
+                "the message sent to yourself did not arrive in the inbox in time"
+            );
+            tokio::time::sleep(POLL).await;
+        };
+        ensure!(
+            received.sender.address.eq_ignore_ascii_case(&owner.address),
+            "the message that arrived was not sent by the owner of the mailbox"
+        );
+        step("it arrives in the inbox, from yourself");
+        let sent = check.find_subject(FolderKind::Sent, &subject).await?;
+        ensure!(sent.is_some(), "no copy was kept in the sent items");
+        step("a copy is kept in the sent items");
+
+        if writes.moves {
+            let mut leftovers = vec![received.remote_id];
+            leftovers.extend(sent.map(|message| message.remote_id));
+            source
+                .delete_messages(&leftovers)
+                .await
+                .context("deleting the test messages")?;
+            ensure!(
+                check
+                    .find_subject(FolderKind::Inbox, &subject)
+                    .await?
+                    .is_none()
+                    && check
+                        .find_subject(FolderKind::Sent, &subject)
+                        .await?
+                        .is_none(),
+                "the deleted test messages are still in their folders"
+            );
+            ensure!(
+                check
+                    .find_subject(FolderKind::Deleted, &subject)
+                    .await?
+                    .is_some(),
+                "the deleted test messages are not in the deleted items"
+            );
+            step("both copies are deleted: they are in the deleted items");
+        } else {
+            println!(
+                "        left in place: the message in your inbox and its copy in the sent items"
+            );
+        }
+    } else {
+        // Nothing was sent: the draft is thrown away, which the right to write drafts covers.
+        source
+            .discard_draft(&id)
+            .await
+            .context("discarding the draft")?;
+        ensure!(
+            check
+                .find_subject(FolderKind::Drafts, &subject)
+                .await?
+                .is_none(),
+            "the discarded draft is still in the Drafts folder"
+        );
+        ensure!(
+            check
+                .find_subject(FolderKind::Deleted, &subject)
+                .await?
+                .is_some(),
+            "the discarded draft is not in the deleted items"
+        );
+        step("the draft is discarded: it is in the deleted items");
+    }
+    // A passing check must not be read as more than it is.
+    let skipped: Vec<&str> = [
+        (writes.marks, "marks"),
+        (writes.moves, "moves"),
+        (writes.send, "sending"),
+    ]
+    .iter()
+    .filter_map(|(tried, name)| (!tried).then_some(*name))
+    .collect();
+    if !skipped.is_empty() {
+        println!("        not tried: {}", skipped.join(", "));
+    }
+    Ok(())
+}

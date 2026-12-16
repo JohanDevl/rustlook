@@ -16,6 +16,7 @@ mod engine_check;
 mod eval;
 mod read_check;
 mod shape;
+mod write_check;
 
 #[derive(Parser)]
 #[command(name = "rustlook-dev", version, about = "Developer tools for Rustlook")]
@@ -92,6 +93,29 @@ enum Command {
         /// How many messages of the inbox to read.
         #[arg(long, default_value_t = 25)]
         messages: usize,
+        /// Gives up when there is no session, instead of showing the sign-in window.
+        #[arg(long)]
+        no_sign_in: bool,
+    },
+    /// Tries the requests that change a mailbox, on a draft the check creates itself and
+    /// addressed to you, and verifies each effect. Each kind of write needs its own flag:
+    /// that flag is your consent for it.
+    WriteCheck {
+        #[command(flatten)]
+        session: SessionArgs,
+        /// Creates a draft, edits it, and throws it away at the end.
+        #[arg(long)]
+        drafts: bool,
+        /// Marks that draft unread and read, flags and unflags it.
+        #[arg(long)]
+        marks: bool,
+        /// Moves that draft to the archive and back; deletes what the check left behind
+        /// (to the deleted items).
+        #[arg(long)]
+        moves: bool,
+        /// Sends that draft, to yourself only.
+        #[arg(long)]
+        send_to_self: bool,
         /// Gives up when there is no session, instead of showing the sign-in window.
         #[arg(long)]
         no_sign_in: bool,
@@ -198,6 +222,26 @@ fn main() -> anyhow::Result<()> {
             sign_in_timeout: session.sign_in_timeout(),
             messages: messages.clamp(1, 200),
             sign_in: !no_sign_in,
+        })),
+        Command::WriteCheck {
+            session,
+            drafts,
+            marks,
+            moves,
+            send_to_self,
+            no_sign_in,
+        } => runtime.block_on(write_check::run(write_check::Options {
+            kind: session.engine.into(),
+            browser_path: session.browser.clone(),
+            profile_dir: session.profile_dir()?,
+            sign_in_timeout: session.sign_in_timeout(),
+            sign_in: !no_sign_in,
+            writes: rustlook_core::owa_source::Writes {
+                marks,
+                moves,
+                drafts,
+                send: send_to_self,
+            },
         })),
         Command::Call {
             session,

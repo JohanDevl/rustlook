@@ -122,6 +122,10 @@ explicite.
   - `whoami` : le nom et l'adresse du propriétaire de la boîte ;
   - `call` : rejoue des appels en lecture seule (liste fermée d'actions) et n'affiche que
     la forme des réponses ;
+  - `write-check` : essaie les écritures sur un brouillon que l'outil crée lui-même,
+    adressé au propriétaire de la boîte, et relit la boîte après chaque étape ; chaque
+    famille demande son option (`--drafts`, `--marks`, `--moves`, `--send-to-self`), qui
+    vaut accord de l'utilisateur. **Jamais lancé à ce jour** ;
   - `read-check` : lit la vraie boîte comme le fait l'application (propriétaire, dossiers,
     liste de la boîte de réception, corps, sync dans un cache jetable) et dit ce qui a
     marché, en nombres seulement, sans rien modifier ; `--no-sign-in` renonce au lieu
@@ -193,11 +197,13 @@ travail locales, non versionnées.
     Rustlook ne lit ni n'écrit aucun cookie. Écartés : `--restore-last-session` (remplace
     la fenêtre d'app par une fenêtre de navigateur) et la préférence `restore_on_startup`
     (sans effet en mode app).
-17. **Lecture seule tant que les écritures ne sont pas vérifiées.** Deux verrous : le
-    moteur de l'application refuse toute action sur la vraie boîte (`read_only`), et
-    `OwaSource` n'écrit que les familles qu'on lui ouvre une à une (`Writes` : marques,
-    déplacements, brouillons, envoi), aucune par défaut. Chaque famille sera ouverte après
-    essai sur la vraie boîte avec l'accord de l'utilisateur.
+17. **Écritures ouvertes famille par famille, et seulement une fois prouvées.** Quatre
+    familles : marques, déplacements, brouillons, envoi. Le moteur refuse une action dont
+    la famille n'est pas permise, avant de toucher le cache ou le serveur. Sur Outlook Web,
+    l'application n'accorde que l'intersection de ce que demandent les réglages
+    (`[mailbox] writes`) et de la liste `PROVEN` du code, vide tant qu'aucun essai
+    `write-check` n'a réussi sur une vraie boîte avec l'accord de son propriétaire. Une
+    famille entre dans `PROVEN` dans le commit qui consigne son essai.
 18. **Windows : WebView2 par défaut, Chromium au choix.** WebView2 perd les cookies de
     session à l'arrêt, quoi qu'on fasse (marque de crash, `--restore-last-session`, attente
     de 40 s avant l'arrêt : trois essais en CI, même résultat). Rendre ces cookies
@@ -276,9 +282,10 @@ Ce qui dépend de l'utilisateur :
 
 1. Regarder sa boîte dans l'application (`cargo run -p rustlook-ui`) et dire ce qui ne va
    pas à l'écran : je vérifie les données, pas l'affichage de son courrier.
-2. Accord explicite, famille par famille, pour ouvrir les écritures sur Outlook Web :
-   marques (lu, drapeau), déplacements et suppressions, brouillons, puis envoi à
-   soi-même. C'est ce qui reste pour finir M3 et M5 sur la vraie boîte.
+2. Accord explicite, famille par famille, pour essayer les écritures sur Outlook Web avec
+   `rustlook-dev write-check` (il ne touche qu'un brouillon qu'il crée lui-même) :
+   `--drafts`, puis `--marks`, `--moves`, `--send-to-self`. C'est ce qui reste pour finir
+   M3 et M5 sur la vraie boîte.
 3. `whoami`, `read-check` et l'application sur de vraies machines Windows et Linux.
 
 Sans attendre :
