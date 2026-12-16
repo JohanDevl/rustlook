@@ -26,6 +26,7 @@ pub mod dates;
 pub mod i18n;
 pub mod keymap;
 pub mod palette;
+pub mod pictures;
 pub mod state;
 pub mod workspace;
 
@@ -180,6 +181,8 @@ pub fn run() {
 
     gpui_kit::application()
         .with_assets(gpui_kit::assets::AllAssets)
+        // For the remote pictures of a message, once the user has asked for them.
+        .with_http_client(Arc::new(pictures::PictureClient::new()))
         .run(move |cx| {
             gpui_kit::init(cx);
             apply_theme(config.general.theme, config.general.font_size, cx);

@@ -29,7 +29,23 @@ so that the app starts instantly and search works offline. On Unix the folder is
 mode `0700`. The cache is not encrypted by Rustlook: use full-disk encryption.
 
 **No telemetry.** Rustlook only talks to the Microsoft domains that Outlook on the web uses,
-and only through the page you signed in to.
+and only through the page you signed in to. There is one exception, which you trigger
+yourself: the remote pictures of a message.
+
+**Remote pictures are blocked by default.** Loading a picture tells its server that you opened
+the mail, so a message shows none until you ask ("Show pictures") or trust its sender. Rustlook
+then fetches those pictures itself, outside the signed-in page: no cookie, no credential and no
+referrer goes with the request, only `GET` over `http` or `https` is made, and addresses of
+your computer or of your local network are refused. The sender still learns your IP address
+and that the mail was opened: that is what the button is for.
+
+**The session is kept by the browser, not by Rustlook.** So that you do not sign in at every
+start, Rustlook tells its Chromium profile to restore the last session, the way "Continue
+where you left off" does in a browser. Rustlook itself reads and writes no cookie. On Windows
+with WebView2 this is not possible; see the README.
+
+**Nothing is sent without you.** A message only leaves after you confirm it in a dialog. A
+send that failed is never retried by itself.
 
 **Agents cannot send.** The local MCP server is off by default. Its tools read, search and
 create drafts. They never send, delete or move mail.

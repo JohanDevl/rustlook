@@ -24,6 +24,7 @@ rustlook-core.workspace = true
 sys-locale.workspace = true
 tokio.workspace = true
 tracing.workspace = true
+ureq.workspace = true
 
 [dev-dependencies]
 gpui-kit = { workspace = true, features = ["test-support"] }
