@@ -454,10 +454,10 @@ fn forward_events(webview: &ICoreWebView2) -> windows::core::Result<()> {
                 let mut parameters = PWSTR::null();
                 // SAFETY: WebView2 fills the out pointer with a string that take_pwstr frees.
                 unsafe { arguments.ParameterObjectAsJson(&mut parameters) }?;
-                let event = CdpEvent {
-                    method: name.to_owned(),
-                    params: serde_json::from_str(&take_pwstr(parameters)).unwrap_or(Value::Null),
-                };
+                let event = CdpEvent::new(
+                    name,
+                    serde_json::from_str(&take_pwstr(parameters)).unwrap_or(Value::Null),
+                );
                 for subscriber in subscribers.iter() {
                     let _ = subscriber.send(event.clone());
                 }
@@ -509,6 +509,12 @@ fn drain(ui: &Rc<Ui>) {
 }
 
 fn call(ui: &Rc<Ui>, command: CdpCommand) {
+    if command.session_id.is_some() {
+        // Worker sessions are only used by the discovery mode, which runs on Chromium.
+        return command.respond(Err(BridgeError::protocol(
+            "child sessions are not supported by the WebView2 engine",
+        )));
+    }
     let method = HSTRING::from(command.method.as_str());
     let parameters = HSTRING::from(command.params.to_string());
     let pending = Rc::new(RefCell::new(Some(command)));

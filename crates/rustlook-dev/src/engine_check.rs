@@ -23,6 +23,11 @@ pub struct Options {
     pub linger: Duration,
 }
 
+/// What the test page authenticates its own calls with. Rustlook must be able to make calls
+/// that carry it, and must never get it back.
+const SESSION_SECRET: &str = "engine-check-secret";
+const SESSION_AUTHORIZATION: &str = "Bearer engine-check-secret";
+
 /// A tiny HTTP server standing in for Outlook Web.
 struct TestSite {
     port: u16,
@@ -99,6 +104,37 @@ async fn serve(mut stream: TcpStream, throttled: Arc<AtomicUsize>) {
                 )
             }
         }
+        // Stands in for Outlook Web's API: only calls that carry the page's session pass.
+        path if path.starts_with("/owa/service.svc") => {
+            let header = |name: &str| {
+                head.lines().find_map(|line| {
+                    let (key, value) = line.split_once(':')?;
+                    key.trim()
+                        .eq_ignore_ascii_case(name)
+                        .then(|| value.trim().to_owned())
+                })
+            };
+            if header("authorization").as_deref() == Some(SESSION_AUTHORIZATION) {
+                (
+                    "200 OK",
+                    String::new(),
+                    "application/json",
+                    json!({
+                        "authorized": true,
+                        "anchored": header("x-anchormailbox").is_some(),
+                        "action": header("action"),
+                    })
+                    .to_string(),
+                )
+            } else {
+                (
+                    "401 Unauthorized",
+                    String::new(),
+                    "application/json",
+                    json!({"authorized": false}).to_string(),
+                )
+            }
+        }
         "/expired" => (
             "440 Login Timeout",
             String::new(),
@@ -118,6 +154,71 @@ async fn serve(mut stream: TcpStream, throttled: Arc<AtomicUsize>) {
     );
     let _ = stream.write_all(response.as_bytes()).await;
     let _ = stream.shutdown().await;
+}
+
+/// The page authenticates its calls with headers of its own; Rustlook's calls borrow them
+/// inside the page, and they never come back.
+async fn session_checks(page: &Page) -> anyhow::Result<()> {
+    let api = || {
+        Request::post_read("/owa/service.svc?action=Probe", json!({}))
+            .header("Action", "Probe")
+            .with_session()
+    };
+    ensure!(
+        !page.session().await?.ready,
+        "a session before the page made any call"
+    );
+    match page.fetch(&api()).await {
+        Err(BridgeError::SignInRequired) => {
+            step("without a session of the page, a call asks for a sign-in")
+        }
+        other => bail!("a call without session gave {other:?}"),
+    }
+
+    // The page makes a call of its own, as Outlook Web does all the time.
+    let own_call = format!(
+        "fetch('/owa/service.svc?action=Boot', {{method: 'POST', headers: {{'Authorization': '{SESSION_AUTHORIZATION}', 'X-AnchorMailbox': 'PUID:engine-check', 'Action': 'Boot'}}}}).then(response => response.status)"
+    );
+    let status = page.channel().evaluate(&own_call).await?;
+    ensure!(
+        status == json!(200),
+        "the page's own call answered {status}"
+    );
+    ensure!(
+        page.session().await?.ready,
+        "the page's call was not noticed"
+    );
+
+    let response = page.fetch(&api()).await?;
+    ensure!(
+        response.status == 200,
+        "the call with the page's session answered {}",
+        response.status
+    );
+    ensure!(
+        response.body == json!({"authorized": true, "anchored": true, "action": "Probe"}),
+        "unexpected answer {}",
+        response.body
+    );
+    step("a call borrows the session of the page");
+
+    let visible = page
+        .channel()
+        .evaluate("JSON.stringify([window.__rustlook.session(), Object.keys(window.__rustlook)])")
+        .await?;
+    let leaked = format!("{response:?} {visible}");
+    ensure!(
+        !leaked.contains(SESSION_SECRET) && !leaked.to_lowercase().contains("bearer"),
+        "the session of the page leaked: {leaked}"
+    );
+    step("the session never leaves the page");
+
+    let foreign = Request::get("https://outlook.office.com/owa/service.svc").with_session();
+    match page.fetch(&foreign).await {
+        Err(BridgeError::Protocol(_)) => step("the session is not lent to another origin"),
+        other => bail!("a foreign origin with session gave {other:?}"),
+    }
+    Ok(())
 }
 
 fn step(text: &str) {
@@ -239,6 +340,8 @@ async fn checks(
         Err(BridgeError::Protocol(_)) => step("a URL outside Outlook Web is refused"),
         other => bail!("a foreign URL gave {other:?}"),
     }
+
+    session_checks(&page).await?;
 
     engine.hide().await.context("hide")?;
     tokio::time::sleep(Duration::from_millis(800)).await;

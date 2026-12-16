@@ -57,6 +57,9 @@ pub struct Request {
     pub timeout: Duration,
     /// A short name for logs, e.g. the action. Never mail content.
     pub label: String,
+    /// Whether the page adds the headers of its own session (authorization and the like).
+    /// Only possible for a path on the page's own origin; the values never reach Rust.
+    pub with_session: bool,
 }
 
 impl Request {
@@ -70,6 +73,7 @@ impl Request {
             body: None,
             idempotent,
             timeout: DEFAULT_TIMEOUT,
+            with_session: false,
         }
     }
 
@@ -103,6 +107,12 @@ impl Request {
         self
     }
 
+    /// Asks the page to authenticate the call like its own.
+    pub fn with_session(mut self) -> Self {
+        self.with_session = true;
+        self
+    }
+
     pub fn label(mut self, label: impl Into<String>) -> Self {
         self.label = label.into();
         self
@@ -111,7 +121,13 @@ impl Request {
     /// Refuses a URL that would make the page fetch from anywhere but Outlook Web and the
     /// Microsoft services it uses.
     pub fn check_url(&self) -> Result<(), BridgeError> {
-        if is_allowed_url(&self.url) {
+        // The session of the page is only lent to calls on the page's own origin.
+        let allowed = if self.with_session {
+            self.url.starts_with('/') && is_allowed_url(&self.url)
+        } else {
+            is_allowed_url(&self.url)
+        };
+        if allowed {
             Ok(())
         } else {
             Err(BridgeError::protocol(format!(
@@ -230,6 +246,26 @@ mod tests {
         let text = error.to_string();
         assert!(text.contains("https://evil.example/x"), "{text}");
         assert!(!text.contains("access=1"), "{text}");
+    }
+
+    #[test]
+    fn the_session_is_only_lent_to_paths_of_the_page() {
+        assert!(
+            Request::get("/owa/service.svc")
+                .with_session()
+                .check_url()
+                .is_ok()
+        );
+        for url in [
+            "https://substrate.office.com/search/api/v2/query",
+            "https://outlook.office.com/owa/service.svc",
+            "//evil.example/owa/service.svc",
+        ] {
+            assert!(
+                Request::get(url).with_session().check_url().is_err(),
+                "{url}"
+            );
+        }
     }
 
     #[test]

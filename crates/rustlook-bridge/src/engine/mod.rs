@@ -47,7 +47,8 @@ impl EngineConfig {
         EngineConfig {
             kind: EngineKind::Auto,
             profile_dir: profile_dir.into(),
-            start_url: crate::OWA_START_URL.to_owned(),
+            // Blank, so that the page script is in place before Outlook Web loads.
+            start_url: "about:blank".to_owned(),
             browser_path: None,
         }
     }

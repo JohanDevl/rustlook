@@ -30,12 +30,28 @@ const MAX_MESSAGE_BYTES: usize = 128 * 1024 * 1024;
 pub struct CdpEvent {
     pub method: String,
     pub params: Value,
+    /// The child session (a worker of the page) the event comes from, when it is not the
+    /// target of the channel itself.
+    pub session_id: Option<String>,
+}
+
+impl CdpEvent {
+    /// An event of the target of the channel.
+    pub fn new(method: impl Into<String>, params: Value) -> Self {
+        CdpEvent {
+            method: method.into(),
+            params,
+            session_id: None,
+        }
+    }
 }
 
 /// A command on its way to the target, for engines that serve commands themselves.
 pub struct CdpCommand {
     pub method: String,
     pub params: Value,
+    /// The child session the command is for. `None` is the target of the channel.
+    pub session_id: Option<String>,
     reply: oneshot::Sender<Result<Value, BridgeError>>,
 }
 
@@ -127,10 +143,33 @@ impl CdpChannel {
         params: Value,
         timeout: Duration,
     ) -> Result<Value, BridgeError> {
+        self.send_command(None, method, params, timeout).await
+    }
+
+    /// Runs a command in a child session of the target, such as a worker attached with
+    /// `Target.setAutoAttach` in flat mode. Only the discovery mode needs this.
+    pub async fn call_in_session(
+        &self,
+        session_id: &str,
+        method: &str,
+        params: Value,
+    ) -> Result<Value, BridgeError> {
+        self.send_command(Some(session_id.to_owned()), method, params, COMMAND_TIMEOUT)
+            .await
+    }
+
+    async fn send_command(
+        &self,
+        session_id: Option<String>,
+        method: &str,
+        params: Value,
+        timeout: Duration,
+    ) -> Result<Value, BridgeError> {
         let (reply, answer) = oneshot::channel();
         let command = CdpCommand {
             method: method.to_owned(),
             params,
+            session_id,
             reply,
         };
         self.commands.send(command).map_err(|_| closed())?;
@@ -221,7 +260,10 @@ async fn pump<S>(
                 };
                 let id = next_id;
                 next_id += 1;
-                let frame = json!({"id": id, "method": command.method, "params": command.params});
+                let mut frame = json!({"id": id, "method": command.method, "params": command.params});
+                if let Some(session_id) = &command.session_id {
+                    frame["sessionId"] = json!(session_id);
+                }
                 if stream.send(Message::text(frame.to_string())).await.is_err() {
                     command.respond(Err(closed()));
                     break;
@@ -246,6 +288,10 @@ async fn pump<S>(
                     let event = CdpEvent {
                         method: method.to_owned(),
                         params: frame.get("params").cloned().unwrap_or(Value::Null),
+                        session_id: frame
+                            .get("sessionId")
+                            .and_then(Value::as_str)
+                            .map(str::to_owned),
                     };
                     if events.send(event).is_err() {
                         break;
@@ -299,15 +345,23 @@ pub(crate) mod test_support {
             while let Some(Ok(Message::Text(text))) = stream.next().await {
                 let frame: Value = serde_json::from_str(text.as_str()).unwrap();
                 let method = frame["method"].as_str().unwrap_or_default();
-                let reply = match answer(method, &frame["params"]) {
+                let mut reply = match answer(method, &frame["params"]) {
                     Ok(result) => json!({"id": frame["id"], "result": result}),
                     Err(message) => json!({"id": frame["id"], "error": {"message": message}}),
                 };
+                // As Chromium does in flat mode, the answer names the session it is for.
+                if let Some(session_id) = frame.get("sessionId") {
+                    reply["sessionId"] = session_id.clone();
+                    reply["result"]["sessionSeen"] = session_id.clone();
+                }
                 if stream.send(Message::text(reply.to_string())).await.is_err() {
                     break;
                 }
                 for event in events.take().unwrap_or_default() {
-                    let frame = json!({"method": event.method, "params": event.params});
+                    let mut frame = json!({"method": event.method, "params": event.params});
+                    if let Some(session_id) = &event.session_id {
+                        frame["sessionId"] = json!(session_id);
+                    }
                     let _ = stream.send(Message::text(frame.to_string())).await;
                 }
             }
@@ -384,14 +438,33 @@ mod tests {
 
     #[tokio::test]
     async fn events_arrive_only_when_asked_for() {
-        let navigated = CdpEvent {
-            method: "Page.frameNavigated".into(),
-            params: json!({"frame": {"url": "https://outlook.office.com/mail/"}}),
-        };
+        let navigated = CdpEvent::new(
+            "Page.frameNavigated",
+            json!({"frame": {"url": "https://outlook.office.com/mail/"}}),
+        );
         let url = serve_with_events(|_, _| Ok(json!({})), vec![navigated.clone()]).await;
         let (channel, events) = CdpChannel::connect(&url, true).await.unwrap();
         channel.call("Page.enable", json!({})).await.unwrap();
         assert_eq!(events.unwrap().recv().await, Some(navigated));
+    }
+
+    #[tokio::test]
+    async fn commands_and_events_of_a_worker_session_carry_its_id() {
+        let from_worker = CdpEvent {
+            session_id: Some("WORKER".into()),
+            ..CdpEvent::new("Network.requestWillBeSent", json!({"requestId": "1"}))
+        };
+        let url = serve_with_events(|_, _| Ok(json!({})), vec![from_worker.clone()]).await;
+        let (channel, events) = CdpChannel::connect(&url, true).await.unwrap();
+        let answer = channel
+            .call_in_session("WORKER", "Network.enable", json!({}))
+            .await
+            .unwrap();
+        assert_eq!(answer["sessionSeen"], "WORKER");
+        let mut events = events.unwrap();
+        assert_eq!(events.recv().await, Some(from_worker));
+        let plain = channel.call("Network.enable", json!({})).await.unwrap();
+        assert_eq!(plain.get("sessionSeen"), None);
     }
 
     #[tokio::test]

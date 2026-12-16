@@ -214,6 +214,9 @@ pub fn shape_headers(headers: &Value) -> Value {
             shape_of_text(&percent_decode(text))
         } else if STRUCTURAL_HEADERS.contains(&lower.as_str()) {
             json!(redact(text).chars().take(200).collect::<String>())
+        } else if text.starts_with(['{', '[']) && serde_json::from_str::<Value>(text).is_ok() {
+            // Outlook Web passes some parameters as JSON in headers of their own.
+            shape_of_text(text)
         } else {
             json!(describe(text))
         };
@@ -404,6 +407,7 @@ mod tests {
             "Action": "FindConversation",
             "Content-Type": "application/json; charset=utf-8",
             "X-OWA-CorrelationId": "0f8fad5b-d9cb-469f-a165-70867728950e",
+            "FolderParams": "{\"TimeZoneStr\":\"Romance Standard Time\",\"Owner\":\"Ada\"}",
             "X-OWA-UrlPostData": "%7B%22__type%22%3A%22FindFolderJsonRequest%3A%23Exchange%22%2C%22Name%22%3A%22Ada%22%7D",
         }));
         assert_eq!(shaped["authorization"], REDACTED);
@@ -413,6 +417,10 @@ mod tests {
         assert_eq!(shaped["action"], "FindConversation");
         assert_eq!(shaped["content-type"], "application/json; charset=utf-8");
         assert_eq!(shaped["x-owa-correlationid"], "<id:36>");
+        assert_eq!(
+            shaped["folderparams"],
+            json!({"TimeZoneStr": "<string:21>", "Owner": "<string:3>"})
+        );
         assert_eq!(
             shaped["x-owa-urlpostdata"],
             json!({"__type": "FindFolderJsonRequest:#Exchange", "Name": "<string:3>"})

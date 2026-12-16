@@ -1,24 +1,73 @@
-// The script Rustlook injects into the Outlook Web page. Version 1.
+// The script Rustlook injects into the Outlook Web page. Version 2.
 //
-// It adds one function, `__rustlook.call(request)`, which runs a `fetch` from inside the page
-// (so with the page's own session) and returns `{status, headers, json}`.
+// It adds `__rustlook.call(request)`, which runs a `fetch` from inside the page and returns
+// `{status, headers, json}`.
 //
-// What it must never do: return a cookie, an `Authorization` value or any other credential.
-// Only the response headers listed in USEFUL_HEADERS are passed on.
+// Outlook Web authenticates its calls with headers it builds itself. For a request marked
+// `session: true`, the script puts the same headers on Rustlook's call. To know them, it
+// watches the calls the page makes to its own `/owa/service.svc` and remembers a short list
+// of their headers. Those values stay in this closure, inside the page: nothing here returns
+// them, logs them or stores them, and `__rustlook.session()` only says whether they are there.
+//
+// What the script must never do: return a cookie, an `Authorization` value or any other
+// credential. Only the response headers listed in USEFUL_HEADERS are passed on.
 (() => {
-  const VERSION = 1;
+  const VERSION = 2;
   if (window.__rustlook && window.__rustlook.version === VERSION) return;
 
   const USEFUL_HEADERS = ['content-type', 'retry-after', 'x-owa-error', 'x-calculatedbetarget'];
+  // The headers of the page's own calls that say who is calling, as opposed to what is called.
+  const SESSION_HEADERS = [
+    'authorization',
+    'x-anchormailbox',
+    'x-owa-sessionid',
+    'x-owa-hosted-ux',
+    'x-req-source',
+    'x-tenantid',
+    'x-client-version',
+    'prefer',
+  ];
+  const SESSION_PATH = '/owa/service.svc';
   const MAX_TEXT = 4000;
 
-  const call = async ({method, url, headers, body, timeoutMs}) => {
+  // Installed before the page's own scripts when the document was still loading.
+  const early = document.readyState === 'loading';
+  const nativeFetch = window.fetch;
+  let session = null;
+
+  const remember = (input, init) => {
+    const url = new URL(typeof input === 'string' ? input : input.url, location.href);
+    if (url.origin !== location.origin || url.pathname !== SESSION_PATH) return;
+    const sent = new Headers((init && init.headers) || (input instanceof Request ? input.headers : undefined));
+    if (!sent.has('authorization')) return;
+    const headers = {};
+    for (const name of SESSION_HEADERS) {
+      const value = sent.get(name);
+      if (value !== null) headers[name] = value;
+    }
+    session = {headers, at: Date.now()};
+  };
+
+  window.fetch = function (input, init) {
+    try { remember(input, init); } catch (error) {}
+    return nativeFetch.apply(this, arguments);
+  };
+
+  const call = async ({method, url, headers, body, timeoutMs, session: withSession}) => {
+    const target = new URL(url, location.origin);
+    let sent = headers || {};
+    if (withSession) {
+      // The page's credentials only ever go back to the page's own origin.
+      if (target.origin !== location.origin) return {status: 0, headers: {}, json: null, error: 'foreign-origin'};
+      if (!session) return {status: 0, headers: {}, json: null, error: 'no-session'};
+      sent = {...session.headers, ...sent};
+    }
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), timeoutMs || 30000);
     try {
-      const response = await fetch(new URL(url, location.origin).toString(), {
+      const response = await nativeFetch.call(window, target.toString(), {
         method: method || 'GET',
-        headers: headers || {},
+        headers: sent,
         body: body === undefined || body === null ? undefined : (typeof body === 'string' ? body : JSON.stringify(body)),
         credentials: 'include',
         signal: controller.signal,
@@ -45,8 +94,15 @@
     }
   };
 
+  // Whether the page has made an authenticated call yet, and how long ago. Never the values.
+  const sessionState = () => ({
+    ready: session !== null,
+    ageMs: session ? Date.now() - session.at : null,
+    early,
+  });
+
   Object.defineProperty(window, '__rustlook', {
-    value: Object.freeze({version: VERSION, call}),
+    value: Object.freeze({version: VERSION, call, session: sessionState}),
     configurable: true,
     enumerable: false,
     writable: false,

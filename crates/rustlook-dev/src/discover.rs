@@ -47,7 +47,35 @@ struct Pending {
     started: Instant,
     record: Map<String, Value>,
     mime: String,
-    wanted: bool,
+}
+
+/// A request is known by its id within the page or within one of its workers.
+type RequestKey = (Option<String>, String);
+
+/// Runs `method` where the event came from: the page, or the worker session.
+async fn call_where(
+    page: &Page,
+    session_id: Option<&str>,
+    method: &str,
+    params: Value,
+) -> Result<Value, rustlook_bridge::BridgeError> {
+    match session_id {
+        Some(session_id) => {
+            page.channel()
+                .call_in_session(session_id, method, params)
+                .await
+        }
+        None => page.channel().call(method, params).await,
+    }
+}
+
+fn network_enable() -> Value {
+    json!({"maxPostDataSize": 1024 * 1024})
+}
+
+/// Workers attach to the session automatically and do not wait for a debugger.
+fn auto_attach() -> Value {
+    json!({"autoAttach": true, "waitForDebuggerOnStart": false, "flatten": true})
 }
 
 struct Log {
@@ -115,7 +143,11 @@ async fn capture(bridge: &LiveBridge, options: &Options) -> anyhow::Result<()> {
     println!("Logging the shape of Outlook Web's API calls.");
     let (page, mut events) = bridge.open_events().await?;
     page.channel()
-        .call("Network.enable", json!({"maxPostDataSize": 1024 * 1024}))
+        .call("Network.enable", network_enable())
+        .await?;
+    // Outlook Web makes most of its mail calls from a web worker: follow the workers too.
+    page.channel()
+        .call("Target.setAutoAttach", auto_attach())
         .await?;
     bridge.engine().show().await?;
     if options.reload {
@@ -138,8 +170,8 @@ async fn capture(bridge: &LiveBridge, options: &Options) -> anyhow::Result<()> {
     let deadline = options
         .duration
         .map(|duration| tokio::time::Instant::now() + duration);
-    let mut pending: HashMap<String, Pending> = HashMap::new();
-    let mut sockets: HashMap<String, (String, usize)> = HashMap::new();
+    let mut pending: HashMap<RequestKey, Pending> = HashMap::new();
+    let mut sockets: HashMap<RequestKey, (String, usize)> = HashMap::new();
     loop {
         let sleep = async {
             match deadline {
@@ -191,13 +223,36 @@ fn action_of(headers: &Value, url: &Value) -> Option<String> {
 async fn handle(
     page: &Page,
     event: &CdpEvent,
-    pending: &mut HashMap<String, Pending>,
-    sockets: &mut HashMap<String, (String, usize)>,
+    pending: &mut HashMap<RequestKey, Pending>,
+    sockets: &mut HashMap<RequestKey, (String, usize)>,
     log: &mut Log,
 ) -> anyhow::Result<()> {
     let params = &event.params;
-    let id = text(params, "/requestId").to_owned();
+    let session = event.session_id.as_deref();
+    let request_id = text(params, "/requestId").to_owned();
+    let id: RequestKey = (event.session_id.clone(), request_id.clone());
     match event.method.as_str() {
+        "Target.attachedToTarget" => {
+            // A worker of the page (or of another worker): log its network too.
+            let worker = text(params, "/sessionId");
+            let kind = text(params, "/targetInfo/type");
+            if !worker.is_empty() && kind.contains("worker") {
+                let channel = page.channel();
+                let _ = channel
+                    .call_in_session(worker, "Network.enable", network_enable())
+                    .await;
+                let _ = channel
+                    .call_in_session(worker, "Target.setAutoAttach", auto_attach())
+                    .await;
+                let _ = channel
+                    .call_in_session(worker, "Runtime.runIfWaitingForDebugger", json!({}))
+                    .await;
+                println!(
+                    "{:>7.1}s  following a {kind}",
+                    log.started.elapsed().as_secs_f64()
+                );
+            }
+        }
         "Network.requestWillBeSent" => {
             let url = text(params, "/request/url");
             let kind = text(params, "/type");
@@ -216,6 +271,10 @@ async fn handle(
                 .unwrap_or_default();
             let mut record = Map::new();
             record.insert("kind".into(), json!("http"));
+            record.insert(
+                "context".into(),
+                json!(if session.is_some() { "worker" } else { "page" }),
+            );
             record.insert("resource".into(), json!(kind));
             record.insert("method".into(), json!(text(params, "/request/method")));
             if let Some(action) = action_of(&headers, &shaped_url) {
@@ -225,12 +284,13 @@ async fn handle(
             record.insert("request_headers".into(), shape_headers(&headers));
             let body = match params.pointer("/request/postData").and_then(Value::as_str) {
                 Some(body) => Some(body.to_owned()),
-                None if params.pointer("/request/hasPostData") == Some(&json!(true)) => page
-                    .channel()
-                    .call("Network.getRequestPostData", json!({"requestId": id}))
-                    .await
-                    .ok()
-                    .and_then(|answer| answer.get("postData")?.as_str().map(str::to_owned)),
+                None if params.pointer("/request/hasPostData") == Some(&json!(true)) => {
+                    let asked = json!({"requestId": request_id});
+                    call_where(page, session, "Network.getRequestPostData", asked)
+                        .await
+                        .ok()
+                        .and_then(|answer| answer.get("postData")?.as_str().map(str::to_owned))
+                }
                 None => None,
             };
             if let Some(body) = body {
@@ -242,7 +302,6 @@ async fn handle(
                     started: Instant::now(),
                     record,
                     mime: String::new(),
-                    wanted: true,
                 },
             );
         }
@@ -272,12 +331,13 @@ async fn handle(
                 .and_then(Value::as_f64)
                 .unwrap_or_default() as u64;
             entry.record.insert("bytes".into(), json!(size));
-            let textual = entry.mime.contains("json") || entry.mime.contains("text");
-            if entry.wanted && textual && size <= MAX_BODY_BYTES {
-                let body = page
-                    .channel()
-                    .call("Network.getResponseBody", json!({"requestId": id}))
-                    .await;
+            // The start-up data comes as `application/x-javascript` although it is JSON.
+            let textual = ["json", "text", "javascript"]
+                .iter()
+                .any(|kind| entry.mime.contains(kind));
+            if textual && size <= MAX_BODY_BYTES {
+                let asked = json!({"requestId": request_id});
+                let body = call_where(page, session, "Network.getResponseBody", asked).await;
                 if let Ok(body) = body
                     && body.get("base64Encoded") != Some(&json!(true))
                 {
@@ -394,10 +454,7 @@ mod tests {
     }
 
     fn event(method: &str, params: Value) -> CdpEvent {
-        CdpEvent {
-            method: method.to_owned(),
-            params,
-        }
+        CdpEvent::new(method, params)
     }
 
     async fn replay(page: &Page, events: Vec<CdpEvent>) -> (Vec<Value>, String) {
@@ -495,6 +552,52 @@ mod tests {
         ] {
             assert!(!raw.contains(leaked), "{leaked} leaked in {raw}");
         }
+    }
+
+    #[tokio::test]
+    async fn calls_made_by_a_worker_are_logged_with_their_own_request_ids() {
+        let page = page_answering(ANSWER).await;
+        let in_worker = |method: &str, params: Value| CdpEvent {
+            session_id: Some("W1".into()),
+            ..event(method, params)
+        };
+        let request = json!({
+            "requestId": "1",
+            "type": "Fetch",
+            "request": {
+                "url": "https://outlook.cloud.microsoft/owa/service.svc?action=FindConversation",
+                "method": "POST",
+                "headers": {"Action": "FindConversation"},
+            }
+        });
+        let (records, _) = replay(
+            &page,
+            vec![
+                event(
+                    "Target.attachedToTarget",
+                    json!({"sessionId": "W1", "targetInfo": {"type": "worker", "url": "blob:x"}}),
+                ),
+                // The same request id in the page and in the worker: two different calls.
+                event("Network.requestWillBeSent", request.clone()),
+                in_worker("Network.requestWillBeSent", request),
+                in_worker(
+                    "Network.responseReceived",
+                    json!({"requestId": "1", "response": {"status": 200, "mimeType": "application/x-javascript", "headers": {}}}),
+                ),
+                in_worker(
+                    "Network.loadingFinished",
+                    json!({"requestId": "1", "encodedDataLength": 10}),
+                ),
+            ],
+        )
+        .await;
+        assert_eq!(records.len(), 1, "only the worker's call finished");
+        assert_eq!(records[0]["context"], "worker");
+        assert_eq!(records[0]["action"], "FindConversation");
+        assert!(
+            records[0]["response_body"].is_object(),
+            "a JavaScript mime type is read as JSON"
+        );
     }
 
     #[tokio::test]

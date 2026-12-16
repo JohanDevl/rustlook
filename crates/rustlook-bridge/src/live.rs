@@ -18,10 +18,6 @@ use crate::session::{PageLocation, SessionState};
 const SIGN_IN_POLL: Duration = Duration::from_millis(500);
 /// How long the page gets after the engine started to show where it stands.
 const FIRST_PAGE_WAIT: Duration = Duration::from_secs(30);
-/// Outlook Web first loads, then sends a visitor without session to the sign-in page about a
-/// second later. Without a probe, a document that stayed on Outlook Web this long counts as
-/// signed in.
-const SETTLE: Duration = Duration::from_secs(8);
 
 /// Checks, with a real call, that Outlook Web answers for the signed-in user.
 pub type Probe = Arc<dyn for<'a> Fn(&'a dyn Fetch) -> BoxFuture<'a, bool> + Send + Sync>;
@@ -34,9 +30,11 @@ pub struct LiveOptions {
     /// Whether a session is expected in the profile. Then the window is hidden from the start
     /// and a sign-in page means the session expired.
     pub expect_session: bool,
-    /// Decides that the page is signed in. Without one, a document that stays on Outlook Web
-    /// for a few seconds counts as signed in.
+    /// An extra check, with a real call, that the page is signed in. Without one, the page
+    /// counts as signed in once it has made an authenticated call of its own.
     pub probe: Option<Probe>,
+    /// The page the engine is sent to: Outlook Web.
+    pub home_url: String,
 }
 
 impl Default for LiveOptions {
@@ -46,6 +44,7 @@ impl Default for LiveOptions {
             retry: RetryPolicy::default(),
             expect_session: false,
             probe: None,
+            home_url: crate::OWA_START_URL.to_owned(),
         }
     }
 }
@@ -142,6 +141,12 @@ impl LiveBridge {
         {
             tracing::debug!(%error, "could not hide the window");
         }
+        // The engine starts on a blank page, so that the script is in place before Outlook
+        // Web runs: it has to see the page's first calls.
+        let page = self.queue.fetcher().page().await?;
+        if page.snapshot().await?.location() == PageLocation::Other {
+            page.navigate(&self.options.home_url).await?;
+        }
         let deadline = tokio::time::Instant::now() + FIRST_PAGE_WAIT;
         loop {
             let (state, location) = self.observe().await?;
@@ -171,10 +176,12 @@ impl LiveBridge {
         let previous = *self.state.borrow();
         let state = match location {
             PageLocation::Owa => {
-                let answers = match &self.options.probe {
-                    Some(probe) => snapshot.loaded && probe(self.queue.fetcher()).await,
-                    None => snapshot.loaded && snapshot.age_ms >= SETTLE.as_millis() as u64,
-                };
+                // Outlook Web loads first and sends a visitor without session to the sign-in
+                // a second later. Only a page that made an authenticated call has a session.
+                let mut answers = self.page_session_ready().await?;
+                if answers && let Some(probe) = &self.options.probe {
+                    answers = probe(self.queue.fetcher()).await;
+                }
                 if answers {
                     SessionState::SignedIn
                 } else {
@@ -196,6 +203,10 @@ impl LiveBridge {
 
     async fn snapshot(&self) -> Result<PageSnapshot, BridgeError> {
         self.queue.fetcher().page().await?.snapshot().await
+    }
+
+    async fn page_session_ready(&self) -> Result<bool, BridgeError> {
+        Ok(self.queue.fetcher().page().await?.session().await?.ready)
     }
 
     /// Shows the window and waits until the user has signed in, then hides it again.
@@ -266,8 +277,9 @@ mod tests {
     /// An engine whose page is served by the test: it answers `location.href` with `url` and
     /// script calls with `answer`.
     struct FakeEngine {
-        /// How long the document has been there, in milliseconds.
-        age: Arc<AtomicUsize>,
+        /// Whether the page made an authenticated call of its own.
+        session: Arc<AtomicBool>,
+        navigated_to: Arc<std::sync::Mutex<Vec<String>>>,
         url: Arc<std::sync::Mutex<String>>,
         status: Arc<AtomicUsize>,
         shown: AtomicBool,
@@ -279,7 +291,8 @@ mod tests {
     impl FakeEngine {
         fn at(url: &str) -> Arc<Self> {
             Arc::new(FakeEngine {
-                age: Arc::new(AtomicUsize::new(60_000)),
+                session: Arc::new(AtomicBool::new(true)),
+                navigated_to: Arc::default(),
                 url: Arc::new(std::sync::Mutex::new(url.to_owned())),
                 status: Arc::new(AtomicUsize::new(200)),
                 shown: AtomicBool::new(false),
@@ -304,13 +317,23 @@ mod tests {
                 self.opened.fetch_add(1, Ordering::SeqCst);
                 let mut endpoints = CdpChannel::endpoints(false);
                 let url = self.url.clone();
-                let age = self.age.clone();
+                let session = self.session.clone();
+                let navigated_to = self.navigated_to.clone();
                 let status = self.status.clone();
                 tokio::spawn(async move {
                     while let Some(command) = endpoints.commands.recv().await {
+                        if command.method == "Page.navigate" {
+                            let target = command.params["url"].as_str().unwrap_or_default();
+                            navigated_to.lock().unwrap().push(target.to_owned());
+                            *url.lock().unwrap() = target.to_owned();
+                            command.respond(Ok(json!({})));
+                            continue;
+                        }
                         let expression = command.params["expression"].as_str().unwrap_or_default();
                         let value = if expression == crate::page::SNAPSHOT_EXPRESSION {
-                            json!({"url": url.lock().unwrap().clone(), "loaded": true, "ageMs": age.load(Ordering::SeqCst)})
+                            json!({"url": url.lock().unwrap().clone(), "loaded": true, "ageMs": 60_000})
+                        } else if expression == crate::page::SESSION_EXPRESSION {
+                            json!({"ready": session.load(Ordering::SeqCst), "ageMs": 10, "early": true})
                         } else if expression.starts_with("window.__rustlook.call(") {
                             json!({"status": status.load(Ordering::SeqCst), "headers": {}, "json": {"ok": true}})
                         } else {
@@ -350,6 +373,10 @@ mod tests {
         LiveBridge::new(engine.clone(), options)
     }
 
+    fn bridge_for(engine: &Arc<FakeEngine>) -> LiveBridge {
+        bridge(engine, LiveOptions::default())
+    }
+
     #[tokio::test]
     async fn outlook_web_in_the_page_means_signed_in() {
         let engine = FakeEngine::at(OWA);
@@ -363,10 +390,10 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
-    async fn a_document_that_just_loaded_is_not_trusted_yet() {
+    async fn outlook_web_without_a_call_of_its_own_is_not_trusted_yet() {
         // Outlook Web loads first and redirects a visitor without session a second later.
         let engine = FakeEngine::at(OWA);
-        engine.age.store(700, Ordering::SeqCst);
+        engine.session.store(false, Ordering::SeqCst);
         let bridge = Arc::new(bridge(&engine, LiveOptions::default()));
         assert_eq!(bridge.refresh().await.unwrap(), SessionState::SignedOut);
         let starting = {
@@ -383,8 +410,23 @@ mod tests {
         let engine = FakeEngine::at(OWA);
         let bridge = bridge(&engine, LiveOptions::default());
         assert_eq!(bridge.start().await.unwrap(), SessionState::SignedIn);
-        engine.age.store(100, Ordering::SeqCst);
+        // The new document has not made its first call yet.
+        engine.session.store(false, Ordering::SeqCst);
         assert_eq!(bridge.refresh().await.unwrap(), SessionState::SignedIn);
+    }
+
+    #[tokio::test]
+    async fn a_blank_engine_is_sent_to_outlook_web_once_the_script_is_in_place() {
+        let engine = FakeEngine::at("about:blank");
+        let bridge = bridge(&engine, LiveOptions::default());
+        assert_eq!(bridge.start().await.unwrap(), SessionState::SignedIn);
+        assert_eq!(*engine.navigated_to.lock().unwrap(), [OWA]);
+
+        // A page that is already somewhere is left where it is.
+        let engine = FakeEngine::at(LOGIN);
+        let bridge = bridge_for(&engine);
+        bridge.start().await.unwrap();
+        assert!(engine.navigated_to.lock().unwrap().is_empty());
     }
 
     #[tokio::test]
