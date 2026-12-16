@@ -4,10 +4,21 @@
 //! No secret is ever stored here: the Microsoft session lives in the web engine's own profile.
 #![forbid(unsafe_code)]
 
+mod accounts;
 mod error;
+mod folders;
+mod messages;
 mod migrations;
+mod models;
+mod outbox;
+mod search;
 mod store;
 
 pub use error::{Result, StoreError};
 pub use migrations::latest_version;
+pub use models::{
+    Account, Attachment, Folder, FolderKind, Importance, Message, MessageBody, NewAttachment,
+    NewFolder, NewMessage, OutboxEntry, OutboxState, Recipient, UpsertStats,
+};
+pub use search::{Field, HIGHLIGHT_END, HIGHLIGHT_START, SearchHit, SearchQuery};
 pub use store::Store;

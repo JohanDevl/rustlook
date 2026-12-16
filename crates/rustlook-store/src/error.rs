@@ -14,4 +14,6 @@ pub enum StoreError {
     SchemaTooNew { found: i64, supported: i64 },
     #[error("the database lock is poisoned")]
     Poisoned,
+    #[error("folder {0} is not in the cache")]
+    UnknownFolder(i64),
 }

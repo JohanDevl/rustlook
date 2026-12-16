@@ -3,7 +3,10 @@ use rusqlite::Connection;
 use crate::error::{Result, StoreError};
 
 /// One script per schema version, applied in order. Never edit a script that shipped: add one.
-const MIGRATIONS: &[&str] = &[include_str!("migrations/0001_meta.sql")];
+const MIGRATIONS: &[&str] = &[
+    include_str!("migrations/0001_meta.sql"),
+    include_str!("migrations/0002_mail.sql"),
+];
 
 /// The schema version this build writes.
 pub fn latest_version() -> i64 {
