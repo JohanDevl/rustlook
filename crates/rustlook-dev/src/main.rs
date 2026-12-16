@@ -1,9 +1,18 @@
 //! Developer tools for Rustlook. Nothing here ships to users.
 
+use std::path::PathBuf;
+use std::time::Duration;
+
 use anyhow::{Context, bail};
-use clap::{Parser, Subcommand};
+use clap::{Parser, Subcommand, ValueEnum};
+use rustlook_bridge::engine::{self, EngineConfig, EngineKind};
+use rustlook_bridge::{LiveBridge, LiveOptions, SessionState};
 use rustlook_core::logging;
 use rustlook_core::paths::AppPaths;
+
+mod discover;
+mod engine_check;
+mod shape;
 
 #[derive(Parser)]
 #[command(name = "rustlook-dev", version, about = "Developer tools for Rustlook")]
@@ -12,23 +21,144 @@ struct Cli {
     command: Command,
 }
 
+#[derive(Clone, Copy, ValueEnum)]
+enum EngineChoice {
+    /// WebView2 on Windows, an installed Chromium browser elsewhere.
+    Auto,
+    /// An installed Chromium browser, on any OS.
+    Chromium,
+}
+
+impl From<EngineChoice> for EngineKind {
+    fn from(choice: EngineChoice) -> Self {
+        match choice {
+            EngineChoice::Auto => EngineKind::Auto,
+            EngineChoice::Chromium => EngineKind::Chromium,
+        }
+    }
+}
+
 #[derive(Subcommand)]
 enum Command {
     /// Prints the folders Rustlook uses on this machine.
     Paths,
+    /// Checks the web engine against a local test page. Needs no Microsoft account.
+    EngineCheck {
+        #[arg(long, value_enum, default_value = "auto")]
+        engine: EngineChoice,
+        /// The Chromium browser to use instead of searching for one.
+        #[arg(long)]
+        browser: Option<PathBuf>,
+        /// Seconds to keep the window open before stopping.
+        #[arg(long, default_value_t = 0)]
+        linger: u64,
+    },
+    /// Opens the sign-in window if there is no session, and waits until Outlook Web is there.
+    Signin {
+        #[command(flatten)]
+        session: SessionArgs,
+    },
     /// Signs in if needed, then prints the name and address of the mailbox owner (M1).
     Whoami,
-    /// Opens Outlook Web and logs the shape of its API calls, with credentials masked (M1.5).
-    Discover,
+    /// Opens Outlook Web and logs the shape of its API calls: URLs, actions, header names and
+    /// payload structure. Credentials are redacted and values are never written.
+    Discover {
+        #[command(flatten)]
+        session: SessionArgs,
+        /// Where the log goes. The default folder is ignored by git.
+        #[arg(long, default_value = "discover-output")]
+        output: PathBuf,
+        /// Stops after this many seconds instead of waiting for Ctrl-C or the window to close.
+        #[arg(long)]
+        duration: Option<u64>,
+        /// Does not reload Outlook Web when the log starts (skips the start-up calls).
+        #[arg(long)]
+        no_reload: bool,
+    },
+}
+
+/// How to reach the signed-in page.
+#[derive(clap::Args)]
+struct SessionArgs {
+    #[arg(long, value_enum, default_value = "auto")]
+    engine: EngineChoice,
+    /// The Chromium browser to use instead of searching for one.
+    #[arg(long)]
+    browser: Option<PathBuf>,
+    /// The browser profile to use instead of Rustlook's own.
+    #[arg(long)]
+    profile: Option<PathBuf>,
+    /// Minutes to wait for the user to sign in.
+    #[arg(long, default_value_t = 15)]
+    sign_in_minutes: u64,
+}
+
+impl SessionArgs {
+    fn profile_dir(&self) -> anyhow::Result<PathBuf> {
+        match &self.profile {
+            Some(profile) => Ok(profile.clone()),
+            None => Ok(AppPaths::detect()
+                .context("the OS gives no home folder")?
+                .browser_profile()),
+        }
+    }
+
+    fn sign_in_timeout(&self) -> Duration {
+        Duration::from_secs(self.sign_in_minutes * 60)
+    }
 }
 
 fn main() -> anyhow::Result<()> {
     logging::init("info");
+    let runtime = tokio::runtime::Runtime::new().context("no async runtime")?;
     match Cli::parse().command {
         Command::Paths => paths(),
+        Command::EngineCheck {
+            engine,
+            browser,
+            linger,
+        } => runtime.block_on(engine_check::run(engine_check::Options {
+            kind: engine.into(),
+            browser_path: browser,
+            linger: Duration::from_secs(linger),
+        })),
+        Command::Signin { session } => runtime.block_on(signin(session)),
         Command::Whoami => bail!("`whoami` arrives with milestone M1 (bridge)"),
-        Command::Discover => bail!("`discover` arrives with milestone M1.5 (endpoint discovery)"),
+        Command::Discover {
+            session,
+            output,
+            duration,
+            no_reload,
+        } => runtime.block_on(discover::run(discover::Options {
+            kind: session.engine.into(),
+            browser_path: session.browser.clone(),
+            profile_dir: session.profile_dir()?,
+            output_dir: output,
+            duration: duration.map(Duration::from_secs),
+            sign_in_timeout: session.sign_in_timeout(),
+            reload: !no_reload,
+        })),
     }
+}
+
+async fn signin(session: SessionArgs) -> anyhow::Result<()> {
+    let mut config = EngineConfig::new(session.profile_dir()?);
+    config.kind = session.engine.into();
+    config.browser_path = session.browser.clone();
+    let bridge = LiveBridge::new(engine::create(config), LiveOptions::default());
+    let outcome = async {
+        if bridge.start().await? == SessionState::SignedIn {
+            println!("Already signed in.");
+        } else {
+            println!("Sign in to Microsoft 365 in the browser window that just opened.");
+            bridge.sign_in(session.sign_in_timeout()).await?;
+            println!("Signed in. The session stays in Rustlook's browser profile.");
+        }
+        anyhow::Ok(())
+    }
+    .await;
+    bridge.shutdown().await?;
+    outcome
 }
 
 fn paths() -> anyhow::Result<()> {
