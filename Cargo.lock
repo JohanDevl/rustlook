@@ -6585,6 +6585,7 @@ dependencies = [
  "jiff 1.1.1",
  "rustlook-core",
  "sys-locale",
+ "tempfile",
  "tokio",
  "tracing",
 ]

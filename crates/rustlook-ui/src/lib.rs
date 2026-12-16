@@ -21,6 +21,7 @@ use rustlook_core::source::Session;
 use rustlook_core::store::Store;
 use rustlook_core::{APP_NAME, logging};
 
+pub mod compose;
 pub mod dates;
 pub mod i18n;
 pub mod keymap;
@@ -126,6 +127,10 @@ fn live_backend(config: &Config) -> Result<Backend, String> {
     let bridge = {
         let _runtime = state::runtime().enter();
         let mut engine = EngineConfig::new(paths.browser_profile());
+        engine.kind = match config.engine.kind {
+            config::EngineKind::Auto => web_engine::EngineKind::Auto,
+            config::EngineKind::Chromium => web_engine::EngineKind::Chromium,
+        };
         engine.browser_path = config.engine.browser_path.clone();
         Arc::new(LiveBridge::new(web_engine::create(engine), options))
     };

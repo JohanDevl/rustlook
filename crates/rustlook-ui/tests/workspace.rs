@@ -3,16 +3,22 @@
 //! Each test mounts the real [`Workspace`] in a headless window and sends real key events,
 //! so the key bindings, the focus and the handlers are all in play.
 
+use std::cell::RefCell;
 use std::collections::BTreeMap;
+use std::rc::Rc;
 use std::sync::Arc;
+use std::time::Duration;
 
 use gpui_kit::base::Root;
 use gpui_kit::test::TestWindowExt;
 use gpui_kit::{AppContext as _, Entity, TestAppContext, Window, WindowHandle, px, size};
+use rustlook_core::compose::Draft;
 use rustlook_core::config::Config;
 use rustlook_core::demo::DemoSource;
 use rustlook_core::engine::{MailEngine, SyncOptions};
-use rustlook_core::store::{FolderKind, Store};
+use rustlook_core::source::BodyContent;
+use rustlook_core::store::{FolderKind, NewMessage, Store};
+use rustlook_ui::compose::{ComposeView, Status};
 use rustlook_ui::i18n::{self, Lang};
 use rustlook_ui::keymap;
 use rustlook_ui::state::{Activity, AppState, Body};
@@ -34,6 +40,7 @@ struct Mailbox {
 
 struct App {
     window: WindowHandle<Root>,
+    workspace: Entity<Workspace>,
     state: Entity<AppState>,
     source: Arc<DemoSource>,
 }
@@ -74,13 +81,18 @@ impl App {
         });
         cx.run_until_parked();
         let window_state = state.clone();
+        let mounted = Rc::new(RefCell::new(None));
+        let slot = mounted.clone();
         let window = cx.open_window(size(px(1280.), px(820.)), move |window, cx| {
             let workspace = cx.new(|cx| Workspace::new(window_state, window, cx));
+            *slot.borrow_mut() = Some(workspace.clone());
             Root::new(workspace, window, cx)
         });
         cx.run_until_parked();
+        let workspace = mounted.borrow_mut().take().expect("the window was built");
         App {
             window,
+            workspace,
             state,
             source,
         }
@@ -149,6 +161,39 @@ impl App {
         self.read(cx, |state| {
             state.folder().map(|folder| folder.kind).unwrap()
         })
+    }
+
+    /// Whether a message is being written.
+    fn composing(&self, cx: &mut TestAppContext) -> bool {
+        cx.update(|cx| self.workspace.read(cx).compose().is_some())
+    }
+
+    /// Looks at the compose pane, with its fields read into the draft.
+    fn compose<T>(
+        &self,
+        cx: &mut TestAppContext,
+        read: impl FnOnce(&mut ComposeView, &mut gpui_kit::Context<ComposeView>) -> T,
+    ) -> T {
+        let compose = cx
+            .update(|cx| self.workspace.read(cx).compose().cloned())
+            .expect("a message is being written");
+        let value = cx.update(|cx| compose.update(cx, read));
+        cx.run_until_parked();
+        value
+    }
+
+    fn draft(&self, cx: &mut TestAppContext) -> Draft {
+        self.compose(cx, |compose, cx| compose.draft(cx).clone())
+    }
+
+    /// The messages of a folder on the "server" that are not part of the demo mailbox.
+    fn written(&self, folder: &str) -> Vec<NewMessage> {
+        self.source
+            .server_folder(folder)
+            .into_iter()
+            .filter(|id| id.starts_with("draft-"))
+            .map(|id| self.source.server_message(&id).unwrap().1)
+            .collect()
     }
 
     fn open_folder_id(&self, cx: &mut TestAppContext) -> String {
@@ -544,4 +589,346 @@ fn a_read_only_mailbox_is_read_and_never_changed(cx: &mut TestAppContext) {
             "{call} is not a read"
         );
     }
+}
+
+// ---------------------------------------------------------------------------------------
+// Writing
+// ---------------------------------------------------------------------------------------
+
+#[gpui_kit::test]
+fn a_new_message_is_written_and_sent_from_the_keyboard_after_a_confirmation(
+    cx: &mut TestAppContext,
+) {
+    let app = App::start(cx);
+    app.press(cx, &["c"]);
+    assert!(app.composing(cx));
+
+    // The recipient completes from the people of the mailbox; Tab takes the first one.
+    app.type_text(cx, "ada");
+    let offered = app.compose(cx, |compose, _| compose.suggestions().to_vec());
+    assert_eq!(offered[0].address, "ada.lovelace@example.com");
+    app.press(cx, &["tab"]);
+    assert_eq!(app.draft(cx).to[0].address, "ada.lovelace@example.com");
+
+    // Tab walks on: Cc, the subject, the text.
+    app.press(cx, &["tab", "tab"]);
+    app.type_text(cx, "Hello");
+    app.press(cx, &["tab"]);
+    app.type_text(cx, "Hi **Ada**");
+    let draft = app.draft(cx);
+    assert_eq!(draft.subject, "Hello");
+    assert_eq!(draft.body, "Hi **Ada**");
+    assert!(draft.cc.is_empty());
+
+    // Asking to send only opens the confirmation: nothing left yet.
+    app.press(cx, &["secondary-enter"]);
+    assert!(app.written("sent").is_empty());
+    assert!(app.composing(cx));
+
+    app.press(cx, &["enter"]);
+    assert!(
+        !app.composing(cx),
+        "the pane closes once the message is sent"
+    );
+    let sent = app.written("sent");
+    assert_eq!(sent.len(), 1);
+    assert_eq!(sent[0].subject, "Hello");
+    assert_eq!(sent[0].to[0].address, "ada.lovelace@example.com");
+    assert_eq!(
+        app.source.server_body(&sent[0].remote_id),
+        Some(BodyContent::Html("<p>Hi <strong>Ada</strong></p>".into()))
+    );
+    assert!(app.written("drafts").is_empty(), "no draft is left behind");
+
+    // The sent items of the app show it.
+    app.press(cx, &["g", "s"]);
+    assert!(app.listed(cx).contains(&sent[0].remote_id));
+}
+
+#[gpui_kit::test]
+fn a_message_is_not_sent_when_the_confirmation_is_declined(cx: &mut TestAppContext) {
+    let app = App::start(cx);
+    app.press(cx, &["c"]);
+    app.type_text(cx, "ada.lovelace@example.com");
+    app.press(cx, &["tab", "tab"]);
+    app.type_text(cx, "Subject");
+    app.press(cx, &["tab"]);
+    app.type_text(cx, "Text");
+    app.press(cx, &["secondary-enter", "escape"]);
+    assert!(app.written("sent").is_empty());
+    assert!(
+        app.composing(cx),
+        "the message is still there to be changed"
+    );
+    assert!(
+        !app.source
+            .calls()
+            .iter()
+            .any(|call| call.starts_with("send_draft"))
+    );
+    // And the cursor is back where it was.
+    app.type_text(cx, " and more");
+    assert_eq!(app.draft(cx).body, "Text and more");
+}
+
+#[gpui_kit::test]
+fn a_message_without_a_recipient_is_refused_before_any_confirmation(cx: &mut TestAppContext) {
+    let app = App::start(cx);
+    app.press(cx, &["c", "tab", "tab"]);
+    app.type_text(cx, "Hello");
+    app.press(cx, &["secondary-enter"]);
+    let notice = app.compose(cx, |compose, _| compose.notice().map(str::to_owned));
+    assert_eq!(notice.as_deref(), Some("Add at least one recipient."));
+    // Enter would confirm a dialog if there was one: there is none.
+    app.press(cx, &["enter"]);
+    assert!(app.composing(cx));
+    assert!(
+        !app.source
+            .calls()
+            .iter()
+            .any(|call| call.starts_with("send_draft"))
+    );
+
+    // Something that is not an address is told too, and Shift+Tab walks back to say it.
+    app.press(cx, &["shift-tab", "shift-tab"]);
+    app.type_text(cx, "nobody at all");
+    app.press(cx, &["secondary-enter"]);
+    let notice = app.compose(cx, |compose, _| compose.notice().map(str::to_owned));
+    assert!(
+        notice
+            .as_deref()
+            .unwrap_or_default()
+            .contains("« nobody at all » is not an address"),
+        "{notice:?}"
+    );
+    assert!(
+        !app.source
+            .calls()
+            .iter()
+            .any(|call| call.starts_with("send_draft"))
+    );
+}
+
+#[gpui_kit::test]
+fn r_replies_to_the_open_message_with_the_original_quoted(cx: &mut TestAppContext) {
+    let app = App::start(cx);
+    // Nothing open: nothing to reply to.
+    app.press(cx, &["r"]);
+    assert!(!app.composing(cx));
+
+    app.press(cx, &["j", "r"]);
+    let draft = app.draft(cx);
+    assert_eq!(draft.to[0].address, "grace.hopper@example.com");
+    assert!(
+        draft.subject.to_lowercase().starts_with("re: "),
+        "{}",
+        draft.subject
+    );
+    assert!(
+        draft
+            .quote
+            .as_deref()
+            .unwrap_or_default()
+            .contains("<blockquote>")
+    );
+
+    // The cursor is in the text: typing writes the reply.
+    app.type_text(cx, "Thanks Grace");
+    assert_eq!(app.draft(cx).body, "Thanks Grace");
+    app.press(cx, &["secondary-enter", "enter"]);
+    let sent = app.written("sent");
+    assert_eq!(sent.len(), 1);
+    let Some(BodyContent::Html(html)) = app.source.server_body(&sent[0].remote_id) else {
+        panic!("a reply is HTML");
+    };
+    assert!(html.starts_with("<p>Thanks Grace</p><hr>"), "{html}");
+    assert!(html.contains("<b>From:</b> Grace Hopper"), "{html}");
+}
+
+#[gpui_kit::test]
+fn a_and_f_reply_to_all_and_forward(cx: &mut TestAppContext) {
+    let app = App::start(cx);
+    app.press(cx, &["j", "a"]);
+    let all = app.draft(cx);
+    assert_eq!(all.kind, rustlook_core::compose::ComposeKind::ReplyAll);
+    assert!(
+        !all.to
+            .iter()
+            .chain(&all.cc)
+            .any(|person| person.address == "demo.user@example.com"),
+        "one does not write to oneself"
+    );
+    app.press(cx, &["escape"]);
+    assert!(
+        !app.composing(cx),
+        "a reply nobody typed in closes without a trace"
+    );
+    assert!(app.written("drafts").is_empty());
+
+    app.press(cx, &["f"]);
+    let forward = app.draft(cx);
+    assert_eq!(forward.kind, rustlook_core::compose::ComposeKind::Forward);
+    assert_eq!(forward.recipient_count(), 0);
+    assert!(forward.subject.starts_with("FW: "), "{}", forward.subject);
+}
+
+#[gpui_kit::test]
+fn escape_keeps_the_draft_which_opens_again_from_the_drafts_folder(cx: &mut TestAppContext) {
+    let app = App::start(cx);
+    app.press(cx, &["c"]);
+    app.type_text(cx, "grace.hopper@example.com");
+    app.press(cx, &["tab", "tab"]);
+    app.type_text(cx, "Later");
+    app.press(cx, &["tab"]);
+    app.type_text(cx, "- one\n- two");
+    app.press(cx, &["escape"]);
+    assert!(!app.composing(cx));
+    let drafts = app.written("drafts");
+    assert_eq!(drafts.len(), 1);
+    assert_eq!(drafts[0].subject, "Later");
+
+    // In the Drafts folder, Enter opens it to be written on, as it was typed.
+    app.press(cx, &["g", "d"]);
+    assert_eq!(app.open_folder(cx), FolderKind::Drafts);
+    assert!(app.listed(cx).contains(&drafts[0].remote_id));
+    let position = app
+        .listed(cx)
+        .iter()
+        .position(|id| id == &drafts[0].remote_id)
+        .unwrap();
+    for _ in 0..=position {
+        app.press(cx, &["j"]);
+    }
+    assert_eq!(app.selected(cx), Some(drafts[0].remote_id.clone()));
+    app.press(cx, &["enter"]);
+    let draft = app.draft(cx);
+    assert_eq!(draft.subject, "Later");
+    assert_eq!(draft.body, "- one\n- two");
+    assert_eq!(draft.to[0].address, "grace.hopper@example.com");
+    assert_eq!(
+        draft.remote_id.as_deref(),
+        Some(drafts[0].remote_id.as_str())
+    );
+
+    // Discarding removes it from the server too.
+    app.press(cx, &["secondary-shift-d"]);
+    assert!(!app.composing(cx));
+    assert!(app.written("drafts").is_empty());
+    assert!(!app.listed(cx).contains(&drafts[0].remote_id));
+}
+
+#[gpui_kit::test]
+fn the_draft_saves_itself_a_moment_after_the_last_keystroke(cx: &mut TestAppContext) {
+    let app = App::start(cx);
+    app.press(cx, &["c"]);
+    app.type_text(cx, "ada.lovelace@example.com");
+    app.press(cx, &["tab", "tab"]);
+    app.type_text(cx, "Autosave");
+    assert_eq!(
+        app.compose(cx, |compose, _| compose.status().clone()),
+        Status::Edited
+    );
+    assert!(app.written("drafts").is_empty(), "not on every keystroke");
+
+    cx.executor().advance_clock(Duration::from_secs(2));
+    cx.run_until_parked();
+    assert_eq!(
+        app.compose(cx, |compose, _| compose.status().clone()),
+        Status::Saved
+    );
+    let drafts = app.written("drafts");
+    assert_eq!(drafts.len(), 1);
+    assert_eq!(drafts[0].subject, "Autosave");
+
+    // Typing on and saving again updates the same draft, and sending uses it.
+    app.type_text(cx, " twice");
+    cx.executor().advance_clock(Duration::from_secs(2));
+    cx.run_until_parked();
+    let drafts = app.written("drafts");
+    assert_eq!(drafts.len(), 1);
+    assert_eq!(drafts[0].subject, "Autosave twice");
+    app.press(cx, &["secondary-enter", "enter"]);
+    assert!(app.written("drafts").is_empty());
+    assert_eq!(app.written("sent").len(), 1);
+}
+
+#[gpui_kit::test]
+fn files_are_attached_weighed_and_sent_with_the_message(cx: &mut TestAppContext) {
+    let app = App::start(cx);
+    let folder = tempfile::tempdir().unwrap();
+    let report = folder.path().join("report.pdf");
+    std::fs::write(&report, vec![0u8; 4096]).unwrap();
+    let notes = folder.path().join("notes.txt");
+    std::fs::write(&notes, "notes").unwrap();
+
+    app.press(cx, &["c"]);
+    app.type_text(cx, "ada.lovelace@example.com");
+    app.compose(cx, |compose, cx| {
+        compose.add_files(
+            vec![report.clone(), notes.clone(), folder.path().to_owned()],
+            cx,
+        )
+    });
+    let draft = app.draft(cx);
+    let names: Vec<&str> = draft
+        .attachments
+        .iter()
+        .map(|file| file.name.as_str())
+        .collect();
+    assert_eq!(names, ["report.pdf", "notes.txt"], "a folder is not a file");
+    assert_eq!(draft.attachments_size(), 4101);
+    assert!(
+        app.compose(cx, |compose, _| compose.notice().is_some()),
+        "the refusal is said"
+    );
+
+    // The same file twice is attached once; the last one can be removed from the keyboard.
+    app.compose(cx, |compose, cx| {
+        compose.add_files(vec![report.clone()], cx)
+    });
+    assert_eq!(app.draft(cx).attachments.len(), 2);
+    app.press(cx, &["secondary-shift-backspace"]);
+    assert_eq!(app.draft(cx).attachments.len(), 1);
+
+    app.press(cx, &["secondary-enter", "enter"]);
+    let sent = app.written("sent");
+    assert_eq!(sent.len(), 1);
+    assert!(sent[0].has_attachments);
+}
+
+#[gpui_kit::test]
+fn a_send_that_fails_keeps_the_message_on_screen(cx: &mut TestAppContext) {
+    let app = App::start(cx);
+    app.press(cx, &["c"]);
+    app.type_text(cx, "ada.lovelace@example.com");
+    app.press(cx, &["tab", "tab"]);
+    app.type_text(cx, "Offline");
+    app.source.set_offline(true);
+    app.press(cx, &["secondary-enter", "enter"]);
+    assert!(app.composing(cx));
+    assert!(matches!(
+        app.compose(cx, |compose, _| compose.status().clone()),
+        Status::NotSaved(_)
+    ));
+    assert_eq!(app.draft(cx).subject, "Offline");
+
+    app.source.set_offline(false);
+    app.press(cx, &["secondary-enter", "enter"]);
+    assert!(!app.composing(cx));
+    assert_eq!(app.written("sent").len(), 1);
+}
+
+#[gpui_kit::test]
+fn nothing_can_be_written_in_a_read_only_mailbox(cx: &mut TestAppContext) {
+    let mailbox = Mailbox {
+        read_only: true,
+        ..Mailbox::default()
+    };
+    let app = App::start_on(cx, Config::default(), mailbox);
+    app.press(cx, &["c"]);
+    assert!(!app.composing(cx));
+    app.press(cx, &["j", "r"]);
+    assert!(!app.composing(cx));
+    app.press(cx, &["a", "f"]);
+    assert!(!app.composing(cx));
 }

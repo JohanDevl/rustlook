@@ -92,6 +92,13 @@ pub trait Engine: Send + Sync {
     /// Whether the engine process is alive and answers.
     fn is_running(&self) -> BoxFuture<'_, bool>;
 
+    /// Whether a sign-in that lives in session cookies is still there after a restart of
+    /// the engine. Where it is not, the user signs in again at each start unless the
+    /// organization lets the sign-in persist or the OS signs in by itself.
+    fn keeps_session_cookies(&self) -> bool {
+        true
+    }
+
     /// Stops the engine and closes its debugging port. The session stays in the profile.
     fn stop(&self) -> BoxFuture<'_, Result<(), BridgeError>>;
 }

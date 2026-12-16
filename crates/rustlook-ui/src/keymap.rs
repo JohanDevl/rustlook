@@ -32,6 +32,10 @@ actions!(
         CommandPalette,
         Refresh,
         SignIn,
+        SendMessage,
+        AttachFiles,
+        RemoveAttachment,
+        DiscardDraft,
         FocusFolders,
         FocusMessages,
         FocusReader,
@@ -54,6 +58,8 @@ pub const CONTEXT: &str = "Rustlook";
 /// The key context of the folder pane and of the reading pane.
 pub const FOLDERS_CONTEXT: &str = "Folders";
 pub const READER_CONTEXT: &str = "Reader";
+/// The key context of the pane a message is written in.
+pub const COMPOSE_CONTEXT: &str = "Compose";
 const OUTSIDE_INPUTS: &str = "Rustlook && !Input";
 
 /// A command the user can run from the keyboard or the palette.
@@ -119,6 +125,34 @@ pub const COMMANDS: &[Command] = &[
     ),
     command!("refresh", Refresh, Refresh, ["secondary-r"], everywhere),
     command!("sign_in", SignIn, SignIn, []),
+    command!(
+        "send",
+        SendMessage,
+        SendMessage,
+        ["secondary-enter"],
+        everywhere
+    ),
+    command!(
+        "attach",
+        Attach,
+        AttachFiles,
+        ["secondary-shift-a"],
+        everywhere
+    ),
+    command!(
+        "remove_attachment",
+        RemoveAttachment,
+        RemoveAttachment,
+        ["secondary-shift-backspace"],
+        everywhere
+    ),
+    command!(
+        "discard_draft",
+        DiscardDraft,
+        DiscardDraft,
+        ["secondary-shift-d"],
+        everywhere
+    ),
     command!(
         "focus_folders",
         FocusFolders,

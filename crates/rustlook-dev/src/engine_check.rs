@@ -345,16 +345,29 @@ async fn open_site_page(engine: &dyn engine::Engine, site: &TestSite) -> anyhow:
     }
 }
 
-/// The sign-in of many organizations lives in session cookies: they must survive a restart.
+/// The sign-in of many organizations lives in session cookies: they must survive a restart,
+/// on the engines that can keep them.
 async fn restart_checks(engine: &dyn engine::Engine, site: &TestSite) -> anyhow::Result<()> {
     let page = open_site_page(engine, site).await?;
+    step("the engine starts again on the same profile");
     let response = page.fetch(&Request::get("/has-session")).await?;
-    ensure!(
-        response.body == json!({"session": true}),
-        "the session cookie did not survive the restart: {}",
-        response.body
-    );
-    step("the session survives a restart of the engine");
+    let kept = response.body == json!({"session": true});
+    if engine.keeps_session_cookies() {
+        ensure!(
+            kept,
+            "the session cookie did not survive the restart: {}",
+            response.body
+        );
+        step("the session survives a restart of the engine");
+    } else if kept {
+        // Good news that the code does not know yet: say it loudly.
+        bail!("this engine kept the session cookie, but says it does not");
+    } else {
+        println!(
+            "  --  this engine drops session cookies at exit: a sign-in that may not persist \
+             is asked again at each start (the Chromium engine keeps it)"
+        );
+    }
     Ok(())
 }
 

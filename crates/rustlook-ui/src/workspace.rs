@@ -20,8 +20,10 @@ use gpui_kit::{
     Window, div, point, px,
 };
 use jiff::tz::TimeZone;
+use rustlook_core::compose::{Draft, QuoteLabels};
 use rustlook_core::store::{Folder, FolderKind, Message};
 
+use crate::compose::{ComposeEvent, ComposeView};
 use crate::dates::{self, DateGroup};
 use crate::i18n::{Text, language, t};
 use crate::keymap::{self, *};
@@ -324,6 +326,9 @@ pub struct Workspace {
     list: Entity<ListState<MessageListDelegate>>,
     search_input: Entity<InputState>,
     search_open: bool,
+    /// The message being written, shown in place of the reading pane.
+    compose: Option<Entity<ComposeView>>,
+    _compose_subscription: Option<Subscription>,
     /// Whether the welcome screen is shown in place of the panes.
     welcome_shown: bool,
     focus: FocusHandle,
@@ -361,6 +366,8 @@ impl Workspace {
             list,
             search_input,
             search_open: false,
+            compose: None,
+            _compose_subscription: None,
             welcome_shown: false,
             focus: cx.focus_handle(),
             folders_focus: cx.focus_handle(),
@@ -525,7 +532,8 @@ impl Workspace {
             "previous" => self
                 .state
                 .update(cx, |state, cx| state.select_relative(-1, cx)),
-            "archive" | "delete" | "toggle_read" | "toggle_flag" | "move"
+            "archive" | "delete" | "toggle_read" | "toggle_flag" | "move" | "compose" | "reply"
+            | "reply_all" | "forward"
                 if self.state.read(cx).is_read_only() =>
             {
                 window.push_notification(t(Text::ReadOnlyNotice), cx);
@@ -541,7 +549,20 @@ impl Workspace {
                         state.select_relative(1, cx);
                     }
                 });
-                window.focus(&self.reader_focus, cx);
+                // A draft opens to be written on, when the mailbox may be written to.
+                let draft = self
+                    .state
+                    .read(cx)
+                    .opened
+                    .as_ref()
+                    .filter(|opened| opened.message.is_draft)
+                    .map(|opened| opened.message.id);
+                match draft {
+                    Some(id) if !self.state.read(cx).is_read_only() => {
+                        self.edit_draft(id, window, cx)
+                    }
+                    _ => window.focus(&self.reader_focus, cx),
+                }
             }
             "archive" => self
                 .state
@@ -574,12 +595,105 @@ impl Workspace {
                 Theme::change(mode, Some(window), cx);
             }
             "quit" => cx.quit(),
-            // Writing mail arrives with the next milestone.
-            "reply" | "reply_all" | "forward" | "compose" => {
-                window.push_notification(t(Text::NotYet), cx);
+            "compose" | "reply" | "reply_all" | "forward" => self.write(command, window, cx),
+            "send" | "attach" | "remove_attachment" | "discard_draft" => {
+                if let Some(compose) = self.compose.clone() {
+                    compose.update(cx, |compose, cx| match command {
+                        "send" => compose.request_send(window, cx),
+                        "attach" => compose.pick_files(cx),
+                        "remove_attachment" => compose.remove_last_attachment(cx),
+                        _ => compose.discard(cx),
+                    });
+                }
             }
             _ => {}
         }
+    }
+
+    /// The compose pane, when a message is being written.
+    pub fn compose(&self) -> Option<&Entity<ComposeView>> {
+        self.compose.as_ref()
+    }
+
+    /// Starts a new message, a reply or a forward in the compose pane.
+    fn write(&mut self, command: &str, window: &mut Window, cx: &mut Context<Self>) {
+        if self.compose.is_some() {
+            // One message at a time: the one being written keeps the pane.
+            return;
+        }
+        let draft = if command == "compose" {
+            Some(Draft::new())
+        } else {
+            let labels = QuoteLabels {
+                from: t(Text::From).into(),
+                sent: t(Text::Sent).into(),
+                to: t(Text::To).into(),
+                cc: t(Text::Cc).into(),
+                subject: t(Text::Subject).into(),
+                forwarded: t(Text::ForwardedMessage).into(),
+            };
+            let state = self.state.read(cx);
+            let date = state
+                .opened
+                .as_ref()
+                .map(|opened| {
+                    let message = &opened.message;
+                    dates::long(
+                        message.sent_at.or(message.received_at),
+                        &TimeZone::system(),
+                        language(),
+                    )
+                })
+                .unwrap_or_default();
+            match command {
+                "reply" => state.reply_draft(false, &labels, &date),
+                "reply_all" => state.reply_draft(true, &labels, &date),
+                _ => state.forward_draft(&labels, &date),
+            }
+        };
+        match draft {
+            Some(draft) => self.open_compose(draft, window, cx),
+            None => window.push_notification(t(Text::OpenAMessageFirst), cx),
+        }
+    }
+
+    /// Opens a message of the Drafts folder in the compose pane.
+    fn edit_draft(&mut self, message_id: i64, window: &mut Window, cx: &mut Context<Self>) {
+        if self.compose.is_some() {
+            return;
+        }
+        let opening = self
+            .state
+            .update(cx, |state, cx| state.open_draft(message_id, cx));
+        cx.spawn_in(window, async move |this, cx| {
+            let outcome = opening.await;
+            _ = this.update_in(cx, |this, window, cx| match outcome {
+                Ok(draft) if this.compose.is_none() => this.open_compose(draft, window, cx),
+                Ok(_) => {}
+                Err(reason) => window.push_notification(reason, cx),
+            });
+        })
+        .detach();
+    }
+
+    fn open_compose(&mut self, draft: Draft, window: &mut Window, cx: &mut Context<Self>) {
+        let state = self.state.clone();
+        let compose = cx.new(|cx| ComposeView::new(state, draft, window, cx));
+        self._compose_subscription = Some(cx.subscribe_in(
+            &compose,
+            window,
+            |this, _, event: &ComposeEvent, window, cx| {
+                this.compose = None;
+                this._compose_subscription = None;
+                if *event == ComposeEvent::Sent {
+                    window.push_notification(t(Text::MessageSent), cx);
+                }
+                this.focus_list(window, cx);
+                cx.notify();
+            },
+        ));
+        self.compose = Some(compose);
+        cx.notify();
     }
 
     fn go_to(&mut self, kind: FolderKind, window: &mut Window, cx: &mut Context<Self>) {
@@ -1213,6 +1327,10 @@ impl Render for Workspace {
             CommandPalette => "palette",
             Refresh => "refresh",
             SignIn => "sign_in",
+            SendMessage => "send",
+            AttachFiles => "attach",
+            RemoveAttachment => "remove_attachment",
+            DiscardDraft => "discard_draft",
             FocusFolders => "focus_folders",
             FocusMessages => "focus_messages",
             FocusReader => "focus_reader",
@@ -1222,7 +1340,9 @@ impl Render for Workspace {
             Quit => "quit",
         );
         root.on_action(cx.listener(|this, _: &Escape, window, cx| {
-            if this.search_open {
+            if let Some(compose) = this.compose.clone() {
+                compose.update(cx, |compose, cx| compose.close(cx));
+            } else if this.search_open {
                 this.close_search(window, cx);
             } else {
                 this.focus_list(window, cx);
@@ -1265,7 +1385,10 @@ impl Render for Workspace {
                             .size_range(px(260.)..px(720.))
                             .child(self.render_list(cx)),
                     )
-                    .child(self.render_reader(cx)),
+                    .child(match &self.compose {
+                        Some(compose) => compose.clone().into_any_element(),
+                        None => self.render_reader(cx),
+                    }),
             ),
         })
         .child(self.render_status(cx))

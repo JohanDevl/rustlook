@@ -10,6 +10,9 @@
 //! profile's `Preferences` file. Chromium then restores the session cookies, and
 //! `--hide-crash-restore-bubble` keeps it from offering to restore pages. No cookie is read
 //! or written by Rustlook: the engine does it all.
+//!
+//! This holds for a Chromium browser on every OS (checked by `engine-check` in CI). WebView2
+//! drops its session cookies at exit whatever its profile says, so it is not marked.
 
 use std::path::Path;
 

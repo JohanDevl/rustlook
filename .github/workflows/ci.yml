@@ -99,6 +99,12 @@ jobs:
         if: runner.os != 'Linux'
         run: target/debug/rustlook-dev engine-check ${{ inputs.engine_check_arguments }}
 
+      # WebView2 is the engine on Windows; an installed Chromium browser is the alternative
+      # the settings offer there, and the only one that keeps a session-cookie sign-in.
+      - name: Engine check (Windows, Chromium engine)
+        if: runner.os == 'Windows'
+        run: target/debug/rustlook-dev engine-check --engine chromium
+
       - name: Engine check (Linux, virtual display)
         if: runner.os == 'Linux'
         run: xvfb-run -a target/debug/rustlook-dev engine-check ${{ inputs.engine_check_arguments }}

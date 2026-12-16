@@ -55,14 +55,8 @@ const STOP_TIMEOUT: Duration = Duration::from_secs(10);
 const BROWSER_EXIT_TIMEOUT: Duration = Duration::from_secs(8);
 
 /// The page is the backend: it must keep answering while its window is hidden.
-///
-/// The session cookies must come back after a restart (see `session_restore`). Marking the
-/// last run as crashed is not enough for WebView2, so it is also told to restore its last
-/// session: it has no browser window to bring back, only the cookies. It must not offer to
-/// restore pages either.
 const BROWSER_ARGUMENTS: &str = "--disable-background-timer-throttling \
-    --disable-renderer-backgrounding --disable-backgrounding-occluded-windows \
-    --hide-crash-restore-bubble --restore-last-session";
+    --disable-renderer-backgrounding --disable-backgrounding-occluded-windows";
 
 /// The protocol events passed on to channels opened with events. WebView2 needs one
 /// subscription per event name.
@@ -156,16 +150,6 @@ impl WebView2Engine {
                 self.config.user_data_dir.display()
             ))
         })?;
-        // WebView2 keeps its profile in `EBWebView/Default` under the user data folder.
-        let preferences = self
-            .config
-            .user_data_dir
-            .join("EBWebView")
-            .join("Default")
-            .join("Preferences");
-        if let Err(error) = crate::engine::session_restore::keep_session(&preferences) {
-            tracing::warn!(%error, "the session may not survive this restart");
-        }
         let (requests, receiver) = mpsc::channel();
         let (ready_sender, ready) = tokio::sync::oneshot::channel::<Result<isize, String>>();
         let config = self.config.clone();
@@ -238,6 +222,13 @@ impl Engine for WebView2Engine {
 
     fn is_running(&self) -> BoxFuture<'_, bool> {
         Box::pin(async move { self.host.lock().await.as_ref().is_some_and(Host::alive) })
+    }
+
+    /// WebView2 drops session cookies when its browser process exits, and neither a crash
+    /// mark in the profile nor `--restore-last-session` changes that (tried in CI). A
+    /// sign-in that may persist, or Windows single sign-on, still comes back by itself.
+    fn keeps_session_cookies(&self) -> bool {
+        false
     }
 
     fn stop(&self) -> BoxFuture<'_, Result<(), BridgeError>> {
@@ -330,7 +321,7 @@ fn run(
 
 /// Waits until the browser process is gone. It exits on its own once its last WebView is
 /// closed, and writes its profile on the way out: the engine only counts as stopped, and
-/// the profile is only safe to touch or to start again, after that.
+/// the profile is only safe to start again, after that.
 fn wait_for_exit(browser: HANDLE) {
     let deadline = std::time::Instant::now() + BROWSER_EXIT_TIMEOUT;
     let mut message = MSG::default();

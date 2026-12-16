@@ -10,17 +10,21 @@ use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 use gpui_kit::{AppContext as _, Context, EventEmitter, Task};
+use rustlook_core::compose::{Draft, Original, QuoteLabels};
 use rustlook_core::config::Config;
 use rustlook_core::engine::{EngineError, EngineResult, MailEngine};
 use rustlook_core::html::Document;
 use rustlook_core::source::{Session, SourceError};
 use rustlook_core::store::{
-    Account, Attachment, Folder, FolderKind, Message, OutboxEntry, SearchHit, SearchQuery,
+    Account, Attachment, Folder, FolderKind, Message, OutboxEntry, Recipient, SearchHit,
+    SearchQuery,
 };
 
 /// How many messages of a folder are listed at once.
 const LIST_LIMIT: usize = 5000;
 const SEARCH_LIMIT: usize = 500;
+/// How many people a recipient field offers at once.
+const PEOPLE_LIMIT: usize = 6;
 
 /// The async runtime the engine runs on. GPUI has its own executor for the interface.
 pub fn runtime() -> &'static tokio::runtime::Runtime {
@@ -732,6 +736,122 @@ impl AppState {
 
     pub fn move_selected(&mut self, folder_id: i64, cx: &mut Context<Self>) {
         self.remove_selected(|engine, id| engine.move_to(&[id], folder_id), cx);
+    }
+
+    // -----------------------------------------------------------------------------------
+    // Writing
+    // -----------------------------------------------------------------------------------
+
+    /// The address of the mailbox, to keep its owner out of the recipients of a reply.
+    fn own_address(&self) -> String {
+        self.account
+            .as_ref()
+            .map(|account| account.address.clone())
+            .unwrap_or_default()
+    }
+
+    /// A reply to the open message, or to everyone on it, with the original quoted. `None`
+    /// until the message is open with its body.
+    pub fn reply_draft(&self, all: bool, labels: &QuoteLabels, date: &str) -> Option<Draft> {
+        self.with_original(labels, date, |original| {
+            Draft::reply(original, &self.own_address(), all)
+        })
+    }
+
+    /// A forward of the open message.
+    pub fn forward_draft(&self, labels: &QuoteLabels, date: &str) -> Option<Draft> {
+        self.with_original(labels, date, Draft::forward)
+    }
+
+    fn with_original(
+        &self,
+        labels: &QuoteLabels,
+        date: &str,
+        build: impl FnOnce(&Original<'_>) -> Draft,
+    ) -> Option<Draft> {
+        let opened = self.opened.as_ref()?;
+        // The cache has the body as it was sanitized, whatever the reading pane shows of it.
+        let body = self.engine.store().body(opened.message.id).ok().flatten()?;
+        // And the recipients in full, which came with the body.
+        let message = self
+            .engine
+            .store()
+            .message(opened.message.id)
+            .ok()
+            .flatten()?;
+        Some(build(&Original {
+            message: &message,
+            html: &body.html,
+            date,
+            labels,
+        }))
+    }
+
+    /// Runs engine work that takes the account, and hands back its result as text on
+    /// failure: that is all a form has to show.
+    fn draft_task<T: Send + 'static, F>(
+        &self,
+        cx: &Context<Self>,
+        work: impl FnOnce(MailEngine, i64) -> F + Send + 'static,
+    ) -> Task<Result<T, String>>
+    where
+        F: Future<Output = EngineResult<T>> + Send,
+    {
+        let Some(account_id) = self.account.as_ref().map(|account| account.id) else {
+            return Task::ready(Err("no mailbox".into()));
+        };
+        let engine = self.engine.clone();
+        let task = self.engine_task(cx, async move { work(engine, account_id).await });
+        cx.background_spawn(async move {
+            match task.await {
+                Some(Ok(value)) => Ok(value),
+                Some(Err(error)) => Err(error.to_string()),
+                None => Err("the work stopped unexpectedly".into()),
+            }
+        })
+    }
+
+    /// Saves the draft on the server. Hands it back with the id the server gave it.
+    pub fn save_draft(&self, mut draft: Draft, cx: &Context<Self>) -> Task<Result<Draft, String>> {
+        self.draft_task(cx, async move |engine, account_id| {
+            engine.save_draft(account_id, &mut draft).await?;
+            Ok(draft)
+        })
+    }
+
+    /// Sends the draft. Only ever called after the user confirmed.
+    pub fn send_draft(&self, mut draft: Draft, cx: &Context<Self>) -> Task<Result<(), String>> {
+        self.draft_task(cx, async move |engine, account_id| {
+            engine.send_draft(account_id, &mut draft).await
+        })
+    }
+
+    pub fn discard_draft(&self, draft: Draft, cx: &Context<Self>) -> Task<Result<(), String>> {
+        self.draft_task(cx, async move |engine, account_id| {
+            engine.discard_draft(account_id, &draft).await
+        })
+    }
+
+    /// Opens a message of the Drafts folder for editing.
+    pub fn open_draft(&self, message_id: i64, cx: &Context<Self>) -> Task<Result<Draft, String>> {
+        self.draft_task(cx, async move |engine, _| {
+            engine.open_draft(message_id).await
+        })
+    }
+
+    /// People to complete a recipient field with.
+    pub fn find_people(&self, text: String, cx: &Context<Self>) -> Task<Vec<Recipient>> {
+        let task = self.draft_task(cx, async move |engine, account_id| {
+            engine.find_people(account_id, &text, PEOPLE_LIMIT).await
+        });
+        cx.background_spawn(async move { task.await.unwrap_or_default() })
+    }
+
+    /// Shows what a save, a send or a discard changed, and fetches what the server did
+    /// with it (a sent message lands in the sent items).
+    pub fn drafts_changed(&mut self, cx: &mut Context<Self>) {
+        self.reload(cx);
+        self.sync(cx);
     }
 
     pub fn dismiss_failed_action(&mut self, entry_id: i64, cx: &mut Context<Self>) {

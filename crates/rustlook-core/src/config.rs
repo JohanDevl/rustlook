@@ -63,11 +63,23 @@ impl Default for General {
     }
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum EngineKind {
+    /// WebView2 on Windows, an installed Chromium browser on Linux and macOS.
+    #[default]
+    Auto,
+    /// An installed Chromium browser on Windows too (Edge is always there). Unlike WebView2
+    /// it keeps a sign-in that lives in session cookies from one start to the next.
+    Chromium,
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Engine {
-    /// The Chromium browser to use on Linux and macOS, instead of the first one found among
-    /// Chrome, Edge, Chromium and Brave. Windows uses WebView2.
+    pub kind: EngineKind,
+    /// The Chromium browser to use, instead of the first one found among Chrome, Edge,
+    /// Chromium and Brave. Not used by WebView2.
     pub browser_path: Option<PathBuf>,
 }
 
@@ -262,6 +274,7 @@ mod tests {
             !config.mcp.enabled,
             "the MCP server is off unless asked for"
         );
+        assert_eq!(config.engine.kind, EngineKind::Auto);
         assert_eq!(config.engine.browser_path, None);
     }
 
@@ -275,6 +288,7 @@ mod tests {
             font_size = 16
 
             [engine]
+            kind = "chromium"
             browser_path = "/opt/chromium/chrome"
 
             [sync]
@@ -302,6 +316,7 @@ mod tests {
         assert_eq!(config.general.theme, Theme::Light);
         assert_eq!(config.general.language, Language::Fr);
         assert_eq!(config.general.font_size, 16.0);
+        assert_eq!(config.engine.kind, EngineKind::Chromium);
         assert_eq!(
             config.engine.browser_path.as_deref(),
             Some(Path::new("/opt/chromium/chrome"))

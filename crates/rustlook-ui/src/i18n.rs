@@ -113,6 +113,42 @@ texts! {
     PendingActions: "waiting to be sent", "en attente d'envoi";
     Unread: "unread", "non lus";
 
+    // Writing
+    NewMessage: "New message", "Nouveau message";
+    ReplyTitle: "Reply", "Réponse";
+    ForwardTitle: "Forward", "Transfert";
+    Bcc: "Bcc", "Cci";
+    Subject: "Subject", "Objet";
+    Sent: "Sent", "Envoyé";
+    ForwardedMessage: "Forwarded message", "Message transféré";
+    WriteHere: "Write your message. Markdown works: **bold**, *italic*, - list, [link](https://…)", "Écrivez votre message. Le Markdown fonctionne : **gras**, *italique*, - liste, [lien](https://…)";
+    Send: "Send", "Envoyer";
+    SendMessage: "Send the message", "Envoyer le message";
+    Attach: "Attach files", "Joindre des fichiers";
+    RemoveAttachment: "Remove the last attachment", "Retirer la dernière pièce jointe";
+    Discard: "Discard", "Supprimer";
+    DiscardDraft: "Discard the draft", "Supprimer le brouillon";
+    DraftEdited: "Not saved yet", "Pas encore enregistré";
+    DraftSaving: "Saving…", "Enregistrement…";
+    DraftSaved: "Draft saved", "Brouillon enregistré";
+    DraftNotSaved: "Not saved", "Non enregistré";
+    Sending: "Sending…", "Envoi…";
+    MessageSent: "Message sent", "Message envoyé";
+    ConfirmSendTitle: "Send this message?", "Envoyer ce message ?";
+    ConfirmSendTo: "It will be sent to", "Il sera envoyé à";
+    Cancel: "Cancel", "Annuler";
+    NoRecipient: "Add at least one recipient.", "Ajoutez au moins un destinataire.";
+    InvalidAddress: "is not an address", "n'est pas une adresse";
+    AttachmentsTooLarge: "The attachments are too large", "Les pièces jointes sont trop volumineuses";
+    AttachmentMissing: "This file can no longer be read", "Ce fichier n'est plus lisible";
+    AttachmentUnreadable: "This file cannot be attached", "Ce fichier ne peut pas être joint";
+    EmptySubjectWarning: "The subject is empty.", "L'objet est vide.";
+    EmptyBodyWarning: "The message is empty.", "Le message est vide.";
+    Limit: "limit", "limite";
+    QuotedBelow: "The original message is quoted below your text.", "Le message d'origine est cité sous votre texte.";
+    ComposeHint: "Tab: next field · Esc: close and keep the draft", "Tab : champ suivant · Échap : fermer et garder le brouillon";
+    OpenAMessageFirst: "Open a message first", "Ouvrez d'abord un message";
+
     // Commands
     CommandPalette: "Command palette", "Palette de commandes";
     TypeACommand: "Type a command or a folder…", "Tapez une commande ou un dossier…";
