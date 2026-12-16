@@ -4,7 +4,7 @@ paragraph
   text "Merci pour ton retour sur le planning."
   break
   text "La version à jour est ici : "
-  text "https://example.com/planning/2027?vue=equipe" [underline] -> https://example.com/planning/2027?vue=equipe
+  text "https://example.com/planning/2027?vue=equipe" -> https://example.com/planning/2027?vue=equipe
   text "."
 paragraph
   text "Deux points encore ouverts :"
@@ -30,5 +30,5 @@ paragraph
   text "Grace Hopper"
   break
   text "Example Corp | <"
-  text "mailto:grace@example.com" [underline] -> mailto:grace@example.com
+  text "mailto:grace@example.com" -> mailto:grace@example.com
   text ">"

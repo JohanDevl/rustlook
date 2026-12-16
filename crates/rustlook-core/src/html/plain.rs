@@ -104,10 +104,7 @@ fn linkify(line: &str, content: &mut Vec<Inline>) {
         plain(&rest[..start], content);
         content.push(Inline::Text(TextRun {
             text: url.to_owned(),
-            style: TextStyle {
-                underline: true,
-                ..TextStyle::default()
-            },
+            style: TextStyle::default(),
             link: Some(url.to_owned()),
         }));
         rest = &rest[start + url.len()..];
@@ -128,10 +125,7 @@ mod tests {
     fn link(url: &str) -> Inline {
         Inline::Text(TextRun {
             text: url.to_owned(),
-            style: TextStyle {
-                underline: true,
-                ..TextStyle::default()
-            },
+            style: TextStyle::default(),
             link: Some(url.to_owned()),
         })
     }

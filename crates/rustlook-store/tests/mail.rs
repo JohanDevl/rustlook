@@ -481,6 +481,35 @@ fn the_sync_can_compare_and_forget_what_the_server_dropped() {
         ]
     );
 
+    assert_eq!(
+        mailbox
+            .store
+            .remote_ids_since(mailbox.inbox, None)
+            .unwrap()
+            .len(),
+        2
+    );
+    assert_eq!(
+        mailbox
+            .store
+            .remote_ids_since(mailbox.inbox, Some(DECEMBER + 1))
+            .unwrap()
+            .len(),
+        0
+    );
+    let first_id = mailbox
+        .store
+        .message_by_remote_id(mailbox.account, "m1")
+        .unwrap()
+        .unwrap()
+        .id;
+    mailbox.store.set_remote_id(first_id, "m1-moved").unwrap();
+    assert_eq!(
+        mailbox.store.message(first_id).unwrap().unwrap().remote_id,
+        "m1-moved"
+    );
+    mailbox.store.set_remote_id(first_id, "m1").unwrap();
+
     let forgotten = mailbox
         .store
         .forget_remote_ids(mailbox.account, &["m2".to_owned(), "never-seen".to_owned()])

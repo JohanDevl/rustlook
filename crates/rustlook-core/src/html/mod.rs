@@ -18,7 +18,9 @@ mod dump;
 mod model;
 mod plain;
 mod sanitize;
+mod serialize;
 mod text;
 
 pub use model::{Block, Cell, Document, Image, ImageSource, Inline, Table, TextRun, TextStyle};
 pub use sanitize::sanitize;
+pub use serialize::escape;

@@ -29,6 +29,14 @@ fn document(name: &str) -> Document {
 /// Compares the tree of `name` with its `.tree` file.
 fn check(name: &str) -> Document {
     let document = document(name);
+    // Whatever the source, the document survives being written as HTML and read again.
+    let again = Document::from_html(&document.to_html());
+    assert!(
+        again == document,
+        "{name} does not round-trip.\n--- first\n{}\n--- again\n{}",
+        document.dump(),
+        again.dump()
+    );
     let dump = document.dump();
     let expected_path = fixtures().join(name).with_extension("tree");
     if std::env::var_os("RUSTLOOK_BLESS").is_some() {

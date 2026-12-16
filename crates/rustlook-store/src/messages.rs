@@ -300,6 +300,29 @@ impl Store {
         Ok(keys)
     }
 
+    /// The server ids of the cached messages of the folder received at or after `since`
+    /// (all of them without `since`). Messages without a date are always included.
+    pub fn remote_ids_since(&self, folder_id: i64, since: Option<i64>) -> Result<Vec<String>> {
+        let connection = self.lock()?;
+        let mut statement = connection.prepare_cached(
+            "SELECT remote_id FROM messages
+             WHERE folder_id = ?1 AND (?2 IS NULL OR received_at IS NULL OR received_at >= ?2)",
+        )?;
+        let ids = statement
+            .query_map(params![folder_id, since], |row| row.get(0))?
+            .collect::<rusqlite::Result<_>>()?;
+        Ok(ids)
+    }
+
+    /// Records the new server id of a message, which a move on the server may change.
+    pub fn set_remote_id(&self, id: i64, remote_id: &str) -> Result<()> {
+        self.lock()?.execute(
+            "UPDATE messages SET remote_id = ?2 WHERE id = ?1",
+            params![id, remote_id],
+        )?;
+        Ok(())
+    }
+
     /// Stores the body of a message and indexes its text for the search.
     pub fn set_body(&self, id: i64, html: &str, text: &str) -> Result<()> {
         let mut connection = self.lock()?;
