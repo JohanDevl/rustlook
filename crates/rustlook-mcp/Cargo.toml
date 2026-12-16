@@ -1,0 +1,20 @@
+[package]
+name = "rustlook-mcp"
+description = "Local MCP server of Rustlook for AI agents (read, search, draft: never send)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "rustlook-mcp"
+path = "src/main.rs"
+
+[dependencies]
+anyhow.workspace = true
+rustlook-core.workspace = true
+
+[lints]
+workspace = true
