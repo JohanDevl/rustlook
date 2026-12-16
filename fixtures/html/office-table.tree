@@ -1,0 +1,39 @@
+paragraph
+  text "Voici les chiffres du trimestre :"
+table
+  row
+    header cell
+      text "Produit" [bold]
+    header cell
+      text "Ventes" [bold]
+    header cell
+      text "Écart" [bold]
+  row
+    cell
+      text "Thé vert"
+    cell
+      text "1 240"
+    cell
+      text "+12 %"
+  row
+    cell
+      text "Café "
+      text "moulu" [italic]
+    cell
+      text "980"
+    cell
+      text "−3 %"
+table
+  row
+    cell
+      text "Responsable"
+    cell
+      text "Grace Hopper" -> mailto:grace@example.com
+  row
+    cell
+      text "Échéance"
+    cell
+      text "31 mars"
+preformatted
+  | total = the_vert + cafe
+  |       = 2220

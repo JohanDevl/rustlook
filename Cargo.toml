@@ -15,9 +15,12 @@ rustlook-bridge = { path = "crates/rustlook-bridge" }
 rustlook-core = { path = "crates/rustlook-core" }
 rustlook-store = { path = "crates/rustlook-store" }
 
+ammonia = "4.2"
 anyhow = "1"
 clap = { version = "4", features = ["derive"] }
 directories = "6"
+html5ever = "0.40"
+markup5ever_rcdom = "0.40"
 futures-util = { version = "0.3", default-features = false, features = ["alloc", "sink", "std"] }
 gpui-kit = "1"
 regex = "1"

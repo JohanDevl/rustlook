@@ -1,0 +1,43 @@
+paragraph
+  text "Hi Grace,"
+paragraph
+  text "The "
+  text "release plan" [bold]
+  text " is "
+  text "almost" [italic]
+  text " ready. Please "
+  text "review" [underline]
+  text " it before "
+  text "Friday" [bold]
+  text ", the old one is "
+  text "obsolete" [strikethrough]
+  text "."
+paragraph
+  text "What changed:"
+list
+  item
+    paragraph
+      text "New date for the "
+      text "design review" -> https://example.com/review?id=42
+  item
+    paragraph
+      text "Budget for "
+      text "phase 2" [bold]
+    list ordered from 2
+      item
+        paragraph
+          text "hardware"
+      item
+        paragraph
+          text "licences"
+paragraph
+  text "Run "
+  text "make plan" [code]
+  text " to rebuild it."
+rule
+paragraph
+  text "Ada Lovelace"
+  break
+  text "Example Corp"
+  break
+  text "ada@example.com" -> mailto:ada@example.com

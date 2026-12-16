@@ -1,0 +1,40 @@
+paragraph
+  text "Bonjour Grace,"
+paragraph
+  text "C’est noté, je valide la date du "
+  text "12 janvier" [bold]
+  text "."
+paragraph
+  text "Cordialement,"
+paragraph
+  text "Ada"
+paragraph
+  text "De :" [bold]
+  text " Grace Hopper <grace@example.com>"
+  break
+  text "Envoyé :" [bold]
+  text " lundi 4 janvier 2027 09:12"
+  break
+  text "À :" [bold]
+  text " Ada Lovelace <ada@example.com>"
+  break
+  text "Objet :" [bold]
+  text " Re: Date de livraison"
+paragraph
+  text "Le 12 me va. Tu confirmes ?"
+paragraph
+  text "Le ven. 1 janv. 2027 à 17:40, Ada Lovelace <"
+  text "ada@example.com" -> mailto:ada@example.com
+  text "> a écrit :"
+quote
+  paragraph
+    text "Bonjour,"
+  paragraph
+    text "Peux-tu me donner une date de livraison ?"
+  quote
+    paragraph
+      text "Le client demande une démo avant fin janvier."
+  paragraph
+    text "Merci,"
+    break
+    text "Ada"

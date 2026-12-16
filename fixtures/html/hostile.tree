@@ -1,0 +1,17 @@
+paragraph
+  text "Your account is "
+  text "locked" [bold]
+  text "."
+paragraph
+  text "Unlock it or here or there or over there or "
+  text "https://login.example.com/reset" -> https://login.example.com.evil.example/reset
+  text "."
+image remote https://evil.example/a.png alt="invoice"
+paragraph
+  text "Password:"
+paragraph
+  text "Legacy tricks"
+paragraph
+  text "Thanks,"
+  break
+  text "The Security Team"

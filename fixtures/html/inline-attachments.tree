@@ -1,0 +1,18 @@
+paragraph
+  text "Hello,"
+paragraph
+  text "Here is the screenshot of the bug "
+  image attachment emoji-warning@example alt="⚠" 16x16
+  text " :"
+image attachment image001.png@01DB1234.5678ABCD alt="Screenshot of the settings page" 640x360
+paragraph
+  text "And the chart, pasted straight from the spreadsheet:"
+image embedded data:image/png (118 bytes of URL) alt="Chart"
+paragraph
+  text "The same one hosted on our wiki:"
+image remote https://wiki.example.com/files/chart.png alt="Chart on the wiki" 320x200 -> https://wiki.example.com/bug/1234
+paragraph
+  text "Regards,"
+image attachment logo-signature@example alt="Example Corp" 120x32
+paragraph
+  text "Alan"

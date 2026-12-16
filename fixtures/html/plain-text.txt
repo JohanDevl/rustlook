@@ -1,0 +1,20 @@
+Bonjour Ada,
+
+Merci pour ton retour sur le planning.
+La version à jour est ici : https://example.com/planning/2027?vue=equipe.
+
+Deux points encore ouverts :
+- la date de la revue
+- le budget du lot 2
+
+> Peux-tu me confirmer la date de livraison ?
+> Sinon je préviens le client.
+>
+>> Livraison prévue le 12, sous réserve des tests.
+
+À demain,
+Grace
+
+--
+Grace Hopper
+Example Corp | <mailto:grace@example.com>

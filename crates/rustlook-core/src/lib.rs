@@ -5,6 +5,7 @@
 //! `mcp -> core`.
 #![forbid(unsafe_code)]
 
+pub mod html;
 pub mod logging;
 pub mod paths;
 

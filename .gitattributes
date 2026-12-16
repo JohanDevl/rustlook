@@ -1,0 +1,5 @@
+# The same line endings on every OS: the fixtures are compared byte for byte.
+* text=auto eol=lf
+*.png binary
+*.jpg binary
+*.ico binary

@@ -1,0 +1,30 @@
+image remote https://cdn.example.net/logo.png alt="Example Weekly" 180x40 -> https://click.example.net/c/abc123?u=42
+image remote https://cdn.example.net/hero.jpg alt="The new dashboard" 600x280
+heading 1
+  text "Meet the new dashboard"
+paragraph
+  text "All your numbers in "
+  text "one place" [bold]
+  text ". Faster, clearer, and it works on your phone."
+paragraph
+  text "Try it now" [bold] -> https://click.example.net/c/def456?u=42
+image remote https://cdn.example.net/feature-a.png 270x150
+heading 2
+  text "Reports"
+paragraph
+  text "Schedule them once, get them every Monday."
+image remote https://cdn.example.net/feature-b.png 270x150
+heading 2
+  text "Alerts"
+paragraph
+  text "Know when a number moves, "
+  text "before" [italic]
+  text " your boss does."
+paragraph
+  text "You get this mail because you signed up at example.net."
+  break
+  text "Unsubscribe" -> https://click.example.net/unsubscribe?u=42
+  text " · "
+  text "Preferences" -> https://click.example.net/prefs?u=42
+paragraph
+  text "Example Inc., 1 Example Street, Exampleville"

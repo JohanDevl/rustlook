@@ -1,0 +1,34 @@
+paragraph
+  text "Bonjour Ada,"
+paragraph
+  text "Merci pour ton retour sur le planning."
+  break
+  text "La version à jour est ici : "
+  text "https://example.com/planning/2027?vue=equipe" [underline] -> https://example.com/planning/2027?vue=equipe
+  text "."
+paragraph
+  text "Deux points encore ouverts :"
+  break
+  text "- la date de la revue"
+  break
+  text "- le budget du lot 2"
+quote
+  paragraph
+    text "Peux-tu me confirmer la date de livraison ?"
+    break
+    text "Sinon je préviens le client."
+  quote
+    paragraph
+      text "Livraison prévue le 12, sous réserve des tests."
+paragraph
+  text "À demain,"
+  break
+  text "Grace"
+paragraph
+  text "--"
+  break
+  text "Grace Hopper"
+  break
+  text "Example Corp | <"
+  text "mailto:grace@example.com" [underline] -> mailto:grace@example.com
+  text ">"

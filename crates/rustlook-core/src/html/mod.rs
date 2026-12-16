@@ -1,0 +1,24 @@
+//! Reading mail without a web engine.
+//!
+//! GPUI draws native elements, not HTML. A message body goes through two steps:
+//!
+//! 1. [`sanitize`]: scripts, frames, forms, event handlers, dangerous URLs and CSS are removed.
+//! 2. [`Document::from_html`]: what is left becomes a small tree of paragraphs, headings,
+//!    lists, quotes, preformatted text, simple tables and pictures.
+//!
+//! Remote pictures are part of the tree but are never fetched by this module: the UI decides,
+//! and blocks them unless the user asks for them or trusts the sender. Pictures carried by
+//! the message itself (`cid:` and `data:`) are always shown.
+//!
+//! Plain text mail takes [`Document::from_plain_text`]. [`Document::to_text`] gives the text
+//! back, for the search index and for quoting in a reply.
+
+mod convert;
+mod dump;
+mod model;
+mod plain;
+mod sanitize;
+mod text;
+
+pub use model::{Block, Cell, Document, Image, ImageSource, Inline, Table, TextRun, TextStyle};
+pub use sanitize::sanitize;
