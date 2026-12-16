@@ -1,0 +1,405 @@
+//! The calls that change the mailbox: drafts, sending, read and flag marks, moves, deletes.
+//!
+//! **None of these has been run against a real mailbox yet.** Creating, updating and sending
+//! a draft follow the shapes captured from Outlook Web (`CreateItem`, `UpdateItem`). The
+//! per-message marks, moves and deletes are the plain Exchange Web Services operations:
+//! Outlook Web itself uses conversation-wide actions for these, which would touch more
+//! messages than the one the user picked. Nothing calls this module until each request has
+//! been tried on a real mailbox with its owner watching.
+
+use serde_json::{Value, json};
+
+use crate::error::BridgeError;
+use crate::owa::ews::{envelope, folder_id, item_id, property, response_message};
+use crate::owa::items::Person;
+use crate::owa::service_request;
+use crate::request::Request;
+
+/// A message to save as a draft or to send.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Outgoing {
+    pub subject: String,
+    pub html: String,
+    pub to: Vec<Person>,
+    pub cc: Vec<Person>,
+    pub bcc: Vec<Person>,
+}
+
+/// An item on the server, with the version it is at.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ItemRef {
+    pub id: String,
+    pub change_key: Option<String>,
+}
+
+fn versioned_item_id(item: &ItemRef) -> Value {
+    let mut id = item_id(&item.id);
+    if let Some(change_key) = &item.change_key {
+        id["ChangeKey"] = json!(change_key);
+    }
+    id
+}
+
+fn mailbox(person: &Person) -> Value {
+    json!({
+        "Name": if person.name.is_empty() { &person.address } else { &person.name },
+        "EmailAddress": person.address,
+        "RoutingType": "SMTP",
+    })
+}
+
+fn mailboxes(people: &[Person]) -> Value {
+    Value::Array(people.iter().map(mailbox).collect())
+}
+
+fn body(html: &str) -> Value {
+    json!({"__type": "BodyContentType:#Exchange", "BodyType": "HTML", "Value": html})
+}
+
+/// The fields of a message Rustlook writes, as `(FieldURI, value)`.
+fn fields(message: &Outgoing) -> [(&'static str, Value); 5] {
+    [
+        ("Subject", json!(message.subject)),
+        ("Body", body(&message.html)),
+        ("ToRecipients", mailboxes(&message.to)),
+        ("CcRecipients", mailboxes(&message.cc)),
+        ("BccRecipients", mailboxes(&message.bcc)),
+    ]
+}
+
+/// The shape asked back from a write: the id and its new version, nothing else.
+fn id_only() -> Value {
+    json!({"__type": "ItemResponseShape:#Exchange", "BaseShape": "IdOnly"})
+}
+
+/// Saves a new draft in the Drafts folder. Never sends: the disposition is `SaveOnly`.
+pub fn create_draft_request(message: &Outgoing) -> Request {
+    let mut item = json!({"__type": "Message:#Exchange"});
+    for (name, value) in fields(message) {
+        item[name] = value;
+    }
+    let body = json!({
+        "Items": [item],
+        "ItemShape": id_only(),
+        "MessageDisposition": "SaveOnly",
+    });
+    service_request("CreateItem", envelope("CreateItem", body), false)
+}
+
+fn update_item_request(item: &ItemRef, updates: Vec<Value>, disposition: &str) -> Request {
+    let body = json!({
+        "ItemChanges": [{
+            "__type": "ItemChange:#Exchange",
+            "ItemId": versioned_item_id(item),
+            "Updates": updates,
+        }],
+        "ItemShape": id_only(),
+        "ConflictResolution": "AlwaysOverwrite",
+        "MessageDisposition": disposition,
+        "SendCalendarInvitationsOrCancellations": "SendToNone",
+        // A read mark set from Rustlook does not send a read receipt.
+        "SuppressReadReceipts": true,
+    });
+    service_request("UpdateItem", envelope("UpdateItem", body), false)
+}
+
+fn set_field(name: &str, value: Value) -> Value {
+    let mut item = json!({"__type": "Message:#Exchange"});
+    item[name] = value;
+    json!({"__type": "SetItemField:#Exchange", "Path": property(name), "Item": item})
+}
+
+fn message_updates(message: &Outgoing) -> Vec<Value> {
+    fields(message)
+        .into_iter()
+        .map(|(name, value)| set_field(name, value))
+        .collect()
+}
+
+/// Updates a draft in place. Never sends: the disposition is `SaveOnly`.
+pub fn update_draft_request(draft: &ItemRef, message: &Outgoing) -> Request {
+    update_item_request(draft, message_updates(message), "SaveOnly")
+}
+
+/// Sends a draft as it is written in `message`, keeping a copy in the sent items.
+///
+/// This is the one request mail leaves with. It is not idempotent: it is never retried.
+pub fn send_draft_request(draft: &ItemRef, message: &Outgoing) -> Request {
+    update_item_request(draft, message_updates(message), "SendAndSaveCopy")
+}
+
+/// Marks one message as read or unread.
+pub fn set_read_request(item: &ItemRef, read: bool) -> Request {
+    update_item_request(item, vec![set_field("IsRead", json!(read))], "SaveOnly")
+}
+
+/// Flags one message for follow-up, or clears its flag.
+pub fn set_flag_request(item: &ItemRef, flagged: bool) -> Request {
+    let status = if flagged { "Flagged" } else { "NotFlagged" };
+    let flag = json!({"__type": "FlagType:#Exchange", "FlagStatus": status});
+    update_item_request(item, vec![set_field("Flag", flag)], "SaveOnly")
+}
+
+/// Moves messages to a folder.
+pub fn move_items_request(ids: &[String], to_folder: &str) -> Request {
+    let body = json!({
+        "ItemIds": ids.iter().map(|id| item_id(id)).collect::<Vec<_>>(),
+        "ToFolderId": {
+            "__type": "TargetFolderId:#Exchange",
+            "BaseFolderId": folder_id(to_folder),
+        },
+        "ReturnNewItemIds": true,
+    });
+    service_request("MoveItem", envelope("MoveItem", body), false)
+}
+
+/// Moves messages to the deleted items. Nothing is ever deleted for good from Rustlook.
+pub fn delete_items_request(ids: &[String]) -> Request {
+    let body = json!({
+        "ItemIds": ids.iter().map(|id| item_id(id)).collect::<Vec<_>>(),
+        "DeleteType": "MoveToDeletedItems",
+        "SendMeetingCancellations": "SendToNone",
+        "AffectedTaskOccurrences": "AllOccurrences",
+        "SuppressReadReceipts": true,
+    });
+    service_request("DeleteItem", envelope("DeleteItem", body), false)
+}
+
+/// The item a `CreateItem` or an `UpdateItem` answers with: its id and its new version.
+/// `None` when the answer has no item, as after a send.
+pub fn parse_written_item(answer: &Value) -> Result<Option<ItemRef>, BridgeError> {
+    let message = response_message(answer)?;
+    let Some(id) = message.pointer("/Items/0/ItemId") else {
+        return Ok(None);
+    };
+    let text = |key: &str| id.get(key).and_then(Value::as_str).map(str::to_owned);
+    Ok(Some(ItemRef {
+        id: text("Id").ok_or_else(|| BridgeError::Decode("the written item has no id".into()))?,
+        change_key: text("ChangeKey"),
+    }))
+}
+
+/// The new ids of moved messages, in the order they were given. A message whose new id the
+/// server did not give has `None`.
+pub fn parse_moved_items(answer: &Value, count: usize) -> Result<Vec<Option<String>>, BridgeError> {
+    let messages = crate::owa::ews::response_messages(answer)?;
+    let mut ids: Vec<Option<String>> = messages
+        .iter()
+        .map(|message| {
+            message
+                .pointer("/Items/0/ItemId/Id")
+                .and_then(Value::as_str)
+                .map(str::to_owned)
+        })
+        .collect();
+    ids.resize(count, None);
+    Ok(ids)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::owa::tests::fixture;
+
+    fn message() -> Outgoing {
+        Outgoing {
+            subject: "Plan de livraison".into(),
+            html: "<p>Bonjour</p>".into(),
+            to: vec![Person {
+                name: "Ada Lovelace".into(),
+                address: "ada.lovelace@example.com".into(),
+            }],
+            cc: vec![Person {
+                name: String::new(),
+                address: "equipe@example.com".into(),
+            }],
+            bcc: Vec::new(),
+        }
+    }
+
+    fn draft() -> ItemRef {
+        ItemRef {
+            id: "DRAFT".into(),
+            change_key: Some("CK1".into()),
+        }
+    }
+
+    fn body_of(request: &Request) -> &Value {
+        &request.body.as_ref().unwrap()["Body"]
+    }
+
+    #[test]
+    fn a_draft_is_created_without_ever_being_sent() {
+        let request = create_draft_request(&message());
+        assert_eq!(request.headers["Action"], "CreateItem");
+        assert!(
+            !request.idempotent,
+            "a second draft must never appear by a retry"
+        );
+        let body = body_of(&request);
+        assert_eq!(body["__type"], "CreateItemRequest:#Exchange");
+        assert_eq!(body["MessageDisposition"], "SaveOnly");
+        let item = &body["Items"][0];
+        assert_eq!(item["__type"], "Message:#Exchange");
+        assert_eq!(item["Subject"], "Plan de livraison");
+        assert_eq!(item["Body"]["BodyType"], "HTML");
+        assert_eq!(item["Body"]["Value"], "<p>Bonjour</p>");
+        assert_eq!(
+            item["ToRecipients"][0]["EmailAddress"],
+            "ada.lovelace@example.com"
+        );
+        assert_eq!(item["ToRecipients"][0]["Name"], "Ada Lovelace");
+        assert_eq!(item["ToRecipients"][0]["RoutingType"], "SMTP");
+        assert_eq!(
+            item["CcRecipients"][0]["Name"], "equipe@example.com",
+            "no name: the address"
+        );
+        assert_eq!(item["BccRecipients"], json!([]));
+    }
+
+    #[test]
+    fn a_draft_is_updated_field_by_field_in_its_known_version() {
+        let request = update_draft_request(&draft(), &message());
+        assert_eq!(request.headers["Action"], "UpdateItem");
+        assert!(!request.idempotent);
+        let body = body_of(&request);
+        assert_eq!(body["MessageDisposition"], "SaveOnly");
+        assert_eq!(body["ConflictResolution"], "AlwaysOverwrite");
+        let change = &body["ItemChanges"][0];
+        assert_eq!(change["ItemId"]["Id"], "DRAFT");
+        assert_eq!(change["ItemId"]["ChangeKey"], "CK1");
+        let updates = change["Updates"].as_array().unwrap();
+        let paths: Vec<&str> = updates
+            .iter()
+            .map(|update| update["Path"]["FieldURI"].as_str().unwrap())
+            .collect();
+        assert_eq!(
+            paths,
+            [
+                "Subject",
+                "Body",
+                "ToRecipients",
+                "CcRecipients",
+                "BccRecipients"
+            ]
+        );
+        for update in updates {
+            assert_eq!(update["__type"], "SetItemField:#Exchange");
+            let name = update["Path"]["FieldURI"].as_str().unwrap();
+            assert!(
+                update["Item"].get(name).is_some(),
+                "{name} carries its value"
+            );
+        }
+    }
+
+    #[test]
+    fn sending_is_the_only_request_with_a_sending_disposition() {
+        let send = send_draft_request(&draft(), &message());
+        assert_eq!(body_of(&send)["MessageDisposition"], "SendAndSaveCopy");
+        assert!(!send.idempotent, "a send is never retried");
+        for request in [
+            create_draft_request(&message()),
+            update_draft_request(&draft(), &message()),
+            set_read_request(&draft(), true),
+            set_flag_request(&draft(), true),
+        ] {
+            assert_eq!(
+                body_of(&request)["MessageDisposition"],
+                "SaveOnly",
+                "{}",
+                request.label
+            );
+        }
+        for request in [
+            move_items_request(&["A".into()], "FOLDER"),
+            delete_items_request(&["A".into()]),
+        ] {
+            assert!(
+                !request
+                    .body
+                    .as_ref()
+                    .unwrap()
+                    .to_string()
+                    .contains("Send\""),
+                "{}",
+                request.label
+            );
+        }
+    }
+
+    #[test]
+    fn marks_touch_one_message_and_one_field() {
+        let read = set_read_request(&draft(), true);
+        let updates = body_of(&read)["ItemChanges"][0]["Updates"]
+            .as_array()
+            .unwrap();
+        assert_eq!(updates.len(), 1);
+        assert_eq!(updates[0]["Path"]["FieldURI"], "IsRead");
+        assert_eq!(updates[0]["Item"]["IsRead"], true);
+        assert_eq!(body_of(&read)["SuppressReadReceipts"], true);
+
+        let flag = set_flag_request(&draft(), true);
+        let update = &body_of(&flag)["ItemChanges"][0]["Updates"][0];
+        assert_eq!(update["Item"]["Flag"]["FlagStatus"], "Flagged");
+        let clear = set_flag_request(&draft(), false);
+        assert_eq!(
+            body_of(&clear)["ItemChanges"][0]["Updates"][0]["Item"]["Flag"]["FlagStatus"],
+            "NotFlagged"
+        );
+    }
+
+    #[test]
+    fn a_delete_only_moves_to_the_deleted_items() {
+        let request = delete_items_request(&["A".into(), "B".into()]);
+        assert_eq!(request.headers["Action"], "DeleteItem");
+        let body = body_of(&request);
+        assert_eq!(body["DeleteType"], "MoveToDeletedItems");
+        assert_eq!(body["ItemIds"].as_array().unwrap().len(), 2);
+        assert!(!request.idempotent);
+
+        let moved = move_items_request(&["A".into()], "FOLDER");
+        assert_eq!(moved.headers["Action"], "MoveItem");
+        assert_eq!(
+            body_of(&moved)["ToFolderId"]["BaseFolderId"]["Id"],
+            "FOLDER"
+        );
+        assert_eq!(body_of(&moved)["ItemIds"][0]["Id"], "A");
+    }
+
+    #[test]
+    fn the_answer_of_a_write_gives_the_new_version_of_the_item() {
+        let written = parse_written_item(&fixture("create-item.json"))
+            .unwrap()
+            .unwrap();
+        assert_eq!(written.id.len(), 68);
+        assert!(written.change_key.is_some());
+
+        // After a send there is no item to give back.
+        let sent = json!({"Body": {"ResponseMessages": {"Items": [
+            {"ResponseClass": "Success", "ResponseCode": "NoError", "Items": null}
+        ]}}});
+        assert_eq!(parse_written_item(&sent).unwrap(), None);
+
+        let refused = json!({"Body": {"ResponseMessages": {"Items": [
+            {"ResponseClass": "Error", "ResponseCode": "ErrorIrresolvableConflict", "MessageText": "The send or update operation could not be performed because the change key passed in the request does not match the current change key for the item."}
+        ]}}});
+        let error = parse_written_item(&refused).unwrap_err();
+        assert!(
+            matches!(&error, BridgeError::Service { code, .. } if code == "ErrorIrresolvableConflict"),
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn moved_messages_come_back_with_their_new_ids_in_order() {
+        let answer = json!({"Body": {"ResponseMessages": {"Items": [
+            {"ResponseClass": "Success", "Items": [{"ItemId": {"Id": "NEW-A"}}]},
+            {"ResponseClass": "Success", "Items": []}
+        ]}}});
+        assert_eq!(
+            parse_moved_items(&answer, 3).unwrap(),
+            [Some("NEW-A".to_owned()), None, None]
+        );
+    }
+}

@@ -19,6 +19,7 @@ pub mod body;
 pub mod ews;
 pub mod folders;
 pub mod items;
+pub mod write;
 
 use crate::bridge::{Bridge, BridgeExt};
 use crate::error::BridgeError;

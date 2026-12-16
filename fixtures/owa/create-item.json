@@ -1,0 +1,55 @@
+{
+  "Header": {
+    "ServerVersionInfo": {
+      "MajorBuildNumber": 9500,
+      "MajorVersion": 15,
+      "MinorBuildNumber": 10,
+      "MinorVersion": 20,
+      "Version": "V2018_01_08"
+    }
+  },
+  "Body": {
+    "__type": "CreateItemResponse:#Exchange",
+    "ResponseMessages": {
+      "Items": [
+        {
+          "__type": "ItemInfoResponseMessage:#Exchange",
+          "ResponseClass": "Success",
+          "ResponseCode": "NoError",
+          "Items": [
+            {
+              "__type": "Message:#Exchange",
+              "ItemId": {
+                "__type": "ItemId:#Exchange",
+                "Id": "AAkALgAAAAAAHYQDEapmEc2byACqAC-EWg0AitemEXAMPLE0009xxxxxxxxxxxxxxxA=",
+                "ChangeKey": "CQAAABYAAADddddddddddddddddddddddddddddd"
+              },
+              "ParentFolderId": {
+                "__type": "FolderId:#Exchange",
+                "Id": "AAMkADExAMPLE2xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxA=",
+                "ChangeKey": "AQAAAA=="
+              },
+              "ConversationId": {
+                "__type": "ItemId:#Exchange",
+                "Id": "AAQkADExAMPLEconv0009yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyA="
+              },
+              "ItemClass": "IPM.Note",
+              "Subject": "",
+              "Importance": "Normal",
+              "Sensitivity": "Normal",
+              "IsDraft": true,
+              "IsDeliveryReceiptRequested": false,
+              "IsReadReceiptRequested": false,
+              "LastModifiedTime": "2026-12-16T13:02:11+01:00",
+              "Body": {
+                "BodyType": "HTML",
+                "IsTruncated": false,
+                "Value": "<html><body><p>Bonjour</p></body></html>"
+              }
+            }
+          ]
+        }
+      ]
+    }
+  }
+}
