@@ -1148,3 +1148,122 @@ fn p_downloads_the_attachment_and_hands_it_to_the_os(cx: &mut TestAppContext) {
         .collect();
     assert_eq!(downloads.len(), 1);
 }
+
+// ---------------------------------------------------------------------------------------
+// Conversations
+// ---------------------------------------------------------------------------------------
+
+/// Two older messages in the conversation of the first message of the inbox.
+fn grow_the_release_conversation(app: &App, cx: &mut TestAppContext) {
+    for (id, sender, hours_ago, read) in [
+        ("thread-1", "Alan Turing", 30, true),
+        ("thread-2", "Ada Lovelace", 50, false),
+    ] {
+        app.source.add_message(
+            "inbox",
+            NewMessage {
+                remote_id: id.into(),
+                conversation_id: Some("conversation-Release plan for 0.2".into()),
+                subject: "Re: Release plan for 0.2".into(),
+                sender: rustlook_core::store::Recipient::new(
+                    sender,
+                    format!("{}@example.com", sender.to_lowercase().replace(' ', ".")),
+                ),
+                preview: format!("Earlier words from {sender}"),
+                received_at: Some(NOW - hours_ago * 3_600_000),
+                is_read: read,
+                ..NewMessage::default()
+            },
+            BodyContent::Text(format!("Earlier words from {sender}")),
+        );
+    }
+    app.press(cx, &["secondary-r"]);
+}
+
+#[gpui_kit::test]
+fn shift_g_shows_one_line_per_conversation_and_the_brackets_walk_inside(cx: &mut TestAppContext) {
+    let app = App::start(cx);
+    grow_the_release_conversation(&app, cx);
+    assert_eq!(app.listed(cx).len(), 9, "one line per message");
+
+    app.press(cx, &["shift-g"]);
+    let listed = app.listed(cx);
+    assert_eq!(listed.len(), 7, "one line per conversation");
+    assert_eq!(
+        listed[0], "demo-01",
+        "the newest message stands for its conversation"
+    );
+    assert!(!listed.contains(&"thread-1".to_owned()) && !listed.contains(&"thread-2".to_owned()));
+    let head = app.read(cx, |state| state.listed()[0].id);
+    assert_eq!(
+        app.read(cx, |state| state.conversation_summary(head)),
+        Some((3, true))
+    );
+
+    // Opening the line opens its newest message; the brackets reach the older ones without
+    // moving in the list.
+    app.press(cx, &["j"]);
+    let opened = |state: &AppState| {
+        state
+            .opened
+            .as_ref()
+            .map(|opened| opened.message.remote_id.clone())
+    };
+    assert_eq!(app.read(cx, opened).as_deref(), Some("demo-01"));
+    app.press(cx, &["]"]);
+    assert_eq!(app.read(cx, opened).as_deref(), Some("thread-1"));
+    app.press(cx, &["]", "]"]);
+    assert_eq!(
+        app.read(cx, opened).as_deref(),
+        Some("thread-2"),
+        "it stops at the oldest"
+    );
+    assert_eq!(app.selected(cx).as_deref(), Some("demo-01"));
+    app.press(cx, &["[", "["]);
+    assert_eq!(app.read(cx, opened).as_deref(), Some("demo-01"));
+
+    // Back to one line per message, with the open message still selected.
+    app.press(cx, &["shift-g"]);
+    assert_eq!(app.listed(cx).len(), 9);
+    assert_eq!(app.selected(cx).as_deref(), Some("demo-01"));
+}
+
+#[gpui_kit::test]
+fn actions_on_a_conversation_apply_to_all_its_messages_of_the_folder(cx: &mut TestAppContext) {
+    let app = App::start(cx);
+    grow_the_release_conversation(&app, cx);
+    app.press(cx, &["shift-g", "j"]);
+    // Reading the newest message left an older one unread: `u` marks the whole conversation.
+    app.press(cx, &["u"]);
+    for id in ["demo-01", "thread-1", "thread-2"] {
+        assert!(app.source.server_message(id).unwrap().1.is_read, "{id}");
+    }
+    app.press(cx, &["u"]);
+    for id in ["demo-01", "thread-1", "thread-2"] {
+        assert!(!app.source.server_message(id).unwrap().1.is_read, "{id}");
+    }
+
+    app.press(cx, &["e"]);
+    for id in ["demo-01", "thread-1", "thread-2"] {
+        assert_eq!(app.source.server_message(id).unwrap().0, "archive", "{id}");
+    }
+    assert_eq!(app.listed(cx).len(), 6);
+    assert_eq!(
+        app.selected(cx).as_deref(),
+        Some("demo-02"),
+        "the next conversation is selected"
+    );
+
+    // The reply in the sent items is in the same conversation but another folder: it stays.
+    assert_eq!(app.source.server_message("demo-08").unwrap().0, "sent");
+}
+
+#[gpui_kit::test]
+fn without_grouping_an_action_touches_one_message_only(cx: &mut TestAppContext) {
+    let app = App::start(cx);
+    grow_the_release_conversation(&app, cx);
+    app.press(cx, &["j", "e"]);
+    assert_eq!(app.source.server_message("demo-01").unwrap().0, "archive");
+    assert_eq!(app.source.server_message("thread-1").unwrap().0, "inbox");
+    assert_eq!(app.source.server_message("thread-2").unwrap().0, "inbox");
+}

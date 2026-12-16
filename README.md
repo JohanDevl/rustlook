@@ -69,6 +69,8 @@ Everything is reachable from the keyboard. `Ctrl` is `Cmd` on macOS.
 |---|---|
 | `j` / `k`, arrows | Next / previous message |
 | `Enter` | Open the message, then move to the reading pane |
+| `Shift+G` | One line per conversation, or one per message |
+| `[` / `]` | Next / previous message of the conversation of the open message |
 | `Space` / `Shift+Space` | Scroll the message |
 | `/` | Search: words, `from:`, `to:`, `subject:`, `has:attachment`, `is:unread`, `is:flagged`, `before:`, `after:`. The cache answers at once; `Enter` also asks the server |
 | `g i`, `g s`, `g d` | Go to Inbox, Sent Items, Drafts |

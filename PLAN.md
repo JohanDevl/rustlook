@@ -94,6 +94,9 @@ déplacement, marquage) attend un accord explicite.
     lecture), barre d'état, thème clair ou sombre, anglais et français ;
   - tout au clavier : `j`/`k`, `Entrée`, `g i`, `/`, palette `Ctrl+K`, raccourcis
     modifiables dans `config.toml` ;
+  - liste par message ou par conversation (`Maj+G`) : une ligne par conversation du
+    dossier, `[` et `]` pour parcourir ses messages, les actions portent alors sur toute la
+    conversation dans le dossier ;
   - recherche locale avec opérateurs, mots surlignés, complément serveur quand le cache
     trouve peu ou sur `Entrée` ;
   - images distantes bloquées par défaut, chargées à la demande (`i`) ou pour un expéditeur
@@ -249,7 +252,6 @@ travail locales, non versionnées.
 - **Pièces jointes et recherche côté Outlook Web** : `OwaSource` ne sait pas encore
   télécharger une pièce jointe (`GetAttachment`, non capturé) ni chercher sur le serveur.
   Sur la vraie boîte, les images `cid:` restent donc des emplacements vides pour l'instant.
-- **Vue par conversation** (option du cahier des charges, §8.1) : pas encore faite.
 - **Brouillon écrit ailleurs** : rouvert comme texte brut (mise en forme perdue), et ses
   pièces jointes ne sont pas reprises.
 - **Outlook Web redirige vers `outlook.cloud.microsoft`.** Les trois hôtes

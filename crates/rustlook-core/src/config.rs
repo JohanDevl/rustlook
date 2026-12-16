@@ -51,6 +51,8 @@ pub struct General {
     pub language: Language,
     /// The base size of the text, in pixels.
     pub font_size: f32,
+    /// Whether the message list shows one line per conversation instead of one per message.
+    pub conversations: bool,
 }
 
 impl Default for General {
@@ -59,6 +61,7 @@ impl Default for General {
             theme: Theme::default(),
             language: Language::default(),
             font_size: 14.0,
+            conversations: false,
         }
     }
 }

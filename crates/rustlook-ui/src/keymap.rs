@@ -42,6 +42,9 @@ actions!(
         ShowImages,
         TrustSender,
         OpenAttachment,
+        ToggleConversations,
+        OlderInConversation,
+        NewerInConversation,
         OpenInOutlook,
         ToggleTheme,
         ScrollDown,
@@ -179,6 +182,24 @@ pub const COMMANDS: &[Command] = &[
     command!("show_images", ShowImages, ShowImages, ["i"]),
     command!("trust_sender", AlwaysShowFrom, TrustSender, ["shift-i"]),
     command!("open_attachment", OpenAttachment, OpenAttachment, ["p"]),
+    command!(
+        "toggle_conversations",
+        ToggleConversations,
+        ToggleConversations,
+        ["shift-g"]
+    ),
+    command!(
+        "older_in_conversation",
+        OlderInConversation,
+        OlderInConversation,
+        ["]"]
+    ),
+    command!(
+        "newer_in_conversation",
+        NewerInConversation,
+        NewerInConversation,
+        ["["]
+    ),
     command!("open_in_outlook", OpenInOutlook, OpenInOutlook, ["o"]),
     command!("toggle_theme", ToggleTheme, ToggleTheme, []),
     command!("quit", Quit, Quit, ["secondary-q"], everywhere),

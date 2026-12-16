@@ -129,6 +129,10 @@ pub struct AppState {
     pub folders: Vec<Folder>,
     pub folder_id: Option<i64>,
     pub messages: Vec<Message>,
+    /// Whether the list shows one line per conversation: its newest message in the folder.
+    pub by_conversation: bool,
+    /// In that view, the newest message of each conversation of the folder.
+    heads: HashSet<i64>,
     pub search: Option<Search>,
     pub selected: Option<i64>,
     pub opened: Option<Opened>,
@@ -179,6 +183,8 @@ impl AppState {
             },
             session: None,
             connected: false,
+            by_conversation: config.general.conversations,
+            heads: HashSet::new(),
             config,
             config_path: None,
             demo,
@@ -259,11 +265,105 @@ impl AppState {
         self.folders.iter().find(|folder| folder.kind == kind)
     }
 
-    /// The messages in the list: the hits of the search, or the open folder.
+    /// The messages in the list: the hits of the search, or the open folder, one message
+    /// per conversation when the list is grouped that way.
     pub fn listed(&self) -> Vec<&Message> {
         match &self.search {
             Some(search) => search.hits.iter().map(|hit| &hit.message).collect(),
+            None if self.by_conversation => self
+                .messages
+                .iter()
+                .filter(|message| self.heads.contains(&message.id))
+                .collect(),
             None => self.messages.iter().collect(),
+        }
+    }
+
+    /// Whether the list is showing conversations right now. Search results are always
+    /// messages.
+    fn grouped(&self) -> bool {
+        self.by_conversation && self.search.is_none()
+    }
+
+    /// The messages of the open folder that belong to the conversation of `id`, newest
+    /// first. A message without conversation is alone in its own.
+    pub fn conversation_of(&self, id: i64) -> Vec<&Message> {
+        let Some(message) = self.messages.iter().find(|message| message.id == id) else {
+            return Vec::new();
+        };
+        match &message.conversation_id {
+            Some(conversation) => self
+                .messages
+                .iter()
+                .filter(|other| other.conversation_id.as_ref() == Some(conversation))
+                .collect(),
+            None => vec![message],
+        }
+    }
+
+    /// What a line of the grouped list says beyond its newest message: how many messages
+    /// the conversation has here, and whether one of them is unread.
+    pub fn conversation_summary(&self, id: i64) -> Option<(usize, bool)> {
+        if !self.grouped() {
+            return None;
+        }
+        let messages = self.conversation_of(id);
+        Some((
+            messages.len(),
+            messages.iter().any(|message| !message.is_read),
+        ))
+    }
+
+    /// One line per conversation, or one per message.
+    pub fn toggle_conversations(&mut self, cx: &mut Context<Self>) {
+        self.by_conversation = !self.by_conversation;
+        self.config.general.conversations = self.by_conversation;
+        if let Some(path) = &self.config_path
+            && let Err(error) = self.config.save(path)
+        {
+            tracing::warn!(%error, "the settings could not be saved");
+        }
+        // The line of the open message may be gone: its conversation takes its place.
+        if let Some(opened) = self.opened.as_ref().map(|opened| opened.message.id) {
+            self.selected = self.head_of(opened).or(Some(opened));
+        }
+        self.reload_messages(cx);
+        cx.emit(StateEvent::SelectionChanged);
+    }
+
+    /// The line of the list that stands for `id`: itself, or the newest message of its
+    /// conversation when the list is grouped.
+    fn head_of(&self, id: i64) -> Option<i64> {
+        if !self.grouped() {
+            return Some(id);
+        }
+        self.conversation_of(id).first().map(|message| message.id)
+    }
+
+    /// Opens the message `step` places away in the conversation of the open one: `1` for
+    /// the one before it in time, `-1` for the one after. The list stays where it is.
+    pub fn step_in_conversation(&mut self, step: isize, cx: &mut Context<Self>) {
+        let Some(opened) = self.opened.as_ref().map(|opened| opened.message.id) else {
+            return;
+        };
+        let conversation: Vec<i64> = self
+            .conversation_of(opened)
+            .iter()
+            .map(|message| message.id)
+            .collect();
+        let Some(position) = conversation.iter().position(|id| *id == opened) else {
+            return;
+        };
+        let target = (position as isize + step).clamp(0, conversation.len() as isize - 1);
+        if target as usize != position {
+            self.open(conversation[target as usize], cx);
+        }
+    }
+
+    /// Opens a message of the conversation shown in the reading pane.
+    pub fn open_in_conversation(&mut self, id: i64, cx: &mut Context<Self>) {
+        if self.opened.as_ref().map(|opened| opened.message.id) != Some(id) {
+            self.open(id, cx);
         }
     }
 
@@ -316,6 +416,17 @@ impl AppState {
                 .unwrap_or_default(),
             None => Vec::new(),
         };
+        // The folder lists newest first: the first message seen of a conversation heads it.
+        let mut seen: HashSet<&str> = HashSet::new();
+        self.heads = self
+            .messages
+            .iter()
+            .filter(|message| match &message.conversation_id {
+                Some(conversation) => seen.insert(conversation.as_str()),
+                None => true,
+            })
+            .map(|message| message.id)
+            .collect();
         if let (Some(search), Some(account)) = (&mut self.search, &self.account) {
             let query = SearchQuery::parse(&search.text, local_offset_minutes());
             search.hits = store
@@ -332,7 +443,10 @@ impl AppState {
         if let Some(selected) = self.selected
             && self.position(selected).is_none()
         {
-            self.selected = None;
+            // A new message may now head the conversation that was selected.
+            self.selected = self
+                .head_of(selected)
+                .filter(|head| self.position(*head).is_some());
         }
         cx.emit(StateEvent::ListChanged);
         cx.notify();
@@ -904,6 +1018,22 @@ impl AppState {
         self.listed().into_iter().find(|message| message.id == id)
     }
 
+    /// The messages the keyboard actions apply to: the selected one, or its whole
+    /// conversation in this folder when the list shows conversations.
+    fn target_ids(&self) -> Vec<i64> {
+        let Some(id) = self.target().map(|message| message.id) else {
+            return Vec::new();
+        };
+        if self.grouped() {
+            self.conversation_of(id)
+                .iter()
+                .map(|message| message.id)
+                .collect()
+        } else {
+            vec![id]
+        }
+    }
+
     fn after_action(&mut self, outcome: EngineResult<usize>, cx: &mut Context<Self>) {
         match outcome {
             Ok(_) => {
@@ -923,9 +1053,27 @@ impl AppState {
         self.after_action(outcome, cx);
     }
 
+    /// Whether every message the actions apply to passes `test`.
+    fn all_targets(&self, test: impl Fn(&Message) -> bool) -> bool {
+        let ids = self.target_ids();
+        self.messages
+            .iter()
+            .chain(
+                self.search
+                    .iter()
+                    .flat_map(|search| &search.hits)
+                    .map(|hit| &hit.message),
+            )
+            .filter(|message| ids.contains(&message.id))
+            .all(test)
+    }
+
     pub fn toggle_read(&mut self, cx: &mut Context<Self>) {
-        if let Some((id, read)) = self.target().map(|message| (message.id, message.is_read)) {
-            self.mark_read(&[id], !read, cx);
+        let ids = self.target_ids();
+        if !ids.is_empty() {
+            // A conversation with anything unread is marked read; one all read, unread.
+            let read = self.all_targets(|message| message.is_read);
+            self.mark_read(&ids, !read, cx);
         }
     }
 
@@ -934,23 +1082,25 @@ impl AppState {
             .target()
             .map(|message| (message.id, message.is_flagged))
         {
+            // The flag is a mark on one message: the one the line shows.
             let outcome = self.engine.set_flagged(&[id], !flagged);
             self.after_action(outcome, cx);
         }
     }
 
-    /// Runs an action that takes the selected message out of the list, then selects the
-    /// message that takes its place.
+    /// Runs an action that takes the selected message (or conversation) out of the list,
+    /// then selects the line that takes its place.
     fn remove_selected(
         &mut self,
-        action: impl FnOnce(&MailEngine, i64) -> EngineResult<usize>,
+        action: impl FnOnce(&MailEngine, &[i64]) -> EngineResult<usize>,
         cx: &mut Context<Self>,
     ) {
         let Some(id) = self.target().map(|message| message.id) else {
             return;
         };
+        let ids = self.target_ids();
         let position = self.position(id).unwrap_or_default();
-        let outcome = action(&self.engine, id);
+        let outcome = action(&self.engine, &ids);
         let removed = matches!(outcome, Ok(count) if count > 0);
         self.after_action(outcome, cx);
         if removed && self.position(id).is_none() {
@@ -967,15 +1117,15 @@ impl AppState {
     }
 
     pub fn archive_selected(&mut self, cx: &mut Context<Self>) {
-        self.remove_selected(|engine, id| engine.archive(&[id]), cx);
+        self.remove_selected(|engine, ids| engine.archive(ids), cx);
     }
 
     pub fn delete_selected(&mut self, cx: &mut Context<Self>) {
-        self.remove_selected(|engine, id| engine.delete(&[id]), cx);
+        self.remove_selected(|engine, ids| engine.delete(ids), cx);
     }
 
     pub fn move_selected(&mut self, folder_id: i64, cx: &mut Context<Self>) {
-        self.remove_selected(|engine, id| engine.move_to(&[id], folder_id), cx);
+        self.remove_selected(|engine, ids| engine.move_to(ids, folder_id), cx);
     }
 
     // -----------------------------------------------------------------------------------

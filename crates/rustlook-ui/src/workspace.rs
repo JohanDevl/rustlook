@@ -54,6 +54,8 @@ struct Row {
     flagged: bool,
     has_attachments: bool,
     draft: bool,
+    /// How many messages the line stands for, when it stands for a conversation.
+    count: usize,
 }
 
 fn now_millis() -> i64 {
@@ -67,6 +69,7 @@ impl Row {
         now: i64,
         zone: &TimeZone,
         found: Option<&Found<'_>>,
+        conversation: Option<(usize, bool)>,
     ) -> Row {
         // In the sent items and the drafts, who it goes to says more than who wrote it.
         let who = if sent_folder {
@@ -103,10 +106,12 @@ impl Row {
             subject: subject.into(),
             preview: preview.into(),
             date: dates::short(message.received_at, now, zone, language()).into(),
-            unread: !message.is_read,
+            // A conversation is unread as long as one of its messages is.
+            unread: conversation.map_or(!message.is_read, |(_, unread)| unread),
             flagged: message.is_flagged,
             has_attachments: message.has_attachments,
             draft: message.is_draft,
+            count: conversation.map_or(1, |(count, _)| count),
         }
     }
 }
@@ -144,13 +149,15 @@ impl MessageListDelegate {
         messages: &[&Message],
         sent_folder: bool,
         found: Option<&Found<'_>>,
+        conversations: &HashMap<i64, (usize, bool)>,
     ) {
         let now = now_millis();
         let zone = TimeZone::system();
         self.sections.clear();
         for message in messages {
             let group = dates::group(message.received_at, now, &zone);
-            let row = Row::new(message, sent_folder, now, &zone, found);
+            let conversation = conversations.get(&message.id).copied();
+            let row = Row::new(message, sent_folder, now, &zone, found, conversation);
             match self.sections.last_mut() {
                 Some((last, rows)) if *last == group => rows.push(row),
                 _ => self.sections.push((group, vec![row])),
@@ -233,6 +240,18 @@ impl ListDelegate for MessageListDelegate {
                                         .font_weight(weight)
                                         .child(marked(row.sender, &row.sender_marks, mark)),
                                 )
+                                .when(row.count > 1, |line| {
+                                    line.child(
+                                        div()
+                                            .flex_none()
+                                            .px_1()
+                                            .rounded_sm()
+                                            .bg(cx.theme().muted)
+                                            .text_xs()
+                                            .text_color(muted)
+                                            .child(row.count.to_string()),
+                                    )
+                                })
                                 .when(row.has_attachments, |line| {
                                     line.child(
                                         Icon::new(gpui_kit::assets::IconName::Paperclip).xsmall(),
@@ -452,6 +471,10 @@ impl Workspace {
         let selected = state.selected;
         let listed: Vec<Message> = state.listed().into_iter().cloned().collect();
         let terms = state.highlight_terms();
+        let conversations: HashMap<i64, (usize, bool)> = listed
+            .iter()
+            .filter_map(|message| Some((message.id, state.conversation_summary(message.id)?)))
+            .collect();
         let excerpts: Option<HashMap<i64, String>> = state.search.as_ref().map(|search| {
             search
                 .hits
@@ -475,8 +498,12 @@ impl Workspace {
                 terms: terms.iter().map(String::as_str).collect(),
                 excerpts,
             });
-            list.delegate_mut()
-                .set_messages(&references, sent_folder, found.as_ref());
+            list.delegate_mut().set_messages(
+                &references,
+                sent_folder,
+                found.as_ref(),
+                &conversations,
+            );
             let index = selected.and_then(|id| list.delegate().index_of(id));
             list.set_selected_index(index, window, cx);
             cx.notify();
@@ -661,6 +688,17 @@ impl Workspace {
             }
             "show_images" => self.state.update(cx, |state, cx| state.show_images(cx)),
             "trust_sender" => self.state.update(cx, |state, cx| state.trust_sender(cx)),
+            "toggle_conversations" => {
+                self.state
+                    .update(cx, |state, cx| state.toggle_conversations(cx));
+                self.focus_list(window, cx);
+            }
+            "older_in_conversation" => self
+                .state
+                .update(cx, |state, cx| state.step_in_conversation(1, cx)),
+            "newer_in_conversation" => self
+                .state
+                .update(cx, |state, cx| state.step_in_conversation(-1, cx)),
             "open_attachment" => {
                 let files: Vec<i64> = self
                     .state
@@ -1111,6 +1149,23 @@ impl Workspace {
             Body::Ready { blocked_images, .. } => *blocked_images,
             _ => 0,
         };
+        // The other messages of the conversation in this folder, to step through.
+        let thread: Vec<(i64, String, bool)> = {
+            let state = self.state.read(cx);
+            let now = now_millis();
+            state
+                .conversation_of(message.id)
+                .into_iter()
+                .map(|other| {
+                    let label = format!(
+                        "{} · {}",
+                        other.sender.label(),
+                        dates::short(other.received_at, now, &zone, language())
+                    );
+                    (other.id, label, other.id == message.id)
+                })
+                .collect()
+        };
         v_flex()
             .size_full()
             .child(
@@ -1217,6 +1272,42 @@ impl Workspace {
                         },
                     ),
             )
+            .when(thread.len() > 1, |reader| {
+                reader.child(
+                    h_flex()
+                        .id("conversation")
+                        .flex_none()
+                        .px_4()
+                        .py_1()
+                        .gap_2()
+                        .overflow_x_scroll()
+                        .border_b_1()
+                        .border_color(cx.theme().border)
+                        .text_xs()
+                        .child(div().flex_none().text_color(muted).child(format!(
+                            "{} {}",
+                            thread.len(),
+                            t(Text::InConversation)
+                        )))
+                        .children(thread.iter().map(|(id, label, current)| {
+                            let id = *id;
+                            div()
+                                .id(("thread", id as u64))
+                                .flex_none()
+                                .px_2()
+                                .py_0p5()
+                                .rounded(cx.theme().radius)
+                                .cursor_pointer()
+                                .when(*current, |chip| chip.bg(cx.theme().accent))
+                                .hover(|chip| chip.bg(cx.theme().accent))
+                                .child(label.clone())
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.state
+                                        .update(cx, |state, cx| state.open_in_conversation(id, cx));
+                                }))
+                        })),
+                )
+            })
             .when(blocked > 0, |reader| {
                 reader.child(
                     h_flex()
@@ -1501,6 +1592,9 @@ impl Render for Workspace {
             FocusReader => "focus_reader",
             ShowImages => "show_images",
             TrustSender => "trust_sender",
+            ToggleConversations => "toggle_conversations",
+            OlderInConversation => "older_in_conversation",
+            NewerInConversation => "newer_in_conversation",
             OpenAttachment => "open_attachment",
             OpenInOutlook => "open_in_outlook",
             ToggleTheme => "toggle_theme",
