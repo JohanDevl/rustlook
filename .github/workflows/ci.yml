@@ -8,6 +8,16 @@ on:
     branches: ["**"]
   pull_request:
   workflow_dispatch:
+    inputs:
+      os:
+        description: The runner to use, or all three
+        type: choice
+        options: [all, ubuntu-latest, windows-latest, macos-latest]
+        default: all
+      engine_only:
+        description: Only build the developer tool and run the engine check
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -28,7 +38,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: ${{ fromJSON((github.ref == 'refs/heads/main' || github.event_name != 'push') && '["ubuntu-latest", "windows-latest", "macos-latest"]' || '["ubuntu-latest"]') }}
+        os: ${{ fromJSON((inputs.os && inputs.os != 'all') && format('["{0}"]', inputs.os) || (github.ref == 'refs/heads/main' || github.event_name != 'push') && '["ubuntu-latest", "windows-latest", "macos-latest"]' || '["ubuntu-latest"]') }}
     defaults:
       run:
         shell: bash
@@ -56,17 +66,25 @@ jobs:
           save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - name: Format
-        if: runner.os == 'Linux'
+        if: runner.os == 'Linux' && !inputs.engine_only
         run: cargo fmt --all --check
 
       - name: Clippy
+        if: ${{ !inputs.engine_only }}
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
 
       - name: Build
+        if: ${{ !inputs.engine_only }}
         run: cargo build --workspace --locked
 
       - name: Test
+        if: ${{ !inputs.engine_only }}
         run: cargo test --workspace --locked
+
+      # The short way to try a change of the engine on one OS: no GPUI to compile.
+      - name: Build the developer tool only
+        if: ${{ inputs.engine_only }}
+        run: cargo build -p rustlook-dev --locked
 
       # Starts the real web engine of the runner (Chrome, or WebView2 on Windows) on a local
       # test page: launch, DevTools channel, injected script, calls, hide, show, stop.

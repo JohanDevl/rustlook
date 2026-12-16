@@ -55,11 +55,14 @@ const STOP_TIMEOUT: Duration = Duration::from_secs(10);
 const BROWSER_EXIT_TIMEOUT: Duration = Duration::from_secs(8);
 
 /// The page is the backend: it must keep answering while its window is hidden.
-/// The last run is marked as crashed so that the session cookies come back (see
-/// `session_restore`); the engine must not offer to restore pages because of it.
+///
+/// The session cookies must come back after a restart (see `session_restore`). Marking the
+/// last run as crashed is not enough for WebView2, so it is also told to restore its last
+/// session: it has no browser window to bring back, only the cookies. It must not offer to
+/// restore pages either.
 const BROWSER_ARGUMENTS: &str = "--disable-background-timer-throttling \
     --disable-renderer-backgrounding --disable-backgrounding-occluded-windows \
-    --hide-crash-restore-bubble";
+    --hide-crash-restore-bubble --restore-last-session";
 
 /// The protocol events passed on to channels opened with events. WebView2 needs one
 /// subscription per event name.
