@@ -6,13 +6,14 @@
 
 use std::collections::HashSet;
 use std::future::Future;
-use std::sync::OnceLock;
+use std::sync::{Arc, OnceLock};
+use std::time::Duration;
 
 use gpui_kit::{AppContext as _, Context, EventEmitter, Task};
 use rustlook_core::config::Config;
 use rustlook_core::engine::{EngineError, EngineResult, MailEngine};
 use rustlook_core::html::Document;
-use rustlook_core::source::SourceError;
+use rustlook_core::source::{Session, SourceError};
 use rustlook_core::store::{
     Account, Attachment, Folder, FolderKind, Message, OutboxEntry, SearchHit, SearchQuery,
 };
@@ -41,6 +42,8 @@ pub enum Activity {
     Syncing,
     Offline,
     SignInRequired,
+    /// The browser window is shown and the user is signing in to Microsoft 365.
+    SigningIn,
     Failed(String),
 }
 
@@ -85,6 +88,10 @@ pub enum StateEvent {
 pub struct AppState {
     engine: MailEngine,
     engine_runtime: EngineRuntime,
+    /// The connection to the mailbox, when there is one to open and to sign in to.
+    session: Option<Arc<dyn Session>>,
+    /// Whether the session answered the last time it was used.
+    connected: bool,
     config: Config,
     /// Whether this is the in-memory demo mailbox.
     pub demo: bool,
@@ -104,6 +111,7 @@ pub struct AppState {
     open_generation: u64,
     sync_task: Option<Task<()>>,
     body_task: Option<Task<()>>,
+    poll_task: Option<Task<()>>,
 }
 
 impl EventEmitter<StateEvent> for AppState {}
@@ -137,6 +145,8 @@ impl AppState {
             } else {
                 EngineRuntime::Tokio
             },
+            session: None,
+            connected: false,
             config,
             demo,
             account: None,
@@ -153,11 +163,33 @@ impl AppState {
             open_generation: 0,
             sync_task: None,
             body_task: None,
+            poll_task: None,
         }
+    }
+
+    /// With a connection to open before the first sync, and to sign in to when asked.
+    pub fn with_session(mut self, session: Arc<dyn Session>) -> Self {
+        self.session = Some(session);
+        self
     }
 
     pub fn config(&self) -> &Config {
         &self.config
+    }
+
+    /// Whether the mailbox is only read: no action changes it.
+    pub fn is_read_only(&self) -> bool {
+        self.engine.is_read_only()
+    }
+
+    /// Whether there is a connection to open, as opposed to a mailbox that is just there.
+    pub fn has_session(&self) -> bool {
+        self.session.is_some()
+    }
+
+    /// Whether the user can be offered to sign in.
+    pub fn can_sign_in(&self) -> bool {
+        self.session.is_some() && self.activity == Activity::SignInRequired
     }
 
     /// Runs engine work off the UI thread and hands the result back. `None` when the work
@@ -274,16 +306,22 @@ impl AppState {
     // Sync
     // -----------------------------------------------------------------------------------
 
-    /// Identifies the mailbox when it is not known yet, then syncs.
+    /// Connects when needed, identifies the mailbox when it is not known yet, then syncs.
     pub fn sync(&mut self, cx: &mut Context<Self>) {
-        if self.activity == Activity::Syncing {
+        if matches!(self.activity, Activity::Syncing | Activity::SigningIn) {
             return;
         }
         self.activity = Activity::Syncing;
         cx.notify();
         let engine = self.engine.clone();
         let known = self.account.as_ref().map(|account| account.id);
+        let session = self.session.clone().filter(|_| !self.connected);
         let work = self.engine_task(cx, async move {
+            if let Some(session) = session
+                && !session.connect().await?
+            {
+                return Err(SourceError::SignInRequired.into());
+            }
             let account_id = match known {
                 Some(id) => id,
                 None => engine.identify().await?.id,
@@ -297,6 +335,8 @@ impl AppState {
     }
 
     fn sync_finished(&mut self, outcome: Option<EngineResult<()>>, cx: &mut Context<Self>) {
+        // After a failure the connection is looked at again before the next sync.
+        self.connected = matches!(outcome, Some(Ok(())));
         self.activity = match outcome {
             Some(Ok(())) => Activity::Idle,
             Some(Err(error)) => {
@@ -309,6 +349,84 @@ impl AppState {
             self.load_cache(cx);
         } else {
             self.reload(cx);
+        }
+    }
+
+    /// Checks for new mail from now on: often while Rustlook is in front, rarely otherwise.
+    pub fn start_polling(&mut self, cx: &mut Context<Self>) {
+        let focused = Duration::from_secs(self.config.sync.poll_focused_seconds);
+        let background = Duration::from_secs(self.config.sync.poll_background_seconds);
+        self.poll_task = Some(cx.spawn(async move |this, cx| {
+            loop {
+                let Ok(in_front) = this.update(cx, |_, cx| cx.active_window().is_some()) else {
+                    break;
+                };
+                let wait = if in_front { focused } else { background };
+                cx.background_executor().timer(wait).await;
+                let alive = this.update(cx, |state, cx| {
+                    // Not while the user has to sign in: there is nothing to ask yet.
+                    if !matches!(
+                        state.activity,
+                        Activity::Syncing | Activity::SigningIn | Activity::SignInRequired
+                    ) {
+                        state.sync(cx);
+                    }
+                });
+                if alive.is_err() {
+                    break;
+                }
+            }
+        }));
+    }
+
+    /// Lets the user sign in, in the window of the session, then syncs.
+    pub fn sign_in(&mut self, cx: &mut Context<Self>) {
+        let Some(session) = self.session.clone() else {
+            return;
+        };
+        if matches!(self.activity, Activity::Syncing | Activity::SigningIn) {
+            return;
+        }
+        self.activity = Activity::SigningIn;
+        cx.notify();
+        let work = self.engine_task(cx, async move { session.sign_in().await });
+        self.sync_task = Some(cx.spawn(async move |this, cx| {
+            let outcome = work.await;
+            _ = this.update(cx, |state, cx| match outcome {
+                Some(Ok(())) => {
+                    state.activity = Activity::Idle;
+                    state.sync(cx);
+                }
+                Some(Err(error)) => {
+                    tracing::warn!(%error, "sign-in failed");
+                    state.activity = match error {
+                        // The user gave up or ran out of time: the offer stands.
+                        SourceError::SignInRequired | SourceError::Unavailable(_) => {
+                            Activity::SignInRequired
+                        }
+                        other => Activity::Failed(other.to_string()),
+                    };
+                    cx.notify();
+                }
+                None => {
+                    state.activity = Activity::SignInRequired;
+                    cx.notify();
+                }
+            });
+        }));
+    }
+
+    /// Closes the connection to the mailbox, waiting for it: the engine behind it writes
+    /// the session to disk on the way out. For the moment the app quits.
+    pub fn disconnect(&mut self) {
+        self.sync_task = None;
+        self.body_task = None;
+        self.poll_task = None;
+        let Some(session) = self.session.take() else {
+            return;
+        };
+        if self.engine_runtime == EngineRuntime::Tokio {
+            runtime().block_on(session.disconnect());
         }
     }
 
@@ -507,7 +625,8 @@ impl AppState {
         };
         let unread = !opened.message.is_read && matches!(opened.body, Body::Ready { .. });
         cx.notify();
-        if unread {
+        // A mailbox that is only read keeps its unread marks.
+        if unread && !self.engine.is_read_only() {
             self.mark_read(&[id], true, cx);
         }
     }

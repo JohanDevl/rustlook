@@ -10,10 +10,14 @@ use gpui_kit::{
     App, AppContext as _, Bounds, TaskExt as _, TitlebarOptions, WindowBounds, WindowOptions, px,
     size,
 };
+use rustlook_core::bridge::engine::{self as web_engine, EngineConfig};
+use rustlook_core::bridge::{LiveBridge, LiveOptions};
 use rustlook_core::config::{self, Config};
 use rustlook_core::demo::DemoSource;
 use rustlook_core::engine::{MailEngine, SyncOptions};
+use rustlook_core::owa_source::OwaSource;
 use rustlook_core::paths::AppPaths;
+use rustlook_core::source::Session;
 use rustlook_core::store::Store;
 use rustlook_core::{APP_NAME, logging};
 
@@ -79,6 +83,60 @@ fn apply_theme(theme: config::Theme, font_size: f32, cx: &mut App) {
     }
 }
 
+/// The mailbox the app runs on.
+struct Backend {
+    engine: MailEngine,
+    /// The connection to open and to sign in to. The demo mailbox has none.
+    session: Option<Arc<dyn Session>>,
+    demo: bool,
+}
+
+/// An invented mailbox in memory.
+fn demo_backend(config: &Config, filler: usize) -> Backend {
+    let now = jiff::Timestamp::now().as_millisecond();
+    let source = Arc::new(DemoSource::sample(now, filler));
+    let store = Arc::new(Store::open_in_memory().expect("an in-memory cache opens"));
+    Backend {
+        engine: MailEngine::new(store, source, SyncOptions::from(&config.sync)),
+        session: None,
+        demo: true,
+    }
+}
+
+/// The user's mailbox, through Outlook Web in Rustlook's own browser profile, with the cache
+/// on disk.
+///
+/// The mailbox is only read for now: the engine refuses every action before it reaches the
+/// cache or the server.
+fn live_backend(config: &Config) -> Result<Backend, String> {
+    let paths = AppPaths::detect().ok_or("the OS gives no home folder")?;
+    let database = paths.database();
+    if let Some(folder) = database.parent() {
+        std::fs::create_dir_all(folder)
+            .map_err(|error| format!("cannot create {}: {error}", folder.display()))?;
+    }
+    let store = Store::open(&database)
+        .map_err(|error| format!("cannot open the cache {}: {error}", database.display()))?;
+    // The session of an earlier run is expected: the browser window stays hidden until the
+    // user asks to sign in.
+    let options = LiveOptions {
+        expect_session: true,
+        ..LiveOptions::default()
+    };
+    let bridge = {
+        let _runtime = state::runtime().enter();
+        let engine = web_engine::create(EngineConfig::new(paths.browser_profile()));
+        Arc::new(LiveBridge::new(engine, options))
+    };
+    let source = Arc::new(OwaSource::new(bridge.clone()));
+    Ok(Backend {
+        engine: MailEngine::new(Arc::new(store), source, SyncOptions::from(&config.sync))
+            .read_only(),
+        session: Some(bridge),
+        demo: false,
+    })
+}
+
 /// Starts the app and returns when it quits.
 pub fn run() {
     logging::init("info");
@@ -101,14 +159,17 @@ pub fn run() {
         sys_locale::get_locale().as_deref(),
     ));
 
-    // Until the Outlook Web source is wired in, the app runs on the demo mailbox.
-    if !arguments.demo {
-        tracing::info!("no live mailbox yet: starting on the demo mailbox");
-    }
-    let now = jiff::Timestamp::now().as_millisecond();
-    let source = Arc::new(DemoSource::sample(now, arguments.demo_messages));
-    let store = Arc::new(Store::open_in_memory().expect("an in-memory cache opens"));
-    let engine = MailEngine::new(store, source, SyncOptions::from(&config.sync));
+    let backend = if arguments.demo {
+        demo_backend(&config, arguments.demo_messages)
+    } else {
+        match live_backend(&config) {
+            Ok(backend) => backend,
+            Err(problem) => {
+                eprintln!("{problem}");
+                std::process::exit(1);
+            }
+        }
+    };
 
     gpui_kit::application()
         .with_assets(gpui_kit::assets::AllAssets)
@@ -120,11 +181,29 @@ pub fn run() {
             }
             let options = window_options(cx);
             let state = cx.new(|cx| {
-                let mut state = AppState::new(engine, config, true);
+                let mut state = AppState::new(backend.engine, config, backend.demo);
+                if let Some(session) = backend.session {
+                    state = state.with_session(session);
+                    state.start_polling(cx);
+                }
                 state.load_cache(cx);
                 state.sync(cx);
                 state
             });
+            // The engine behind the session is closed before the app is gone, so that it
+            // writes the session to disk.
+            let closing = state.clone();
+            cx.on_app_quit(move |cx| {
+                closing.update(cx, |state, _| state.disconnect());
+                async {}
+            })
+            .detach();
+            cx.on_window_closed(|cx, _| {
+                if cx.windows().is_empty() {
+                    cx.quit();
+                }
+            })
+            .detach();
             gpui_kit::open_window(options, cx, |window, cx| {
                 cx.new(|cx| Workspace::new(state, window, cx))
             })

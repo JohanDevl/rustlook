@@ -1,5 +1,6 @@
 //! The main window: folders, message list and reading pane side by side, a status bar below.
 
+use gpui_kit::base::actions::Confirm;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::label::Label;
 use gpui_kit::component::list::{List, ListDelegate, ListEvent, ListItem, ListState};
@@ -323,6 +324,8 @@ pub struct Workspace {
     list: Entity<ListState<MessageListDelegate>>,
     search_input: Entity<InputState>,
     search_open: bool,
+    /// Whether the welcome screen is shown in place of the panes.
+    welcome_shown: bool,
     focus: FocusHandle,
     folders_focus: FocusHandle,
     reader_focus: FocusHandle,
@@ -358,6 +361,7 @@ impl Workspace {
             list,
             search_input,
             search_open: false,
+            welcome_shown: false,
             focus: cx.focus_handle(),
             folders_focus: cx.focus_handle(),
             reader_focus: cx.focus_handle(),
@@ -521,6 +525,16 @@ impl Workspace {
             "previous" => self
                 .state
                 .update(cx, |state, cx| state.select_relative(-1, cx)),
+            "archive" | "delete" | "toggle_read" | "toggle_flag" | "move"
+                if self.state.read(cx).is_read_only() =>
+            {
+                window.push_notification(t(Text::ReadOnlyNotice), cx);
+            }
+            // On the welcome screen, Enter is the one thing to do.
+            "open" if self.welcome(cx).is_some() => {
+                self.state.update(cx, |state, cx| state.sign_in(cx));
+            }
+            "sign_in" => self.state.update(cx, |state, cx| state.sign_in(cx)),
             "open" => {
                 self.state.update(cx, |state, cx| {
                     if state.selected.is_none() {
@@ -758,6 +772,12 @@ impl Workspace {
                 div()
                     .flex_1()
                     .overflow_hidden()
+                    // Enter in the list is Rustlook's "open": the first message when none
+                    // is selected, then on to the reading pane.
+                    .capture_action(cx.listener(|this, _: &Confirm, window, cx| {
+                        this.perform("open", window, cx);
+                        cx.stop_propagation();
+                    }))
                     .child(List::new(&self.list)),
             )
     }
@@ -961,6 +981,67 @@ impl Workspace {
             )
     }
 
+    /// What to show in place of the panes while there is no mailbox to show yet.
+    fn welcome(&self, cx: &App) -> Option<Welcome> {
+        let state = self.state.read(cx);
+        if state.account.is_some() || !state.has_session() {
+            return None;
+        }
+        match state.activity {
+            Activity::SignInRequired => Some(Welcome::SignIn),
+            Activity::SigningIn => Some(Welcome::SigningIn),
+            Activity::Syncing => Some(Welcome::Connecting),
+            _ => None,
+        }
+    }
+
+    fn render_welcome(&self, welcome: Welcome, cx: &mut Context<Self>) -> impl IntoElement {
+        let panel = v_flex().items_center().gap_3().max_w(px(460.));
+        let panel = match welcome {
+            Welcome::Connecting => panel.child(
+                div()
+                    .text_color(cx.theme().muted_foreground)
+                    .child(t(Text::Connecting)),
+            ),
+            Welcome::SignIn | Welcome::SigningIn => panel
+                .child(
+                    div()
+                        .text_xl()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child(t(Text::SignInTitle)),
+                )
+                .child(
+                    div()
+                        .text_sm()
+                        .text_center()
+                        .text_color(cx.theme().muted_foreground)
+                        .child(t(Text::SignInHelp)),
+                )
+                .child(if welcome == Welcome::SignIn {
+                    Button::new("welcome-sign-in")
+                        .primary()
+                        .label(t(Text::SignIn))
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.state.update(cx, |state, cx| state.sign_in(cx));
+                        }))
+                        .into_any_element()
+                } else {
+                    div()
+                        .text_sm()
+                        .text_color(cx.theme().warning)
+                        .child(t(Text::SigningIn))
+                        .into_any_element()
+                }),
+        };
+        div()
+            .id("welcome")
+            .size_full()
+            .flex()
+            .items_center()
+            .justify_center()
+            .child(panel)
+    }
+
     fn render_status(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let state = self.state.read(cx);
         let (text, color) = match &state.activity {
@@ -968,6 +1049,7 @@ impl Workspace {
             Activity::Syncing => (t(Text::Syncing).to_owned(), cx.theme().muted_foreground),
             Activity::Offline => (t(Text::Offline).to_owned(), cx.theme().warning),
             Activity::SignInRequired => (t(Text::SignInRequired).to_owned(), cx.theme().warning),
+            Activity::SigningIn => (t(Text::SigningIn).to_owned(), cx.theme().warning),
             Activity::Failed(reason) => (
                 format!("{}: {reason}", t(Text::SyncFailed)),
                 cx.theme().danger,
@@ -979,6 +1061,9 @@ impl Workspace {
         let pending = state.pending_actions;
         let failed = state.failed_actions.first().cloned();
         let demo = state.demo;
+        let read_only = state.is_read_only();
+        // The welcome screen has its own button.
+        let can_sign_in = state.can_sign_in() && state.account.is_some();
         StatusBar::new()
             .left(
                 h_flex()
@@ -987,7 +1072,25 @@ impl Workspace {
                     .when(demo, |bar| {
                         bar.child(div().text_color(cx.theme().primary).child(t(Text::Demo)))
                     })
+                    .when(read_only, |bar| {
+                        bar.child(
+                            div()
+                                .text_color(cx.theme().muted_foreground)
+                                .child(t(Text::ReadOnly)),
+                        )
+                    })
                     .child(div().text_color(color).child(text))
+                    .when(can_sign_in, |bar| {
+                        bar.child(
+                            Button::new("status-sign-in")
+                                .ghost()
+                                .xsmall()
+                                .label(t(Text::SignIn))
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.state.update(cx, |state, cx| state.sign_in(cx));
+                                })),
+                        )
+                    })
                     .when(pending > 0, |bar| {
                         bar.child(format!("{pending} {}", t(Text::PendingActions)))
                     })
@@ -1023,6 +1126,14 @@ impl Workspace {
                     .child(format!("{unread} {}", t(Text::Unread))),
             )
     }
+}
+
+/// What the window shows before there is a mailbox.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Welcome {
+    Connecting,
+    SignIn,
+    SigningIn,
 }
 
 /// How far to scroll the open message.
@@ -1063,6 +1174,16 @@ macro_rules! route {
 
 impl Render for Workspace {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let welcome = self.welcome(cx);
+        if welcome.is_some() != self.welcome_shown {
+            // The panes come and go with their focus: the keys must keep a place to land.
+            self.welcome_shown = welcome.is_some();
+            if self.welcome_shown {
+                window.focus(&self.focus, cx);
+            } else {
+                self.focus_list(window, cx);
+            }
+        }
         let root = div()
             .id("workspace")
             .key_context(keymap::CONTEXT)
@@ -1091,6 +1212,7 @@ impl Render for Workspace {
             GoToDrafts => "go_drafts",
             CommandPalette => "palette",
             Refresh => "refresh",
+            SignIn => "sign_in",
             FocusFolders => "focus_folders",
             FocusMessages => "focus_messages",
             FocusReader => "focus_reader",
@@ -1124,8 +1246,12 @@ impl Render for Workspace {
         .on_action(cx.listener(|this, _: &ScrollToBottom, _, cx| {
             this.scroll_reader(Scroll::Bottom, cx);
         }))
-        .child(
-            div().flex_1().overflow_hidden().child(
+        .child(match welcome {
+            Some(welcome) => div()
+                .flex_1()
+                .overflow_hidden()
+                .child(self.render_welcome(welcome, cx)),
+            None => div().flex_1().overflow_hidden().child(
                 h_resizable("panes")
                     .child(
                         resizable_panel()
@@ -1141,7 +1267,7 @@ impl Render for Workspace {
                     )
                     .child(self.render_reader(cx)),
             ),
-        )
+        })
         .child(self.render_status(cx))
     }
 }

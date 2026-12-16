@@ -31,6 +31,7 @@ actions!(
         GoToDrafts,
         CommandPalette,
         Refresh,
+        SignIn,
         FocusFolders,
         FocusMessages,
         FocusReader,
@@ -117,6 +118,7 @@ pub const COMMANDS: &[Command] = &[
         everywhere
     ),
     command!("refresh", Refresh, Refresh, ["secondary-r"], everywhere),
+    command!("sign_in", SignIn, SignIn, []),
     command!(
         "focus_folders",
         FocusFolders,
