@@ -25,14 +25,17 @@ use webview2_com::{
     CreateCoreWebView2ControllerCompletedHandler, CreateCoreWebView2EnvironmentCompletedHandler,
     DevToolsProtocolEventReceivedEventHandler, take_pwstr,
 };
-use windows::Win32::Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, RECT, WPARAM};
+use windows::Win32::Foundation::{
+    CloseHandle, HANDLE, HINSTANCE, HWND, LPARAM, LRESULT, RECT, WAIT_OBJECT_0, WPARAM,
+};
 use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx, CoUninitialize};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::System::Threading::{OpenProcess, PROCESS_SYNCHRONIZE, WaitForSingleObject};
 use windows::Win32::UI::WindowsAndMessaging::{
     CW_USEDEFAULT, CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetClientRect,
-    GetMessageW, MSG, PostMessageW, PostQuitMessage, RegisterClassW, SW_HIDE, SW_SHOW,
-    SetForegroundWindow, ShowWindow, TranslateMessage, WINDOW_EX_STYLE, WM_APP, WM_CLOSE, WM_SIZE,
-    WNDCLASSW, WS_OVERLAPPEDWINDOW,
+    GetMessageW, MSG, PM_REMOVE, PeekMessageW, PostMessageW, PostQuitMessage, RegisterClassW,
+    SW_HIDE, SW_SHOW, SetForegroundWindow, ShowWindow, TranslateMessage, WINDOW_EX_STYLE, WM_APP,
+    WM_CLOSE, WM_SIZE, WNDCLASSW, WS_OVERLAPPEDWINDOW,
 };
 use windows::core::{HSTRING, PCWSTR, PWSTR, w};
 
@@ -48,6 +51,8 @@ const WINDOW_WIDTH: i32 = 1100;
 const WINDOW_HEIGHT: i32 = 800;
 const START_TIMEOUT: Duration = Duration::from_secs(30);
 const STOP_TIMEOUT: Duration = Duration::from_secs(10);
+/// How long the browser process gets to write its profile and exit once the WebView is closed.
+const BROWSER_EXIT_TIMEOUT: Duration = Duration::from_secs(8);
 
 /// The page is the backend: it must keep answering while its window is hidden.
 /// The last run is marked as crashed so that the session cookies come back (see
@@ -269,6 +274,9 @@ struct Ui {
     webview: ICoreWebView2,
     requests: mpsc::Receiver<UiRequest>,
     subscribers: RefCell<Vec<UnboundedSender<CdpEvent>>>,
+    /// The browser process behind the WebView, to wait for its exit. `None` when it could
+    /// not be opened.
+    browser: Option<HANDLE>,
 }
 
 thread_local! {
@@ -295,12 +303,17 @@ fn run(
             UI.with(|slot| *slot.borrow_mut() = Some(ui));
             let _ = ready.send(Ok(window.0 as isize));
             message_loop();
-            // Dropping the WebView closes its browser processes.
+            // Closing the WebView closes its browser processes.
             if let Some(ui) = UI.with(|slot| slot.borrow_mut().take()) {
+                let browser = ui.browser;
                 // SAFETY: COM calls on the thread that created the objects.
                 unsafe {
                     let _ = ui.controller.Close();
                     let _ = DestroyWindow(ui.window);
+                }
+                drop(ui);
+                if let Some(browser) = browser {
+                    wait_for_exit(browser);
                 }
             }
         }
@@ -310,6 +323,37 @@ fn run(
     }
     // SAFETY: pairs with the successful CoInitializeEx above.
     unsafe { CoUninitialize() };
+}
+
+/// Waits until the browser process is gone. It exits on its own once its last WebView is
+/// closed, and writes its profile on the way out: the engine only counts as stopped, and
+/// the profile is only safe to touch or to start again, after that.
+fn wait_for_exit(browser: HANDLE) {
+    let deadline = std::time::Instant::now() + BROWSER_EXIT_TIMEOUT;
+    let mut message = MSG::default();
+    loop {
+        // SAFETY: `browser` is a process handle opened by `build` and closed below; the
+        // message calls are those of the message loop of this thread.
+        let exited = unsafe {
+            // The close goes on through this thread: its messages keep being served.
+            while PeekMessageW(&mut message, None, 0, 0, PM_REMOVE).as_bool() {
+                let _ = TranslateMessage(&message);
+                DispatchMessageW(&message);
+            }
+            WaitForSingleObject(browser, 50) == WAIT_OBJECT_0
+        };
+        if exited {
+            break;
+        }
+        if std::time::Instant::now() >= deadline {
+            tracing::warn!("the WebView2 browser process did not exit in time");
+            break;
+        }
+    }
+    // SAFETY: the handle was opened by `build` and is not used after this.
+    unsafe {
+        let _ = CloseHandle(browser);
+    }
 }
 
 fn message_loop() {
@@ -339,6 +383,15 @@ fn build(config: &WebView2Config, requests: mpsc::Receiver<UiRequest>) -> Result
             .map_err(|error| format!("WebView2: {error}"))?;
     }
     forward_events(&webview).map_err(|error| format!("WebView2 events: {error}"))?;
+    let mut browser_process = 0u32;
+    // SAFETY: as above, with a valid out pointer; then a plain handle on that process, with
+    // the right to wait for it and nothing else.
+    let browser = unsafe {
+        webview
+            .BrowserProcessId(&mut browser_process)
+            .ok()
+            .and_then(|()| OpenProcess(PROCESS_SYNCHRONIZE, false, browser_process).ok())
+    };
     // SAFETY: as above.
     unsafe { webview.Navigate(&HSTRING::from(config.start_url.as_str())) }
         .map_err(|error| format!("WebView2 navigation: {error}"))?;
@@ -348,6 +401,7 @@ fn build(config: &WebView2Config, requests: mpsc::Receiver<UiRequest>) -> Result
         webview,
         requests,
         subscribers: RefCell::new(Vec::new()),
+        browser,
     }))
 }
 

@@ -269,6 +269,7 @@ pub async fn run(options: Options) -> anyhow::Result<()> {
     step("engine stopped");
 
     // A second run on the same profile, as when the app is started again.
+    let before = profile_report(profile.path());
     let engine = engine::create(config);
     engine
         .start()
@@ -276,10 +277,54 @@ pub async fn run(options: Options) -> anyhow::Result<()> {
         .context("the engine did not start again")?;
     let outcome = restart_checks(&*engine, &site).await;
     let stopped = engine.stop().await;
+    if outcome.is_err() {
+        println!("profile after the first run:\n{before}");
+        println!(
+            "profile after the second run:\n{}",
+            profile_report(profile.path())
+        );
+    }
     outcome?;
     stopped.context("the engine did not stop the second time")?;
     println!("engine check passed");
     Ok(())
+}
+
+/// What the engine left in its profile that decides whether a session comes back: how the
+/// last run is recorded to have ended, and whether a cookie file exists. Names and sizes
+/// only, for the log of a failed check.
+fn profile_report(root: &std::path::Path) -> String {
+    fn walk(folder: &std::path::Path, depth: usize, lines: &mut Vec<String>) {
+        let Ok(entries) = std::fs::read_dir(folder) else {
+            return;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if path.is_dir() {
+                if depth < 4 {
+                    walk(&path, depth + 1, lines);
+                }
+            } else if name == "Preferences" {
+                let exit_type = std::fs::read_to_string(&path)
+                    .ok()
+                    .and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok())
+                    .and_then(|value| value.pointer("/profile/exit_type").cloned());
+                lines.push(format!("  {}: exit_type {exit_type:?}", path.display()));
+            } else if name == "Cookies" {
+                let size = entry.metadata().map(|metadata| metadata.len()).unwrap_or(0);
+                lines.push(format!("  {}: {size} bytes", path.display()));
+            }
+        }
+    }
+    let mut lines = Vec::new();
+    walk(root, 0, &mut lines);
+    lines.sort();
+    if lines.is_empty() {
+        "  nothing found".to_owned()
+    } else {
+        lines.join("\n")
+    }
 }
 
 /// Opens the page of the test site, waiting for the engine to get there.
