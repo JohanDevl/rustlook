@@ -972,7 +972,17 @@ impl Render for ComposeView {
                     .py_1()
                     .text_xs()
                     .text_color(muted)
-                    .child(t(Text::ComposeHint)),
+                    .child(format!(
+                        "{} · {}: {} · {}",
+                        t(Text::ComposeHintFields),
+                        if cfg!(target_os = "macos") {
+                            "Cmd+Enter"
+                        } else {
+                            "Ctrl+Enter"
+                        },
+                        t(Text::ComposeHintSend),
+                        t(Text::ComposeHintClose)
+                    )),
             )
     }
 }

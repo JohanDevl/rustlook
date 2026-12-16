@@ -11,9 +11,10 @@ A native, keyboard-first client for Outlook (Microsoft 365), written in Rust wit
 
 > [!NOTE]
 > Early development. Rustlook reads a mailbox: folders, message lists, messages, local search.
-> For now it opens the mailbox **read-only**: it does not send, move, flag or delete anything,
-> and reading a message does not mark it as read. Writing mail comes next.
-> [PLAN.md](PLAN.md) tracks the milestones.
+> For now it opens a real mailbox **read-only**: it does not send, move, flag or delete
+> anything there, and reading a message does not mark it as read. Writing, replying and
+> filing mail work on the demo mailbox (`rustlook --demo`) and are being connected to
+> Outlook on the web one action at a time. [PLAN.md](PLAN.md) tracks the milestones.
 
 ## Why
 
@@ -34,9 +35,20 @@ the same for Microsoft Teams.
 
 | OS | Web engine |
 |---|---|
-| Windows 10/11 | [WebView2 runtime](https://developer.microsoft.com/microsoft-edge/webview2/) (part of Windows 11) |
+| Windows 10/11 | [WebView2 runtime](https://developer.microsoft.com/microsoft-edge/webview2/) (part of Windows 11), or a Chromium browser (see below) |
 | Linux | A Chromium browser: Chrome, Edge, Chromium or Brave |
 | macOS | A Chromium browser: Chrome, Edge, Chromium or Brave |
+
+Many organizations do not let a sign-in persist ("Stay signed in?" is off). A Chromium
+browser still keeps Rustlook's session from one start to the next. WebView2 does not: on
+Windows you are then signed in again at each start, silently when Windows itself is signed
+in to your organization, by hand otherwise. To avoid that, make Rustlook use Edge or Chrome
+on Windows too, in `config.toml`:
+
+```toml
+[engine]
+kind = "chromium"
+```
 
 ## Using it
 
@@ -66,7 +78,24 @@ Everything is reachable from the keyboard. `Ctrl` is `Cmd` on macOS.
 | `o` | Open Outlook on the web in your browser |
 | `Ctrl+R` | Check for new mail now |
 | `e`, `#`, `u`, `s`, `v` | Archive, delete, read/unread, flag, move (demo mailbox only for now) |
+| `c`, `r`, `a`, `f` | New message, reply, reply all, forward (demo mailbox only for now) |
 | `Ctrl+Q` | Quit |
+
+While writing a message:
+
+| Keys | Action |
+|---|---|
+| `Tab` / `Shift+Tab` | Next / previous field; in a recipient field `Tab` takes the person offered |
+| `Ctrl+Enter` | Send, after a confirmation |
+| `Ctrl+Shift+A` | Attach files (they can also be dropped on the pane) |
+| `Ctrl+Shift+Backspace` | Remove the last attachment |
+| `Esc` | Close; what was written stays in Drafts |
+| `Ctrl+Shift+D` | Discard the draft |
+
+The text of a message is typed in Markdown (`**bold**`, `*italic*`, `- list`,
+`[link](https://…)`) and sent as HTML. The draft saves itself in the Drafts folder of the
+mailbox while you write, and `Enter` on a draft opens it again. Nothing is sent before you
+confirm.
 
 Keys can be changed in the `[keys]` table of `config.toml`; `rustlook-dev paths` prints where
 that file, the cache and the browser profile live.

@@ -146,7 +146,9 @@ texts! {
     EmptyBodyWarning: "The message is empty.", "Le message est vide.";
     Limit: "limit", "limite";
     QuotedBelow: "The original message is quoted below your text.", "Le message d'origine est cité sous votre texte.";
-    ComposeHint: "Tab: next field · Esc: close and keep the draft", "Tab : champ suivant · Échap : fermer et garder le brouillon";
+    ComposeHintFields: "Tab / Shift+Tab: next or previous field", "Tab / Maj+Tab : champ suivant ou précédent";
+    ComposeHintSend: "send", "envoyer";
+    ComposeHintClose: "Esc: close and keep the draft", "Échap : fermer et garder le brouillon";
     OpenAMessageFirst: "Open a message first", "Ouvrez d'abord un message";
 
     // Commands
