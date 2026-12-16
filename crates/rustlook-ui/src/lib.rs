@@ -125,8 +125,9 @@ fn live_backend(config: &Config) -> Result<Backend, String> {
     };
     let bridge = {
         let _runtime = state::runtime().enter();
-        let engine = web_engine::create(EngineConfig::new(paths.browser_profile()));
-        Arc::new(LiveBridge::new(engine, options))
+        let mut engine = EngineConfig::new(paths.browser_profile());
+        engine.browser_path = config.engine.browser_path.clone();
+        Arc::new(LiveBridge::new(web_engine::create(engine), options))
     };
     let source = Arc::new(OwaSource::new(bridge.clone()));
     Ok(Backend {

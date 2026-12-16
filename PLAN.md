@@ -7,21 +7,22 @@ Suivi des jalons, des décisions et des problèmes ouverts. Mis à jour à chaqu
 | Jalon | Contenu | Statut |
 |---|---|---|
 | **M0** | Dépôt, étude de rusty-teams, squelette du workspace, CI | **Terminé** (2026-12-16) : dépôt privé créé, CI verte sur Linux, Windows et macOS |
-| **M1** | Bridge : moteur web, connexion, détection de session, `rustlook-dev whoami` | En cours : moteurs validés en CI sur les 3 OS ; première connexion faite ; emprunt de session dans la page écrit et prouvé sur page locale ; `whoami` écrit, **à lancer sur la vraie session** (accord de l'utilisateur attendu) |
-| **M1.5** | Découverte et documentation des endpoints d'Outlook Web, fixtures anonymisées | Première capture analysée (démarrage, dossiers, notifications) ; les appels de courrier passent par un web worker : **seconde capture à faire** avec l'outil corrigé |
-| **M2** | Sync des dossiers et des messages vers SQLite | Avancé sans attendre : schéma, moteur de sync et actions testés sur une boîte en mémoire ; reste à brancher Outlook Web et l'essai réel |
-| **M3** | UI de lecture GPUI, au clavier | Rendu HTML (cœur) fait et testé ; interface à faire |
-| **M4** | Recherche locale (FTS5) et serveur | Recherche locale avec opérateurs faite et testée ; reste l'interface et la recherche serveur |
+| **M1** | Bridge : moteur web, connexion, détection de session, `rustlook-dev whoami` | macOS : **fait**, `whoami` vérifié sur la vraie session (nom et adresse), la session survit à un redémarrage du moteur. Linux : moteur validé en CI, `whoami` réel à faire. Windows : moteur validé en CI, **survie de la session au redémarrage en cours de correction** (voir problèmes ouverts), `whoami` réel à faire |
+| **M1.5** | Découverte et documentation des endpoints d'Outlook Web, fixtures anonymisées | Seconde capture analysée (workers suivis) : dossiers, liste, conversation, brouillon, envoi, déplacement, marquage documentés. `FindFolder` vérifié en direct. **À vérifier en direct** : `FindItem` et `GetItem` appelés par Rustlook, recherche serveur |
+| **M2** | Sync des dossiers et des messages vers SQLite | Branché sur Outlook Web en lecture (`OwaSource`), testé de bout en bout sur fixtures ; **essai sur la vraie boîte à faire** (demande une reconnexion de l'utilisateur) |
+| **M3** | UI de lecture GPUI, au clavier | Fenêtre à trois panneaux, clavier, palette, écran de connexion : fait et testé sur la boîte de démonstration ; à essayer sur la vraie boîte |
+| **M4** | Recherche locale (FTS5) et serveur | Recherche locale avec opérateurs dans l'interface ; reste la recherche serveur |
 | **M5** | Rédaction : nouveau message, réponses, transfert, brouillons, pièces jointes | À faire |
 | M6 | Temps réel et notifications (bonus) | À faire |
 | M7 | Calendrier en lecture seule (bonus) | À faire |
 | M8 | Serveur MCP (bonus) | À faire |
 | M9 | Packaging et finitions (bonus) | À faire |
 
-La suite de M1 et M1.5 demande deux choses à l'utilisateur : son accord pour des appels en
-lecture seule sur sa boîte, et une seconde capture. En attendant, le travail porte sur tout
-ce qui ne dépend pas d'Outlook Web. Aucun appel n'a été fait sur la vraie boîte par
-Rustlook lui-même : seule la capture passive de l'utilisateur a eu lieu.
+L'utilisateur a donné son accord pour des appels en **lecture seule** sur sa boîte. Rustlook
+n'y a fait que des lectures (`whoami`, `GET /api/beta/me`, `FindFolder`) et n'en a affiché
+que des formes. L'application ouvre la vraie boîte en lecture seule : aucune action ne
+part vers le serveur, et lire un message ne le marque pas comme lu. Toute écriture (envoi,
+déplacement, marquage) attend un accord explicite.
 
 ## Ce qui existe
 
@@ -42,7 +43,12 @@ Rustlook lui-même : seule la capture passive de l'utilisateur a eu lieu.
   - `LiveBridge` : état de session (déconnecté, connexion en cours, connecté, expiré),
     affichage et masquage de la fenêtre ; trait `Bridge` et `MockBridge` pour les tests ;
   - refus de toute URL hors d'Outlook Web et des domaines Microsoft qu'il utilise ;
-  - filtre de redaction des secrets.
+  - filtre de redaction des secrets ; le script de la page efface en plus tout champ dont
+    le nom évoque un jeton avant qu'une réponse ne quitte la page ;
+  - `engine::session_restore` : la session survit au redémarrage du moteur (décision 16) ;
+  - `owa` : `whoami`, dossiers (`FindFolder`), liste des messages (`FindItem`), message
+    complet (`GetItem`), enveloppes et erreurs EWS-JSON ; fixtures anonymisées dans
+    `fixtures/owa/`.
 - `rustlook-store` :
   - SQLite en WAL, migrations versionnées par `user_version` (testées sur base vide, sur
     chaque version précédente et sur une base trop récente) ;
@@ -57,8 +63,13 @@ Rustlook lui-même : seule la capture passive de l'utilisateur a eu lieu.
   - `html` : nettoyage (ammonia) puis conversion en arbre d'éléments natifs (paragraphes,
     titres, listes, citations, préformaté, tableaux de données, images) ; images distantes
     jamais chargées ici, pixels de suivi retirés ; sept mails types avec arbre attendu ;
-  - `source::MailSource` : ce que la sync attend d'une boîte ; `demo::DemoSource` : boîte
-    en mémoire pour les tests et le futur mode `--demo` ;
+  - `source::MailSource` : ce que la sync attend d'une boîte ; `source::Session` : ouvrir
+    la connexion et se connecter ; `demo::DemoSource` : boîte en mémoire pour les tests et
+    le mode `--demo` ;
+  - `owa_source::OwaSource` : la boîte d'Outlook Web à travers le bridge, en lecture ;
+    seuls les dossiers de courrier sont gardés, les dossiers connus d'abord ;
+  - moteur en lecture seule (`MailEngine::read_only`) : toute action est refusée avant de
+    toucher le cache ou le serveur ;
   - `engine::MailEngine` : première sync, sync incrémentale, corps à la demande,
     préchargement, purge ;
   - `actions` : actions optimistes avec outbox, rejeu dans l'ordre, attente hors ligne ou
@@ -66,7 +77,17 @@ Rustlook lui-même : seule la capture passive de l'utilisateur a eu lieu.
   - `config` : `config.toml` (thème, langue, navigateur, sync, notifications, expéditeurs
     de confiance, MCP, raccourcis) ;
   - dossiers de l'application par OS, journalisation avec redaction.
-- `rustlook-ui` : fenêtre GPUI vide, pour prouver que la pile graphique compile et s'ouvre.
+- `rustlook-ui` (binaire `rustlook`) :
+  - trois panneaux redimensionnables (dossiers, liste virtualisée groupée par date,
+    lecture), barre d'état, thème clair ou sombre, anglais et français ;
+  - tout au clavier : `j`/`k`, `Entrée`, `g i`, `/`, palette `Ctrl+K`, raccourcis
+    modifiables dans `config.toml` ;
+  - recherche locale avec opérateurs ; images distantes bloquées par défaut ;
+  - `rustlook` ouvre la vraie boîte (lecture seule, cache sur disque, relève périodique,
+    écran de connexion, moteur fermé proprement à la sortie) ; `rustlook --demo` ouvre une
+    boîte inventée en mémoire ;
+  - tests qui montent la vraie fenêtre et envoient de vraies touches ; feature `driver`
+    pour piloter l'application et prendre des captures.
 - `rustlook-dev` :
   - `paths` : dossiers utilisés ;
   - `engine-check` : vérifie le moteur web de la machine sur une page locale, sans compte ;
@@ -75,7 +96,9 @@ Rustlook lui-même : seule la capture passive de l'utilisateur a eu lieu.
     d'en-têtes, structure des payloads), sans aucune valeur ni secret ;
   - `eval` : évalue une expression dans la page connectée et n'affiche que la forme du
     résultat, pour explorer Outlook Web sans en sortir de valeur ;
-  - `whoami` : à écrire après la première connexion réelle.
+  - `whoami` : le nom et l'adresse du propriétaire de la boîte ;
+  - `call` : rejoue des appels en lecture seule (liste fermée d'actions) et n'affiche que
+    la forme des réponses.
 - CI GitHub Actions : format, clippy, build, tests et `engine-check`. Matrice Linux, Windows
   et macOS sur `main` et sur les PR, Linux seul sur les autres branches. Build release sur
   les tags.
@@ -134,18 +157,33 @@ travail locales, non versionnées.
     le profil : un second Rustlook prendrait la main sur le navigateur du premier et le
     fermerait en sortant. Le verrou tombe avec son processus, même après un crash.
 
+16. **La session survit au redémarrage en marquant le dernier arrêt comme « planté ».**
+    Beaucoup d'organisations interdisent « Rester connecté » : la session vit alors dans des
+    cookies de session, que Chromium écrit sur disque mais ne relit qu'après un crash ou
+    une restauration de session. Avant chaque démarrage, Rustlook écrit
+    `profile.exit_type = "Crashed"` dans les `Preferences` de son propre profil, et
+    `--hide-crash-restore-bubble` masque l'offre de restauration. Rustlook ne lit ni
+    n'écrit aucun cookie. Écartés : `--restore-last-session` (remplace la fenêtre d'app par
+    une fenêtre de navigateur) et la préférence `restore_on_startup` (sans effet en mode
+    app).
+17. **Lecture seule tant que les écritures ne sont pas vérifiées.** Sur la vraie boîte, le
+    moteur refuse toute action et `OwaSource` ne sait pas écrire. Chaque écriture sera
+    ouverte une à une, après essai sur la vraie boîte avec l'accord de l'utilisateur.
+
 ## Problèmes ouverts
 
-- **Les appels de courrier d'Outlook Web passent par un web worker.** La première capture
-  (page seule) montre le démarrage, les dossiers et les notifications, mais ni la liste des
-  messages, ni la lecture, ni l'envoi. `discover` suit maintenant les workers ; il faut
-  refaire une capture.
-- **Adresse de messagerie pour `whoami`.** `GetAccountInformation` (observé) donne le nom
-  mais pas l'adresse. `whoami` essaie d'abord `GET /api/beta/me` (API REST de la même
-  origine, non observé) ; à vérifier sur la session réelle.
-- **Charge utile de `service.svc`.** Outlook Web la met le plus souvent dans l'en-tête
-  `X-OWA-UrlPostData` ; Rustlook l'envoie dans le corps, comme Outlook Web le fait pour les
-  grosses requêtes. À vérifier.
+- **WebView2 et les cookies de session (Windows).** En CI, le cookie de session du contrôle
+  `engine-check` ne survit pas au redémarrage de WebView2, alors qu'il survit avec Chrome
+  sur Linux et macOS. Première piste corrigée : le processus du navigateur finissait
+  d'écrire son profil après que Rustlook l'avait marqué. Si cela ne suffit pas, le
+  diagnostic imprimé par `engine-check` dira si WebView2 ignore la marque ; le repli serait
+  d'utiliser Edge (toujours présent sous Windows) par le moteur Chromium.
+- **`FindItem` et `GetItem` non vérifiés en direct.** Leurs formes viennent de la capture
+  (`FindItem`) et de la convention des noms de champs (`GetItem` : `Body`, `ToRecipients`,
+  `Attachments`). La session réelle a été perdue pendant la mise au point du redémarrage ;
+  il faut que l'utilisateur se reconnecte une fois pour les essayer.
+- **Recherche serveur** : `POST /searchservice/api/v2/query` observé, en-têtes nécessaires
+  non essayés.
 - **Outlook Web redirige vers `outlook.cloud.microsoft`.** Les trois hôtes
   (`outlook.office.com`, `outlook.office365.com`, `outlook.cloud.microsoft`) sont acceptés et
   les appels utilisent des chemins relatifs à l'origine de la page.
@@ -160,16 +198,12 @@ travail locales, non versionnées.
 
 ## Prochaine étape
 
-Avec l'accord de l'utilisateur pour la lecture seule :
-
-1. Lancer `rustlook-dev whoami` sur la session réelle ; ajuster l'appel si besoin ; le
-   vérifier ensuite sur Windows et Linux. M1 est alors terminé.
-2. Seconde capture `rustlook-dev discover` (workers suivis) : liste, lecture, recherche,
-   brouillon, envoi, déplacement, marquage. Compléter la documentation et les fixtures,
-   puis écrire l'implémentation de `MailSource` qui passe par le bridge (M1.5, M2).
-
-Sans attendre :
-
-3. M3 : interface GPUI à trois panneaux sur le mode démo (dossiers, liste virtualisée,
-   lecture), navigation au clavier, palette de commandes.
-4. M4 : champ de recherche branché sur la recherche locale.
+1. Windows : faire passer le contrôle de redémarrage de `engine-check` en CI.
+2. Après reconnexion de l'utilisateur (`rustlook` ou `rustlook-dev whoami`) : essayer
+   `FindItem` et `GetItem` en lecture sur la vraie boîte, corriger les formes, puis ouvrir
+   la vraie boîte dans l'application. M2 et M3 se terminent là sur macOS.
+3. `whoami` et l'application sur de vraies machines Windows et Linux (à la main).
+4. M4 : recherche serveur.
+5. M5 : rédaction. Brouillon, envoi, déplacement et marquage sont documentés ; chaque
+   écriture sera essayée sur la vraie boîte avec l'accord explicite de l'utilisateur, en
+   commençant par un brouillon puis un envoi à soi-même.
