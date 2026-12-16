@@ -103,23 +103,28 @@ pub enum Write {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Mailbox {
-    /// What Rustlook may change in the mailbox. Empty, the default: Rustlook only reads it.
-    pub writes: Vec<Write>,
+    /// What Rustlook may change in the mailbox. Not set, the default: everything a mail
+    /// client does. `writes = []` makes Rustlook only read the mailbox, and a shorter list
+    /// keeps it to those kinds of changes.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub writes: Option<Vec<Write>>,
 }
 
 impl Mailbox {
     /// The permissions these settings give.
     pub fn permissions(&self) -> crate::source::Writes {
-        self.writes
-            .iter()
-            .fold(crate::source::Writes::NONE, |writes, kind| {
-                writes.with(match kind {
-                    Write::Marks => crate::source::WriteKind::Marks,
-                    Write::Moves => crate::source::WriteKind::Moves,
-                    Write::Drafts => crate::source::WriteKind::Drafts,
-                    Write::Send => crate::source::WriteKind::Send,
-                })
+        use crate::source::{WriteKind, Writes};
+        let Some(writes) = &self.writes else {
+            return Writes::ALL;
+        };
+        writes.iter().fold(Writes::NONE, |allowed, kind| {
+            allowed.with(match kind {
+                Write::Marks => WriteKind::Marks,
+                Write::Moves => WriteKind::Moves,
+                Write::Drafts => WriteKind::Drafts,
+                Write::Send => WriteKind::Send,
             })
+        })
     }
 }
 
@@ -384,9 +389,11 @@ mod tests {
     }
 
     #[test]
-    fn the_mailbox_is_only_read_unless_the_settings_say_otherwise() {
+    fn the_settings_can_limit_what_is_changed_in_the_mailbox() {
         use crate::source::Writes;
-        assert_eq!(Config::default().mailbox.permissions(), Writes::NONE);
+        assert_eq!(Config::default().mailbox.permissions(), Writes::ALL);
+        let read_only = Config::parse("[mailbox]\nwrites = []").unwrap();
+        assert_eq!(read_only.mailbox.permissions(), Writes::NONE);
         let config = Config::parse("[mailbox]\nwrites = [\"marks\", \"drafts\"]").unwrap();
         assert_eq!(
             config.mailbox.permissions(),

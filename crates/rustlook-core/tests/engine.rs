@@ -1393,3 +1393,37 @@ async fn each_kind_of_change_is_allowed_on_its_own() {
         Err(EngineError::ReadOnly)
     ));
 }
+
+#[tokio::test]
+async fn a_draft_just_sent_does_not_come_back_while_the_server_still_lists_it() {
+    let world = World::synced().await;
+    let mut draft = new_draft("ada.lovelace@example.com", "Hello", "Hi Ada");
+    world
+        .engine
+        .send_draft(world.account, &mut draft)
+        .await
+        .unwrap();
+    let remote_id = draft.remote_id.clone().unwrap();
+    // A real server keeps the draft in its folder for a moment after accepting the send.
+    world.source.relocate_message(&remote_id, "drafts");
+    world
+        .source
+        .edit_message(&remote_id, |header| header.is_draft = true);
+
+    world.engine.sync(world.account).await.unwrap();
+    assert!(
+        !world.cached(&remote_id),
+        "the sent draft stays out of the list"
+    );
+
+    // Once the server has filed it, it shows in the sent items like any sent message.
+    world.source.relocate_message(&remote_id, "sent");
+    world
+        .source
+        .edit_message(&remote_id, |header| header.is_draft = false);
+    world.engine.sync(world.account).await.unwrap();
+    assert_eq!(
+        world.message(&remote_id).folder_id,
+        world.folder(FolderKind::Sent).id
+    );
+}

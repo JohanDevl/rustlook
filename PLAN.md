@@ -8,22 +8,28 @@ Suivi des jalons, des décisions et des problèmes ouverts. Mis à jour à chaqu
 |---|---|---|
 | **M0** | Dépôt, étude de rusty-teams, squelette du workspace, CI | **Terminé** (2026-12-16) : dépôt privé créé, CI verte sur Linux, Windows et macOS |
 | **M1** | Bridge : moteur web, connexion, détection de session, `rustlook-dev whoami` | macOS : **fait**, `whoami` vérifié sur la vraie session, qui survit au redémarrage du moteur (vérifié à froid). Linux et Windows : moteurs validés en CI (WebView2 et Chromium sous Windows) ; `whoami` sur une vraie session **à faire à la main** sur ces deux OS |
-| **M1.5** | Découverte et documentation des endpoints d'Outlook Web, fixtures anonymisées | Lecture **vérifiée sur la vraie boîte** : dossiers, liste, message complet, pièce jointe, recherche serveur, annuaire. Écritures documentées (brouillon, envoi, déplacement, marquage), **jamais exécutées** |
-| **M2** | Sync des dossiers et des messages vers SQLite | **Fait sur macOS** : sync initiale et incrémentale testées sur fixtures, et essai réel en lecture seule (22 dossiers, 584 messages en cache, rien de modifié) |
-| **M3** | UI de lecture GPUI, au clavier | Lecture faite : la vraie boîte s'ouvre dans l'application (données vérifiées dans le cache ; **à regarder par l'utilisateur**, je ne prends pas de capture de son courrier). Marquer lu, archiver, supprimer, déplacer : faits sur la boîte de démonstration, **fermés sur la vraie boîte** en attendant l'accord |
-| **M4** | Recherche locale (FTS5) et serveur | **Fait** : recherche locale avec opérateurs et surlignage, complément serveur fusionné sans doublon, vérifié sur la vraie boîte (6 messages sur 6 retrouvés sous leur identifiant de liste) |
-| **M5** | Rédaction : nouveau message, réponses, transfert, brouillons, pièces jointes | Fait et testé sur la boîte de démonstration (panneau de rédaction, Markdown, complétion des destinataires, brouillon enregistré tout seul, confirmation avant envoi). **Reste à brancher sur Outlook Web**, écriture par écriture, avec l'accord de l'utilisateur |
+| **M1.5** | Découverte et documentation des endpoints d'Outlook Web, fixtures anonymisées | **Fait** : lecture et écritures vérifiées sur la vraie boîte (dossiers, liste, message, pièce jointe, recherche, annuaire, brouillon, envoi, déplacement, marquage) |
+| **M2** | Sync des dossiers et des messages vers SQLite | **Fait sur macOS** : sync initiale et incrémentale testées sur fixtures, et essai réel en lecture seule (22 dossiers, 584 messages en cache) |
+| **M3** | UI de lecture GPUI, au clavier | **Fait sur macOS** : dossiers, lecture, lu/non lu, suivi, archiver, supprimer, déplacer, au clavier ; chaque requête prouvée sur la vraie boîte. L'affichage du vrai courrier reste à valider par l'utilisateur |
+| **M4** | Recherche locale (FTS5) et serveur | **Fait sur macOS** : recherche locale avec opérateurs et surlignage, complément serveur fusionné sans doublon, vérifié sur la vraie boîte |
+| **M5** | Rédaction : nouveau message, réponses, transfert, brouillons, pièces jointes | **Fait sur macOS**, avec deux limites : les pièces jointes ne partent pas encore par Outlook Web (brouillon refusé plutôt qu'envoyé sans elles), et une réponse est un nouveau message qui cite l'original, pas une réponse créée côté serveur. Brouillon et envoi prouvés sur la vraie boîte (envoi à soi-même) |
 | M6 | Temps réel et notifications (bonus) | À faire |
 | M7 | Calendrier en lecture seule (bonus) | À faire |
 | M8 | Serveur MCP (bonus) | À faire |
 | M9 | Packaging et finitions (bonus) | À faire |
 
-L'utilisateur a donné son accord pour des appels en **lecture seule** sur sa boîte. Rustlook
-n'y a fait que des lectures (propriétaire, dossiers, listes, messages, une pièce jointe,
-recherches) et n'en a affiché que des nombres et des formes. L'application ouvre la vraie
-boîte en lecture seule : aucune action ne part vers le serveur, et lire un message ne le
-marque pas comme lu. Toute écriture (envoi, déplacement, marquage) attend un accord
-explicite.
+**Essais sur la vraie boîte (macOS, 2026-12-16).** Lecture : `read-check` passe (propriétaire,
+22 dossiers, liste, corps, image intégrée, recherche serveur, annuaire, sync). Écritures :
+l'utilisateur a lancé lui-même `write-check` avec `--drafts`, puis `--drafts --marks
+--moves`, puis `--drafts --marks --moves --send-to-self` ; les quatre familles ont passé,
+chaque effet relu dans la boîte. Seuls des brouillons créés par l'outil et adressés à
+l'utilisateur ont été touchés ; ils sont aux éléments supprimés. Le premier essai d'envoi a
+révélé qu'un brouillon envoyé reste quelques secondes dans Brouillons (l'outil et le moteur
+en tiennent compte depuis).
+
+**Reste pour l'objectif** : les mêmes essais (`read-check`, `write-check`) sur une vraie
+machine Windows et une vraie machine Linux. La CI n'y valide que les moteurs sur une page
+locale et les tests.
 
 ## Ce qui existe
 
@@ -200,10 +206,9 @@ travail locales, non versionnées.
 17. **Écritures ouvertes famille par famille, et seulement une fois prouvées.** Quatre
     familles : marques, déplacements, brouillons, envoi. Le moteur refuse une action dont
     la famille n'est pas permise, avant de toucher le cache ou le serveur. Sur Outlook Web,
-    l'application n'accorde que l'intersection de ce que demandent les réglages
-    (`[mailbox] writes`) et de la liste `PROVEN` du code, vide tant qu'aucun essai
-    `write-check` n'a réussi sur une vraie boîte avec l'accord de son propriétaire. Une
-    famille entre dans `PROVEN` dans le commit qui consigne son essai.
+    l'application n'accorde que l'intersection des réglages (`[mailbox] writes`, tout par
+    défaut, `[]` pour la lecture seule) et de la liste `PROVEN` du code. Les quatre
+    familles y sont depuis l'essai `write-check` du 2026-12-16.
 18. **Windows : WebView2 par défaut, Chromium au choix.** WebView2 perd les cookies de
     session à l'arrêt, quoi qu'on fasse (marque de crash, `--restore-last-session`, attente
     de 40 s avant l'arrêt : trois essais en CI, même résultat). Rendre ces cookies
@@ -251,17 +256,27 @@ travail locales, non versionnées.
 26. **Pièces jointes par `GetAttachment`** sur l'origine de la page (contenu en base64 dans
     le JSON), pas par l'hôte de téléchargement d'Outlook Web qui demande un jeton.
 
+28. **Rien n'est supprimé définitivement.** Supprimer déplace vers les éléments supprimés
+    (`MoveItem`, ou `DeleteItem` en `MoveToDeletedItems`) ; supprimer un message qui y est
+    déjà ne fait rien sur Outlook Web. Vider la corbeille reste l'affaire d'Outlook.
+29. **Un brouillon envoyé traîne quelques secondes côté serveur** : le moteur retient les
+    brouillons qu'il vient d'envoyer et les ignore dans la sync de Brouillons pendant trois
+    minutes, pour qu'ils ne réapparaissent pas comme non envoyés.
+
 ## Problèmes ouverts
 
 - **Windows sans « Rester connecté » ni compte Windows d'entreprise** : avec WebView2,
   la connexion est redemandée à chaque démarrage (décision 18). Le README le dit et donne
   le réglage qui l'évite.
-- **Écritures sur Outlook Web** : écrites et testées sur des réponses simulées, fermées
-  par défaut, **jamais exécutées sur une vraie boîte**. Brouillon et envoi suivent les
-  formes capturées (`CreateItem`, `UpdateItem`) ; marques, déplacements et suppressions
-  sont des opérations EWS par message, non observées dans Outlook Web. L'envoi de pièces
-  jointes (`CreateAttachment`) et la recherche d'annuaire ne sont pas écrits : un
-  brouillon avec fichier est refusé plutôt qu'envoyé sans.
+- **Réponses non rattachées côté serveur.** Une réponse ou un transfert est un nouveau
+  message avec l'original cité : sans `ReplyToItem`, Outlook peut ne pas le ranger dans la
+  conversation d'origine ni marquer l'original comme répondu. À écrire (`CreateItem` avec
+  `ReplyToItem`, `ReplyAllToItem`, `ForwardItem`), puis à essayer avec `write-check`.
+- **Pièces jointes à l'envoi** : `CreateAttachment` n'est pas écrit ; un brouillon avec
+  fichier est refusé par la source Outlook Web plutôt qu'envoyé sans ses fichiers.
+- **Marques et déplacements prouvés sur un brouillon de l'outil**, et la suppression sur
+  des messages reçus et envoyés : les mêmes requêtes servent aux autres messages, mais
+  l'usage réel dans l'application reste à observer.
 - **Brouillon écrit ailleurs** : rouvert comme texte brut (mise en forme perdue), et ses
   pièces jointes ne sont pas reprises.
 - **Outlook Web redirige vers `outlook.cloud.microsoft`.** Les trois hôtes
@@ -280,15 +295,13 @@ travail locales, non versionnées.
 
 Ce qui dépend de l'utilisateur :
 
-1. Regarder sa boîte dans l'application (`cargo run -p rustlook-ui`) et dire ce qui ne va
-   pas à l'écran : je vérifie les données, pas l'affichage de son courrier.
-2. Accord explicite, famille par famille, pour essayer les écritures sur Outlook Web avec
-   `rustlook-dev write-check` (il ne touche qu'un brouillon qu'il crée lui-même) :
-   `--drafts`, puis `--marks`, `--moves`, `--send-to-self`. C'est ce qui reste pour finir
-   M3 et M5 sur la vraie boîte.
-3. `whoami`, `read-check` et l'application sur de vraies machines Windows et Linux.
+1. `read-check` puis `write-check` sur une vraie machine Windows et une vraie machine
+   Linux : c'est ce qui manque pour dire que M1 à M5 fonctionnent sur les trois OS.
+2. Utiliser l'application sur sa boîte (macOS) et signaler ce qui ne va pas : affichage
+   des mails, actions, rédaction.
 
 Sans attendre :
 
-4. Envoi des pièces jointes (`CreateAttachment`), à écrire puis à essayer avec les
-   brouillons.
+3. Réponses et transferts créés côté serveur (`ReplyToItem`), avec une étape de plus dans
+   `write-check`.
+4. Envoi des pièces jointes (`CreateAttachment`).

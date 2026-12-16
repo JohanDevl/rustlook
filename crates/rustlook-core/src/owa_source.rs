@@ -170,7 +170,11 @@ pub use crate::source::Writes;
 /// The kinds of writes whose requests have run on a real mailbox, with its owner watching,
 /// and did what they should. The app never writes anything else to Outlook Web, whatever
 /// the settings ask for. A kind joins this list in the commit that records its trial.
-pub const PROVEN: Writes = Writes::NONE;
+///
+/// 2026-12-16, macOS, `rustlook-dev write-check` run by the owner of the mailbox: drafts
+/// (create, edit, discard), marks (read, unread, flag, unflag), moves (to the archive and
+/// back, delete to the deleted items) and sending to oneself (received, copy kept).
+pub const PROVEN: Writes = Writes::ALL;
 
 /// `wanted`, limited to what is [`PROVEN`].
 pub fn proven(wanted: Writes) -> Writes {
@@ -342,6 +346,12 @@ impl MailSource for OwaSource {
             owa::ews::response_messages(&answer)?;
             Ok(())
         })
+    }
+
+    /// Rustlook never deletes for good from Outlook Web: the deleted items are emptied in
+    /// Outlook, or by the retention rules of the organization.
+    fn deletes_for_good(&self) -> bool {
+        false
     }
 
     fn discard_draft<'a>(&'a self, remote_id: &'a str) -> BoxFuture<'a, SourceResult<()>> {

@@ -494,6 +494,36 @@ fn the_app_only_writes_what_was_proven_on_a_real_mailbox() {
     // Whatever the settings ask for, nothing goes beyond what is proven.
     assert_eq!(proven(Writes::ALL), PROVEN);
     assert_eq!(proven(Writes::NONE), Writes::NONE);
-    // Until a trial with the owner of a mailbox is recorded, that is nothing at all.
-    assert_eq!(PROVEN, Writes::NONE);
+    // Every kind was tried on a real mailbox with its owner (see PLAN.md).
+    assert_eq!(PROVEN, Writes::ALL);
+}
+
+#[tokio::test]
+async fn deleting_what_is_already_deleted_changes_nothing_on_outlook_web() {
+    // The fixtures answer the reads; any write would panic the mock.
+    let bridge = Arc::new(outlook_web());
+    let store = Arc::new(Store::open_in_memory().unwrap());
+    let source = Arc::new(OwaSource::new(bridge.clone()).allowing(Writes::ALL));
+    let engine = MailEngine::new(store.clone(), source, SyncOptions::default());
+    let account = engine.identify().await.unwrap().id;
+    engine.sync(account).await.unwrap();
+    let inbox = store
+        .folder_by_kind(account, FolderKind::Inbox)
+        .unwrap()
+        .unwrap();
+    let deleted = store
+        .folder_by_kind(account, FolderKind::Deleted)
+        .unwrap()
+        .unwrap();
+    let message = store.messages_in_folder(inbox.id, 1, 0).unwrap().remove(0);
+    // As if it had been deleted earlier: it sits in the deleted items of the cache.
+    store.move_messages(&[message.id], deleted.id).unwrap();
+
+    assert_eq!(engine.delete(&[message.id]).unwrap(), 0);
+    assert!(
+        store.message(message.id).unwrap().is_some(),
+        "it is still there"
+    );
+    assert_eq!(store.pending_outbox_count(account).unwrap(), 0);
+    engine.flush_outbox(account).await.unwrap();
 }

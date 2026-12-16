@@ -212,7 +212,8 @@ impl MailEngine {
         self.move_to_kind(ids, FolderKind::Archive, "archive")
     }
 
-    /// Deletes messages: to the deleted items, or for good when they are already there.
+    /// Deletes messages: to the deleted items, or for good when they are already there and
+    /// the mailbox allows it.
     pub fn delete(&self, ids: &[i64]) -> EngineResult<usize> {
         self.check_writable(WriteKind::Moves)?;
         let Some((account_id, messages)) = self.messages_of_one_account(ids)? else {
@@ -230,7 +231,8 @@ impl MailEngine {
             let ids: Vec<i64> = to_trash.iter().map(|message| message.id).collect();
             count += self.move_to(&ids, deleted_folder.id)?;
         }
-        if !already_deleted.is_empty() {
+        // Where the server keeps what is deleted, deleting it again changes nothing.
+        if !already_deleted.is_empty() && self.source.deletes_for_good() {
             let ids: Vec<i64> = already_deleted.iter().map(|message| message.id).collect();
             let remote_ids = already_deleted
                 .into_iter()

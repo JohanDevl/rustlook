@@ -10,11 +10,10 @@ A native, keyboard-first client for Outlook (Microsoft 365), written in Rust wit
 > before you sign in with a work account.
 
 > [!NOTE]
-> Early development. Rustlook reads a mailbox: folders, message lists, messages, local search.
-> For now it opens a real mailbox **read-only**: it does not send, move, flag or delete
-> anything there, and reading a message does not mark it as read. Writing, replying and
-> filing mail work on the demo mailbox (`rustlook --demo`) and are being connected to
-> Outlook on the web one action at a time. [PLAN.md](PLAN.md) tracks the milestones.
+> Early development. Rustlook reads, searches, files and writes mail on a Microsoft 365
+> mailbox; every kind of request it makes was tried on a real one on macOS. Windows and Linux
+> run the same code and pass the same automated checks, but have not been tried with a real
+> account yet. [PLAN.md](PLAN.md) tracks the milestones and the open problems.
 
 ## Why
 
@@ -80,8 +79,8 @@ Everything is reachable from the keyboard. `Ctrl` is `Cmd` on macOS.
 | `p` | Open an attachment with the app your OS has for it; programs and scripts are only shown in their folder |
 | `o` | Open Outlook on the web in your browser |
 | `Ctrl+R` | Check for new mail now |
-| `e`, `#`, `u`, `s`, `v` | Archive, delete, read/unread, flag, move (demo mailbox only for now) |
-| `c`, `r`, `a`, `f` | New message, reply, reply all, forward (demo mailbox only for now) |
+| `e`, `#`, `u`, `s`, `v` | Archive, delete (to Deleted Items), read/unread, flag, move to a folder |
+| `c`, `r`, `a`, `f` | New message, reply, reply all, forward |
 | `Ctrl+Q` | Quit |
 
 While writing a message:
@@ -103,11 +102,22 @@ confirm.
 Keys can be changed in the `[keys]` table of `config.toml`; `rustlook-dev paths` prints where
 that file, the cache and the browser profile live.
 
+Rustlook can be kept from changing the mailbox, entirely or in part:
+
+```toml
+[mailbox]
+writes = []                    # only read: no mark, no move, no draft, nothing sent
+# writes = ["marks", "moves"]  # read and file, but never write or send
+```
+
+Left out, the default, Rustlook does what a mail client does. Sending always asks first.
+
 ## Limits
 
-- **Read-only on a real mailbox, for now.** Marking, filing, deleting, drafts and sending work
-  on the demo mailbox. Against Outlook on the web each of them is switched on only after it
-  has been tried on a real mailbox with its owner watching; none has been yet.
+- **Nothing is deleted for good.** Deleting moves a message to Deleted Items; emptying
+  that folder is left to Outlook.
+- **A reply is a new message that quotes the original.** It is not yet created as a reply
+  on the server, so Outlook may not thread it with the message it answers.
 - **Mail is drawn with native widgets, not a web engine.** Text, headings, lists, quotes,
   simple tables, links and pictures are shown; the colors, fonts and multi-column layouts of
   a newsletter are not. `o` opens Outlook on the web for those.

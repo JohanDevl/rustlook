@@ -225,6 +225,13 @@ pub trait MailSource: Send + Sync {
     /// Deletes messages for good. Moving to the deleted items is a move.
     fn delete_messages<'a>(&'a self, remote_ids: &'a [String]) -> BoxFuture<'a, SourceResult<()>>;
 
+    /// Whether [`MailSource::delete_messages`] removes messages for good. A source that only
+    /// ever moves them to the deleted items says `false`: deleting what is already there
+    /// then does nothing.
+    fn deletes_for_good(&self) -> bool {
+        true
+    }
+
     /// Throws a draft away. By default a draft is deleted like any message.
     fn discard_draft<'a>(&'a self, remote_id: &'a str) -> BoxFuture<'a, SourceResult<()>> {
         Box::pin(async move {

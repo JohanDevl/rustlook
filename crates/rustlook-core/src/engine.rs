@@ -115,6 +115,10 @@ impl SyncReport {
 }
 
 /// Now, in Unix milliseconds.
+/// How long a sent draft may still be listed in the Drafts folder of the server. Seen on a
+/// real mailbox: a few seconds.
+const SENT_DRAFT_LINGER: std::time::Duration = std::time::Duration::from_secs(180);
+
 pub(crate) fn now_millis() -> i64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -130,6 +134,8 @@ pub struct MailEngine {
     options: SyncOptions,
     /// The changes of the mailbox this engine may make.
     writes: Writes,
+    /// The drafts sent a moment ago, by server id.
+    sent: Arc<std::sync::Mutex<HashMap<String, std::time::Instant>>>,
     /// Where downloaded attachments are kept.
     pub(crate) attachment_dir: Option<Arc<std::path::PathBuf>>,
 }
@@ -141,6 +147,7 @@ impl MailEngine {
             source,
             options,
             writes: Writes::ALL,
+            sent: Arc::default(),
             attachment_dir: None,
         }
     }
@@ -163,6 +170,22 @@ impl MailEngine {
     pub fn allowing(mut self, writes: Writes) -> Self {
         self.writes = writes;
         self
+    }
+
+    /// Remembers that a draft was sent, for the short while it may still be listed.
+    pub(crate) fn remember_sent(&self, remote_id: &str) {
+        if let Ok(mut sent) = self.sent.lock() {
+            sent.insert(remote_id.to_owned(), std::time::Instant::now());
+        }
+    }
+
+    /// The drafts sent in the last minutes.
+    fn recently_sent(&self) -> HashSet<String> {
+        let Ok(mut sent) = self.sent.lock() else {
+            return HashSet::new();
+        };
+        sent.retain(|_, at| at.elapsed() < SENT_DRAFT_LINGER);
+        sent.keys().cloned().collect()
     }
 
     /// Whether nothing at all may be changed.
@@ -229,12 +252,19 @@ impl MailEngine {
         let mut offset = 0;
         while offset < target {
             let limit = self.options.page_size.min(target - offset).max(1);
-            let page = self
+            let mut page = self
                 .source
                 .messages(&folder.remote_id, offset, limit)
                 .await?;
             report.pages += 1;
             let count = page.messages.len();
+            // A draft that was just sent lingers on the server for a moment: it must not
+            // come back in the list as if it had not been sent.
+            if folder.kind == FolderKind::Drafts {
+                let sent = self.recently_sent();
+                page.messages
+                    .retain(|message| !sent.contains(&message.remote_id));
+            }
             let changed: Vec<NewMessage> = page
                 .messages
                 .iter()

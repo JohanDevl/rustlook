@@ -100,6 +100,7 @@ impl MailEngine {
         self.source
             .send_draft(&draft.outgoing(now_millis()))
             .await?;
+        self.remember_sent(&remote_id);
         // It left the Drafts folder; the next sync shows it in the sent items.
         self.store
             .forget_remote_ids(account_id, std::slice::from_ref(&remote_id))?;
