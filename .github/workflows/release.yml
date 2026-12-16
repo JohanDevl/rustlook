@@ -1,0 +1,61 @@
+name: Release build
+
+# Builds the release binaries on a version tag and keeps them as workflow artifacts.
+# Installers (.msi, .dmg, .AppImage, .deb) come with the packaging milestone.
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: 0
+
+jobs:
+  build:
+    name: ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            binary: rustlook
+          - os: windows-latest
+            binary: rustlook.exe
+          - os: macos-latest
+            binary: rustlook
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Install the Linux build dependencies of GPUI
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install --no-install-recommends -y \
+            build-essential pkg-config libfontconfig-dev libwayland-dev \
+            libxkbcommon-dev libxkbcommon-x11-dev libx11-dev libx11-xcb-dev libxcb1-dev
+
+      # The version comes from rust-toolchain.toml.
+      - name: Install the Rust toolchain
+        run: rustup toolchain install
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: release
+
+      - name: Build
+        run: cargo build --release --locked -p rustlook-ui
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: rustlook-${{ github.ref_name }}-${{ runner.os }}-${{ runner.arch }}
+          path: target/release/${{ matrix.binary }}
+          if-no-files-found: error
