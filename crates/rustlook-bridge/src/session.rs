@@ -27,6 +27,43 @@ impl SessionState {
     }
 }
 
+/// The hosts that serve Outlook Web for work accounts.
+pub const OWA_HOSTS: [&str; 3] = [
+    "outlook.office.com",
+    "outlook.office365.com",
+    "outlook.cloud.microsoft",
+];
+
+/// Defender for Cloud Apps (Conditional Access App Control) proxies a host as `<host>.mcas.ms`.
+pub const MCAS_SUFFIX: &str = ".mcas.ms";
+
+/// What the page of the engine shows, judged by its URL alone.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PageLocation {
+    /// Outlook Web itself. The session may still have to be checked with a call.
+    Owa,
+    /// Another https page: Microsoft's sign-in, or the identity provider of the organization.
+    SignIn,
+    /// Not a web page yet: blank, loading, or a browser error page.
+    Other,
+}
+
+/// Where `url` is. The host has to match exactly: a look-alike host is not Outlook Web.
+pub fn classify_url(url: &str) -> PageLocation {
+    let Ok(parsed) = url::Url::parse(url) else {
+        return PageLocation::Other;
+    };
+    let Some(host) = parsed.host_str().filter(|_| parsed.scheme() == "https") else {
+        return PageLocation::Other;
+    };
+    let host = host.strip_suffix(MCAS_SUFFIX).unwrap_or(host);
+    if OWA_HOSTS.contains(&host) {
+        PageLocation::Owa
+    } else {
+        PageLocation::SignIn
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -57,5 +94,51 @@ mod tests {
             serde_json::to_string(&SessionState::SignedOut).unwrap(),
             "\"signed_out\""
         );
+    }
+
+    #[test]
+    fn outlook_web_hosts_are_recognised_exactly() {
+        for url in [
+            "https://outlook.office.com/mail/",
+            "https://outlook.office.com/mail/inbox/id/AAQk",
+            "https://outlook.office365.com/owa/",
+            "https://outlook.cloud.microsoft/mail/",
+            "https://outlook.office.com.mcas.ms/mail/",
+        ] {
+            assert_eq!(classify_url(url), PageLocation::Owa, "{url}");
+        }
+        for url in [
+            "https://outlook.office.com.evil.example/mail/",
+            "https://evil-outlook.office.com.example/",
+            "https://notoutlook.office.com/mail/",
+            "https://evil.mcas.ms/",
+        ] {
+            assert_eq!(classify_url(url), PageLocation::SignIn, "{url}");
+        }
+    }
+
+    #[test]
+    fn any_other_https_page_is_part_of_the_sign_in() {
+        for url in [
+            "https://login.microsoftonline.com/common/oauth2/v2.0/authorize?client_id=x",
+            "https://login.live.com/",
+            "https://adfs.example.com/adfs/ls/",
+            "https://example.okta.com/app/office365/sso/wsfed/passive",
+        ] {
+            assert_eq!(classify_url(url), PageLocation::SignIn, "{url}");
+        }
+    }
+
+    #[test]
+    fn blank_error_and_plain_http_pages_are_neither() {
+        for url in [
+            "",
+            "about:blank",
+            "chrome-error://chromewebdata/",
+            "data:text/html,hello",
+            "http://outlook.office.com/mail/",
+        ] {
+            assert_eq!(classify_url(url), PageLocation::Other, "{url:?}");
+        }
     }
 }

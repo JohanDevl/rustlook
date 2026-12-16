@@ -24,6 +24,9 @@ pub enum BridgeError {
     /// The answer was not the JSON shape Rustlook expects: Outlook Web probably changed.
     #[error("unexpected answer from Outlook Web: {0}")]
     Decode(String),
+    /// The page could not reach the server: offline, DNS, connection reset.
+    #[error("network error: {0}")]
+    Network(String),
     #[error("timed out after {0:?}")]
     Timeout(Duration),
 }
@@ -47,7 +50,7 @@ impl BridgeError {
     pub fn is_retryable(&self) -> bool {
         match self {
             BridgeError::Http { status, .. } => matches!(status, 408 | 429 | 500 | 502 | 503 | 504),
-            BridgeError::Timeout(_) => true,
+            BridgeError::Timeout(_) | BridgeError::Network(_) => true,
             _ => false,
         }
     }

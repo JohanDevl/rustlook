@@ -11,11 +11,21 @@
 //!
 //! The engine hosts, the CDP client and the `owa` endpoint module arrive with milestone M1.
 
+pub mod bridge;
+pub mod cdp;
+pub mod engine;
 pub mod error;
+pub mod live;
+pub mod page;
+pub mod queue;
 pub mod redact;
+pub mod request;
 pub mod session;
 
+pub use bridge::{Bridge, BridgeExt, MockBridge};
 pub use error::BridgeError;
+pub use live::{LiveBridge, LiveOptions};
+pub use request::{Method, Request, Response};
 pub use session::SessionState;
 
 /// Where the signed-in page lives. Rustlook only ever loads this origin and Microsoft's

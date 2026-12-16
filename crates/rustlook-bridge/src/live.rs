@@ -1,0 +1,501 @@
+//! The real bridge: an [`Engine`], the page it holds, the call queue and the session state.
+
+use std::sync::Arc;
+use std::time::Duration;
+
+use tokio::sync::{Mutex, watch};
+
+use crate::bridge::Bridge;
+use crate::cdp::CdpEvents;
+use crate::engine::{BoxFuture, Engine};
+use crate::error::BridgeError;
+use crate::page::{Fetch, Page, PageSnapshot};
+use crate::queue::{Queue, RetryPolicy};
+use crate::request::{Request, Response};
+use crate::session::{PageLocation, SessionState};
+
+/// How often the page is looked at while the user signs in.
+const SIGN_IN_POLL: Duration = Duration::from_millis(500);
+/// How long the page gets after the engine started to show where it stands.
+const FIRST_PAGE_WAIT: Duration = Duration::from_secs(30);
+/// Outlook Web first loads, then sends a visitor without session to the sign-in page about a
+/// second later. Without a probe, a document that stayed on Outlook Web this long counts as
+/// signed in.
+const SETTLE: Duration = Duration::from_secs(8);
+
+/// Checks, with a real call, that Outlook Web answers for the signed-in user.
+pub type Probe = Arc<dyn for<'a> Fn(&'a dyn Fetch) -> BoxFuture<'a, bool> + Send + Sync>;
+
+#[derive(Clone)]
+pub struct LiveOptions {
+    /// Requests running in the page at once.
+    pub concurrency: usize,
+    pub retry: RetryPolicy,
+    /// Whether a session is expected in the profile. Then the window is hidden from the start
+    /// and a sign-in page means the session expired.
+    pub expect_session: bool,
+    /// Decides that the page is signed in. Without one, a document that stays on Outlook Web
+    /// for a few seconds counts as signed in.
+    pub probe: Option<Probe>,
+}
+
+impl Default for LiveOptions {
+    fn default() -> Self {
+        LiveOptions {
+            concurrency: 4,
+            retry: RetryPolicy::default(),
+            expect_session: false,
+            probe: None,
+        }
+    }
+}
+
+/// The page of the engine, attached again whenever its connection is lost.
+pub struct PageSlot {
+    engine: Arc<dyn Engine>,
+    page: Mutex<Option<Page>>,
+}
+
+impl PageSlot {
+    fn new(engine: Arc<dyn Engine>) -> Self {
+        PageSlot {
+            engine,
+            page: Mutex::new(None),
+        }
+    }
+
+    /// The attached page. Starts the engine or reconnects when needed.
+    pub async fn page(&self) -> Result<Page, BridgeError> {
+        let mut slot = self.page.lock().await;
+        if let Some(page) = slot.as_ref().filter(|page| !page.channel().is_closed()) {
+            return Ok(page.clone());
+        }
+        let (channel, _) = self.engine.open_page(false).await?;
+        let page = Page::attach(channel).await?;
+        *slot = Some(page.clone());
+        Ok(page)
+    }
+
+    async fn forget(&self) {
+        *self.page.lock().await = None;
+    }
+}
+
+impl Fetch for PageSlot {
+    fn fetch<'a>(&'a self, request: &'a Request) -> BoxFuture<'a, Result<Response, BridgeError>> {
+        Box::pin(async move { self.page().await?.fetch(request).await })
+    }
+}
+
+/// The bridge to a real Outlook Web page.
+pub struct LiveBridge {
+    engine: Arc<dyn Engine>,
+    queue: Queue<PageSlot>,
+    state: watch::Sender<SessionState>,
+    options: LiveOptions,
+}
+
+impl LiveBridge {
+    pub fn new(engine: Arc<dyn Engine>, options: LiveOptions) -> Self {
+        let slot = PageSlot::new(engine.clone());
+        LiveBridge {
+            queue: Queue::new(slot, options.concurrency, options.retry.clone()),
+            engine,
+            state: watch::channel(SessionState::default()).0,
+            options,
+        }
+    }
+
+    pub fn engine(&self) -> &Arc<dyn Engine> {
+        &self.engine
+    }
+
+    /// The session state, for a UI that follows it.
+    pub fn watch_session(&self) -> watch::Receiver<SessionState> {
+        self.state.subscribe()
+    }
+
+    fn set_state(&self, state: SessionState) {
+        self.state.send_if_modified(|current| {
+            let changed = *current != state;
+            if changed {
+                tracing::info!(from = ?*current, to = ?state, "session state");
+                *current = state;
+            }
+            changed
+        });
+    }
+
+    /// A second channel to the page that also delivers its protocol events (discovery mode).
+    pub async fn open_events(&self) -> Result<(Page, CdpEvents), BridgeError> {
+        let (channel, events) = self.engine.open_page(true).await?;
+        let events = events.ok_or_else(|| BridgeError::protocol("the engine gave no events"))?;
+        Ok((Page::attach(channel).await?, events))
+    }
+
+    /// Starts the engine and works out the session state. With an expected session the window
+    /// is hidden right away; it comes back if a sign-in turns out to be needed.
+    pub async fn start(&self) -> Result<SessionState, BridgeError> {
+        self.engine.start().await?;
+        if self.options.expect_session
+            && let Err(error) = self.engine.hide().await
+        {
+            tracing::debug!(%error, "could not hide the window");
+        }
+        let deadline = tokio::time::Instant::now() + FIRST_PAGE_WAIT;
+        loop {
+            let (state, location) = self.observe().await?;
+            let settled = state == SessionState::SignedIn || location == PageLocation::SignIn;
+            if settled || tokio::time::Instant::now() >= deadline {
+                return Ok(state);
+            }
+            tokio::time::sleep(SIGN_IN_POLL).await;
+        }
+    }
+
+    /// Looks at the page and updates the session state.
+    pub async fn refresh(&self) -> Result<SessionState, BridgeError> {
+        Ok(self.observe().await?.0)
+    }
+
+    async fn observe(&self) -> Result<(SessionState, PageLocation), BridgeError> {
+        let snapshot = match self.snapshot().await {
+            Ok(snapshot) => snapshot,
+            Err(error) => {
+                // The page or the engine went away: the next call attaches again.
+                self.queue.fetcher().forget().await;
+                return Err(error);
+            }
+        };
+        let location = snapshot.location();
+        let previous = *self.state.borrow();
+        let state = match location {
+            PageLocation::Owa => {
+                let answers = match &self.options.probe {
+                    Some(probe) => snapshot.loaded && probe(self.queue.fetcher()).await,
+                    None => snapshot.loaded && snapshot.age_ms >= SETTLE.as_millis() as u64,
+                };
+                if answers {
+                    SessionState::SignedIn
+                } else {
+                    // Still loading, or about to leave for the sign-in page.
+                    previous
+                }
+            }
+            PageLocation::SignIn => match previous {
+                SessionState::SigningIn => SessionState::SigningIn,
+                SessionState::SignedIn | SessionState::Expired => SessionState::Expired,
+                SessionState::SignedOut if self.options.expect_session => SessionState::Expired,
+                SessionState::SignedOut => SessionState::SignedOut,
+            },
+            PageLocation::Other => previous,
+        };
+        self.set_state(state);
+        Ok((state, location))
+    }
+
+    async fn snapshot(&self) -> Result<PageSnapshot, BridgeError> {
+        self.queue.fetcher().page().await?.snapshot().await
+    }
+
+    /// Shows the window and waits until the user has signed in, then hides it again.
+    /// Returns at once when the session is already there.
+    pub async fn sign_in(&self, timeout: Duration) -> Result<(), BridgeError> {
+        if self.refresh().await? == SessionState::SignedIn {
+            return Ok(());
+        }
+        self.set_state(SessionState::SigningIn);
+        self.engine.show().await?;
+        let deadline = tokio::time::Instant::now() + timeout;
+        loop {
+            match self.refresh().await {
+                Ok(SessionState::SignedIn) => break,
+                Ok(_) => {}
+                // The user closed the window, or the page is between two documents.
+                Err(error) => tracing::debug!(%error, "the page did not answer during the sign-in"),
+            }
+            if tokio::time::Instant::now() >= deadline {
+                self.set_state(SessionState::SignedOut);
+                return Err(BridgeError::Timeout(timeout));
+            }
+            tokio::time::sleep(SIGN_IN_POLL).await;
+        }
+        if let Err(error) = self.engine.hide().await {
+            tracing::debug!(%error, "could not hide the window");
+        }
+        Ok(())
+    }
+
+    /// Stops the engine. The session stays in the browser profile for the next start.
+    pub async fn shutdown(&self) -> Result<(), BridgeError> {
+        self.queue.fetcher().forget().await;
+        self.engine.stop().await
+    }
+}
+
+impl Bridge for LiveBridge {
+    fn send(&self, request: Request) -> BoxFuture<'_, Result<Response, BridgeError>> {
+        Box::pin(async move {
+            // Calls only go out from a page that is on Outlook Web with a session.
+            if !self.session_state().is_usable() {
+                return Err(BridgeError::SignInRequired);
+            }
+            let outcome = self.queue.send(&request).await;
+            if matches!(outcome, Err(BridgeError::SignInRequired)) {
+                self.set_state(SessionState::Expired);
+            }
+            outcome
+        })
+    }
+
+    fn session_state(&self) -> SessionState {
+        *self.state.borrow()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+
+    use serde_json::{Value, json};
+
+    use super::*;
+    use crate::cdp::CdpChannel;
+    use crate::engine::OpenedPage;
+
+    /// An engine whose page is served by the test: it answers `location.href` with `url` and
+    /// script calls with `answer`.
+    struct FakeEngine {
+        /// How long the document has been there, in milliseconds.
+        age: Arc<AtomicUsize>,
+        url: Arc<std::sync::Mutex<String>>,
+        status: Arc<AtomicUsize>,
+        shown: AtomicBool,
+        hidden: AtomicBool,
+        stopped: AtomicBool,
+        opened: AtomicUsize,
+    }
+
+    impl FakeEngine {
+        fn at(url: &str) -> Arc<Self> {
+            Arc::new(FakeEngine {
+                age: Arc::new(AtomicUsize::new(60_000)),
+                url: Arc::new(std::sync::Mutex::new(url.to_owned())),
+                status: Arc::new(AtomicUsize::new(200)),
+                shown: AtomicBool::new(false),
+                hidden: AtomicBool::new(false),
+                stopped: AtomicBool::new(false),
+                opened: AtomicUsize::new(0),
+            })
+        }
+
+        fn navigate(&self, url: &str) {
+            *self.url.lock().unwrap() = url.to_owned();
+        }
+    }
+
+    impl Engine for FakeEngine {
+        fn start(&self) -> BoxFuture<'_, Result<(), BridgeError>> {
+            Box::pin(async { Ok(()) })
+        }
+
+        fn open_page(&self, _: bool) -> BoxFuture<'_, Result<OpenedPage, BridgeError>> {
+            Box::pin(async move {
+                self.opened.fetch_add(1, Ordering::SeqCst);
+                let mut endpoints = CdpChannel::endpoints(false);
+                let url = self.url.clone();
+                let age = self.age.clone();
+                let status = self.status.clone();
+                tokio::spawn(async move {
+                    while let Some(command) = endpoints.commands.recv().await {
+                        let expression = command.params["expression"].as_str().unwrap_or_default();
+                        let value = if expression == crate::page::SNAPSHOT_EXPRESSION {
+                            json!({"url": url.lock().unwrap().clone(), "loaded": true, "ageMs": age.load(Ordering::SeqCst)})
+                        } else if expression.starts_with("window.__rustlook.call(") {
+                            json!({"status": status.load(Ordering::SeqCst), "headers": {}, "json": {"ok": true}})
+                        } else {
+                            Value::Null
+                        };
+                        command.respond(Ok(json!({"result": {"value": value}})));
+                    }
+                });
+                Ok((endpoints.channel, None))
+            })
+        }
+
+        fn show(&self) -> BoxFuture<'_, Result<(), BridgeError>> {
+            self.shown.store(true, Ordering::SeqCst);
+            Box::pin(async { Ok(()) })
+        }
+
+        fn hide(&self) -> BoxFuture<'_, Result<(), BridgeError>> {
+            self.hidden.store(true, Ordering::SeqCst);
+            Box::pin(async { Ok(()) })
+        }
+
+        fn is_running(&self) -> BoxFuture<'_, bool> {
+            Box::pin(async { true })
+        }
+
+        fn stop(&self) -> BoxFuture<'_, Result<(), BridgeError>> {
+            self.stopped.store(true, Ordering::SeqCst);
+            Box::pin(async { Ok(()) })
+        }
+    }
+
+    const OWA: &str = "https://outlook.office.com/mail/";
+    const LOGIN: &str = "https://login.microsoftonline.com/common/oauth2/authorize";
+
+    fn bridge(engine: &Arc<FakeEngine>, options: LiveOptions) -> LiveBridge {
+        LiveBridge::new(engine.clone(), options)
+    }
+
+    #[tokio::test]
+    async fn outlook_web_in_the_page_means_signed_in() {
+        let engine = FakeEngine::at(OWA);
+        let bridge = bridge(&engine, LiveOptions::default());
+        assert_eq!(bridge.start().await.unwrap(), SessionState::SignedIn);
+        assert_eq!(bridge.session_state(), SessionState::SignedIn);
+        assert!(
+            !engine.hidden.load(Ordering::SeqCst),
+            "a first run stays visible"
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_document_that_just_loaded_is_not_trusted_yet() {
+        // Outlook Web loads first and redirects a visitor without session a second later.
+        let engine = FakeEngine::at(OWA);
+        engine.age.store(700, Ordering::SeqCst);
+        let bridge = Arc::new(bridge(&engine, LiveOptions::default()));
+        assert_eq!(bridge.refresh().await.unwrap(), SessionState::SignedOut);
+        let starting = {
+            let bridge = bridge.clone();
+            tokio::spawn(async move { bridge.start().await })
+        };
+        tokio::time::sleep(Duration::from_secs(2)).await;
+        engine.navigate(LOGIN);
+        assert_eq!(starting.await.unwrap().unwrap(), SessionState::SignedOut);
+    }
+
+    #[tokio::test]
+    async fn a_reload_does_not_end_the_session() {
+        let engine = FakeEngine::at(OWA);
+        let bridge = bridge(&engine, LiveOptions::default());
+        assert_eq!(bridge.start().await.unwrap(), SessionState::SignedIn);
+        engine.age.store(100, Ordering::SeqCst);
+        assert_eq!(bridge.refresh().await.unwrap(), SessionState::SignedIn);
+    }
+
+    #[tokio::test]
+    async fn a_sign_in_page_on_a_first_run_means_signed_out() {
+        let engine = FakeEngine::at(LOGIN);
+        let bridge = bridge(&engine, LiveOptions::default());
+        assert_eq!(bridge.start().await.unwrap(), SessionState::SignedOut);
+    }
+
+    #[tokio::test]
+    async fn a_sign_in_page_when_a_session_was_expected_means_expired() {
+        let engine = FakeEngine::at(LOGIN);
+        let options = LiveOptions {
+            expect_session: true,
+            ..LiveOptions::default()
+        };
+        let bridge = bridge(&engine, options);
+        assert_eq!(bridge.start().await.unwrap(), SessionState::Expired);
+        assert!(
+            engine.hidden.load(Ordering::SeqCst),
+            "hidden from the start"
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn the_sign_in_shows_the_window_waits_and_hides_it_again() {
+        let engine = FakeEngine::at(LOGIN);
+        let bridge = Arc::new(bridge(&engine, LiveOptions::default()));
+        bridge.start().await.unwrap();
+        let mut states = bridge.watch_session();
+        let signing_in = {
+            let bridge = bridge.clone();
+            tokio::spawn(async move { bridge.sign_in(Duration::from_secs(60)).await })
+        };
+        states
+            .wait_for(|state| *state == SessionState::SigningIn)
+            .await
+            .unwrap();
+        assert!(engine.shown.load(Ordering::SeqCst));
+        assert!(!engine.hidden.load(Ordering::SeqCst));
+        engine.navigate(OWA);
+        signing_in.await.unwrap().unwrap();
+        assert_eq!(bridge.session_state(), SessionState::SignedIn);
+        assert!(engine.hidden.load(Ordering::SeqCst));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_sign_in_nobody_finishes_times_out_as_signed_out() {
+        let engine = FakeEngine::at(LOGIN);
+        let bridge = bridge(&engine, LiveOptions::default());
+        bridge.start().await.unwrap();
+        let error = bridge.sign_in(Duration::from_secs(5)).await.unwrap_err();
+        assert!(matches!(error, BridgeError::Timeout(_)), "{error}");
+        assert_eq!(bridge.session_state(), SessionState::SignedOut);
+    }
+
+    #[tokio::test]
+    async fn a_session_that_expires_is_noticed_on_refresh_and_on_a_call() {
+        let engine = FakeEngine::at(OWA);
+        let bridge = bridge(&engine, LiveOptions::default());
+        bridge.start().await.unwrap();
+        engine.navigate(LOGIN);
+        assert_eq!(bridge.refresh().await.unwrap(), SessionState::Expired);
+        let error = bridge.send(Request::get("/owa/x")).await.unwrap_err();
+        assert!(matches!(error, BridgeError::SignInRequired), "{error}");
+
+        engine.navigate(OWA);
+        assert_eq!(bridge.refresh().await.unwrap(), SessionState::SignedIn);
+        engine.status.store(440, Ordering::SeqCst);
+        let error = bridge.send(Request::get("/owa/x")).await.unwrap_err();
+        assert!(matches!(error, BridgeError::SignInRequired), "{error}");
+        assert_eq!(bridge.session_state(), SessionState::Expired);
+    }
+
+    #[tokio::test]
+    async fn a_failing_probe_keeps_the_page_from_counting_as_signed_in() {
+        let engine = FakeEngine::at(OWA);
+        let answers = Arc::new(AtomicBool::new(false));
+        let probe_answers = answers.clone();
+        let probe: Probe = Arc::new(move |_| {
+            let answers = probe_answers.clone();
+            Box::pin(async move { answers.load(Ordering::SeqCst) })
+        });
+        let options = LiveOptions {
+            probe: Some(probe),
+            ..LiveOptions::default()
+        };
+        let bridge = bridge(&engine, options);
+        assert_eq!(bridge.refresh().await.unwrap(), SessionState::SignedOut);
+        answers.store(true, Ordering::SeqCst);
+        assert_eq!(bridge.refresh().await.unwrap(), SessionState::SignedIn);
+    }
+
+    #[tokio::test]
+    async fn calls_go_through_the_page_and_the_page_is_attached_once() {
+        let engine = FakeEngine::at(OWA);
+        let bridge = bridge(&engine, LiveOptions::default());
+        bridge.start().await.unwrap();
+        for _ in 0..3 {
+            let response = bridge.send(Request::get("/owa/x")).await.unwrap();
+            assert_eq!(response.body, json!({"ok": true}));
+        }
+        assert_eq!(engine.opened.load(Ordering::SeqCst), 1);
+    }
+
+    #[tokio::test]
+    async fn shutdown_stops_the_engine() {
+        let engine = FakeEngine::at(OWA);
+        let bridge = bridge(&engine, LiveOptions::default());
+        bridge.start().await.unwrap();
+        bridge.shutdown().await.unwrap();
+        assert!(engine.stopped.load(Ordering::SeqCst));
+    }
+}
