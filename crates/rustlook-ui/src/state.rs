@@ -1,0 +1,637 @@
+//! What the window shows: the account, its folders, the open folder, the open message.
+//!
+//! [`AppState`] is the one model of the app. It reads the cache for everything it shows, so
+//! the UI never waits for the network, and asks the [`MailEngine`] for the rest in the
+//! background.
+
+use std::collections::HashSet;
+use std::future::Future;
+use std::sync::OnceLock;
+
+use gpui_kit::{AppContext as _, Context, EventEmitter, Task};
+use rustlook_core::config::Config;
+use rustlook_core::engine::{EngineError, EngineResult, MailEngine};
+use rustlook_core::html::Document;
+use rustlook_core::source::SourceError;
+use rustlook_core::store::{
+    Account, Attachment, Folder, FolderKind, Message, OutboxEntry, SearchHit, SearchQuery,
+};
+
+/// How many messages of a folder are listed at once.
+const LIST_LIMIT: usize = 5000;
+const SEARCH_LIMIT: usize = 500;
+
+/// The async runtime the engine runs on. GPUI has its own executor for the interface.
+pub fn runtime() -> &'static tokio::runtime::Runtime {
+    static RUNTIME: OnceLock<tokio::runtime::Runtime> = OnceLock::new();
+    RUNTIME.get_or_init(|| {
+        tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(2)
+            .enable_all()
+            .thread_name("rustlook-engine")
+            .build()
+            .expect("the engine runtime starts")
+    })
+}
+
+/// What the engine is doing, for the status bar.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Activity {
+    Idle,
+    Syncing,
+    Offline,
+    SignInRequired,
+    Failed(String),
+}
+
+/// The body of the open message.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Body {
+    Loading,
+    Ready {
+        document: Document,
+        /// The HTML handed to the text view, with pictures blocked or not.
+        html: String,
+        /// Remote pictures that are not shown.
+        blocked_images: usize,
+    },
+    Failed(String),
+}
+
+/// The message in the reading pane.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Opened {
+    pub message: Message,
+    pub body: Body,
+    pub attachments: Vec<Attachment>,
+}
+
+/// The results of a search, shown in place of the folder.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Search {
+    pub text: String,
+    pub hits: Vec<SearchHit>,
+}
+
+/// Something the views have to react to beyond redrawing.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum StateEvent {
+    /// The list shows other messages now (another folder, a search, a sync).
+    ListChanged,
+    /// Another message is selected.
+    SelectionChanged,
+}
+
+pub struct AppState {
+    engine: MailEngine,
+    engine_runtime: EngineRuntime,
+    config: Config,
+    /// Whether this is the in-memory demo mailbox.
+    pub demo: bool,
+    pub account: Option<Account>,
+    pub folders: Vec<Folder>,
+    pub folder_id: Option<i64>,
+    pub messages: Vec<Message>,
+    pub search: Option<Search>,
+    pub selected: Option<i64>,
+    pub opened: Option<Opened>,
+    pub activity: Activity,
+    pub pending_actions: i64,
+    pub failed_actions: Vec<OutboxEntry>,
+    /// Messages whose remote pictures the user asked to see.
+    images_allowed: HashSet<i64>,
+    /// Bumped whenever another message opens, so a late body does not land in the wrong one.
+    open_generation: u64,
+    sync_task: Option<Task<()>>,
+    body_task: Option<Task<()>>,
+}
+
+impl EventEmitter<StateEvent> for AppState {}
+
+fn activity_for(error: &EngineError) -> Activity {
+    match error {
+        EngineError::Source(SourceError::SignInRequired) => Activity::SignInRequired,
+        EngineError::Source(SourceError::Unavailable(_)) | EngineError::ActionsPending(_) => {
+            Activity::Offline
+        }
+        other => Activity::Failed(other.to_string()),
+    }
+}
+
+/// Where the engine's work runs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EngineRuntime {
+    /// GPUI's own background threads. Enough for the demo mailbox, and what the tests use
+    /// because the test executor controls them.
+    Gpui,
+    /// The tokio runtime, which the bridge to Outlook Web needs.
+    Tokio,
+}
+
+impl AppState {
+    pub fn new(engine: MailEngine, config: Config, demo: bool) -> Self {
+        AppState {
+            engine,
+            engine_runtime: if demo {
+                EngineRuntime::Gpui
+            } else {
+                EngineRuntime::Tokio
+            },
+            config,
+            demo,
+            account: None,
+            folders: Vec::new(),
+            folder_id: None,
+            messages: Vec::new(),
+            search: None,
+            selected: None,
+            opened: None,
+            activity: Activity::Idle,
+            pending_actions: 0,
+            failed_actions: Vec::new(),
+            images_allowed: HashSet::new(),
+            open_generation: 0,
+            sync_task: None,
+            body_task: None,
+        }
+    }
+
+    pub fn config(&self) -> &Config {
+        &self.config
+    }
+
+    /// Runs engine work off the UI thread and hands the result back. `None` when the work
+    /// was dropped before it finished.
+    fn engine_task<T: Send + 'static>(
+        &self,
+        cx: &Context<Self>,
+        future: impl Future<Output = T> + Send + 'static,
+    ) -> Task<Option<T>> {
+        match self.engine_runtime {
+            EngineRuntime::Gpui => cx.background_spawn(async move { Some(future.await) }),
+            EngineRuntime::Tokio => {
+                let handle = runtime().spawn(future);
+                cx.background_spawn(async move { handle.await.ok() })
+            }
+        }
+    }
+
+    pub fn folder(&self) -> Option<&Folder> {
+        self.folders
+            .iter()
+            .find(|folder| Some(folder.id) == self.folder_id)
+    }
+
+    pub fn folder_of_kind(&self, kind: FolderKind) -> Option<&Folder> {
+        self.folders.iter().find(|folder| folder.kind == kind)
+    }
+
+    /// The messages in the list: the hits of the search, or the open folder.
+    pub fn listed(&self) -> Vec<&Message> {
+        match &self.search {
+            Some(search) => search.hits.iter().map(|hit| &hit.message).collect(),
+            None => self.messages.iter().collect(),
+        }
+    }
+
+    fn position(&self, id: i64) -> Option<usize> {
+        self.listed().iter().position(|message| message.id == id)
+    }
+
+    // -----------------------------------------------------------------------------------
+    // Cache to state
+    // -----------------------------------------------------------------------------------
+
+    /// Shows what the cache holds, before anything comes from the network.
+    pub fn load_cache(&mut self, cx: &mut Context<Self>) {
+        let store = self.engine.store();
+        self.account = store
+            .accounts()
+            .ok()
+            .and_then(|accounts| accounts.into_iter().next());
+        self.reload_folders();
+        if self.folder_id.is_none() {
+            self.folder_id = self
+                .folder_of_kind(FolderKind::Inbox)
+                .or(self.folders.first())
+                .map(|folder| folder.id);
+        }
+        self.reload_messages(cx);
+    }
+
+    fn reload_folders(&mut self) {
+        let Some(account) = &self.account else {
+            return;
+        };
+        let store = self.engine.store();
+        self.folders = store.folders(account.id).unwrap_or_default();
+        self.pending_actions = store.pending_outbox_count(account.id).unwrap_or_default();
+        self.failed_actions = self.engine.failed_actions(account.id).unwrap_or_default();
+        if self.folder().is_none() {
+            self.folder_id = self
+                .folder_of_kind(FolderKind::Inbox)
+                .or(self.folders.first())
+                .map(|folder| folder.id);
+        }
+    }
+
+    fn reload_messages(&mut self, cx: &mut Context<Self>) {
+        let store = self.engine.store();
+        self.messages = match self.folder_id {
+            Some(folder_id) => store
+                .messages_in_folder(folder_id, LIST_LIMIT, 0)
+                .unwrap_or_default(),
+            None => Vec::new(),
+        };
+        if let (Some(search), Some(account)) = (&mut self.search, &self.account) {
+            let query = SearchQuery::parse(&search.text, local_offset_minutes());
+            search.hits = store
+                .search(account.id, None, &query, SEARCH_LIMIT)
+                .unwrap_or_default();
+        }
+        // The open message may have changed (read, flagged) or be gone.
+        if let Some(opened) = &mut self.opened {
+            match store.message(opened.message.id).ok().flatten() {
+                Some(message) => opened.message = message,
+                None => self.opened = None,
+            }
+        }
+        if let Some(selected) = self.selected
+            && self.position(selected).is_none()
+        {
+            self.selected = None;
+        }
+        cx.emit(StateEvent::ListChanged);
+        cx.notify();
+    }
+
+    fn reload(&mut self, cx: &mut Context<Self>) {
+        self.reload_folders();
+        self.reload_messages(cx);
+    }
+
+    // -----------------------------------------------------------------------------------
+    // Sync
+    // -----------------------------------------------------------------------------------
+
+    /// Identifies the mailbox when it is not known yet, then syncs.
+    pub fn sync(&mut self, cx: &mut Context<Self>) {
+        if self.activity == Activity::Syncing {
+            return;
+        }
+        self.activity = Activity::Syncing;
+        cx.notify();
+        let engine = self.engine.clone();
+        let known = self.account.as_ref().map(|account| account.id);
+        let work = self.engine_task(cx, async move {
+            let account_id = match known {
+                Some(id) => id,
+                None => engine.identify().await?.id,
+            };
+            engine.sync(account_id).await.map(|_| ())
+        });
+        self.sync_task = Some(cx.spawn(async move |this, cx| {
+            let outcome = work.await;
+            _ = this.update(cx, |state, cx| state.sync_finished(outcome, cx));
+        }));
+    }
+
+    fn sync_finished(&mut self, outcome: Option<EngineResult<()>>, cx: &mut Context<Self>) {
+        self.activity = match outcome {
+            Some(Ok(())) => Activity::Idle,
+            Some(Err(error)) => {
+                tracing::warn!(%error, "sync failed");
+                activity_for(&error)
+            }
+            None => Activity::Failed("the sync stopped unexpectedly".into()),
+        };
+        if self.account.is_none() {
+            self.load_cache(cx);
+        } else {
+            self.reload(cx);
+        }
+    }
+
+    /// Sends the queued actions to the server in the background.
+    fn flush(&mut self, cx: &mut Context<Self>) {
+        let Some(account_id) = self.account.as_ref().map(|account| account.id) else {
+            return;
+        };
+        let engine = self.engine.clone();
+        let work = self.engine_task(cx, async move { engine.flush_outbox(account_id).await });
+        cx.spawn(async move |this, cx| {
+            let outcome = work.await;
+            _ = this.update(cx, |state, cx| {
+                match outcome {
+                    Some(Ok(report)) if report.waiting == 0 => {
+                        if state.activity != Activity::Syncing {
+                            state.activity = Activity::Idle;
+                        }
+                    }
+                    Some(Ok(_)) => state.activity = Activity::Offline,
+                    Some(Err(error)) => state.activity = activity_for(&error),
+                    None => {}
+                }
+                // A refused action was undone in the cache: show the cache again.
+                state.reload(cx);
+            });
+        })
+        .detach();
+    }
+
+    // -----------------------------------------------------------------------------------
+    // Navigation
+    // -----------------------------------------------------------------------------------
+
+    pub fn open_folder(&mut self, folder_id: i64, cx: &mut Context<Self>) {
+        if self.folder_id == Some(folder_id) && self.search.is_none() {
+            return;
+        }
+        self.folder_id = Some(folder_id);
+        self.search = None;
+        self.close_message();
+        self.reload_messages(cx);
+        cx.emit(StateEvent::SelectionChanged);
+    }
+
+    pub fn open_folder_of_kind(&mut self, kind: FolderKind, cx: &mut Context<Self>) {
+        if let Some(folder_id) = self.folder_of_kind(kind).map(|folder| folder.id) {
+            self.open_folder(folder_id, cx);
+        }
+    }
+
+    /// Searches the cache. An empty text goes back to the folder.
+    pub fn set_search(&mut self, text: &str, cx: &mut Context<Self>) {
+        let text = text.trim();
+        if text.is_empty() {
+            if self.search.take().is_some() {
+                self.close_message();
+                self.reload_messages(cx);
+                cx.emit(StateEvent::SelectionChanged);
+            }
+            return;
+        }
+        if self
+            .search
+            .as_ref()
+            .is_some_and(|search| search.text == text)
+        {
+            return;
+        }
+        self.search = Some(Search {
+            text: text.to_owned(),
+            hits: Vec::new(),
+        });
+        self.close_message();
+        self.reload_messages(cx);
+        cx.emit(StateEvent::SelectionChanged);
+    }
+
+    /// Nothing selected, nothing in the reading pane.
+    fn close_message(&mut self) {
+        self.selected = None;
+        self.opened = None;
+        self.open_generation += 1;
+        self.body_task = None;
+    }
+
+    /// Selects a message and opens it in the reading pane.
+    pub fn select(&mut self, id: Option<i64>, cx: &mut Context<Self>) {
+        if self.selected == id {
+            return;
+        }
+        self.selected = id;
+        cx.emit(StateEvent::SelectionChanged);
+        match id {
+            Some(id) => self.open(id, cx),
+            None => {
+                self.opened = None;
+                cx.notify();
+            }
+        }
+    }
+
+    /// Moves the selection by `step` messages, staying in the list.
+    pub fn select_relative(&mut self, step: isize, cx: &mut Context<Self>) {
+        let listed = self.listed();
+        if listed.is_empty() {
+            return;
+        }
+        let last = listed.len() as isize - 1;
+        let target = match self.selected.and_then(|id| self.position(id)) {
+            Some(position) => (position as isize + step).clamp(0, last),
+            None if step < 0 => last,
+            None => 0,
+        };
+        let id = listed[target as usize].id;
+        self.select(Some(id), cx);
+    }
+
+    fn open(&mut self, id: i64, cx: &mut Context<Self>) {
+        let store = self.engine.store();
+        let Some(message) = store.message(id).ok().flatten() else {
+            self.opened = None;
+            cx.notify();
+            return;
+        };
+        self.open_generation += 1;
+        let generation = self.open_generation;
+        self.opened = Some(Opened {
+            message,
+            body: Body::Loading,
+            attachments: Vec::new(),
+        });
+        cx.notify();
+        let engine = self.engine.clone();
+        let neighbours = self.neighbours(id);
+        let body = self.engine_task(cx, {
+            let engine = engine.clone();
+            async move { engine.body(id).await }
+        });
+        self.body_task = Some(cx.spawn(async move |this, cx| {
+            let outcome = body.await;
+            let prefetch = this.update(cx, |state, cx| {
+                if state.open_generation == generation {
+                    state.body_arrived(id, outcome, cx);
+                }
+                // A head start on what the user is likely to read next.
+                state.engine_task(cx, async move { engine.prefetch_bodies(&neighbours).await })
+            });
+            if let Ok(prefetch) = prefetch {
+                prefetch.await;
+            }
+        }));
+    }
+
+    /// The messages just after and before `id` in the list.
+    fn neighbours(&self, id: i64) -> Vec<i64> {
+        let listed = self.listed();
+        let Some(position) = listed.iter().position(|message| message.id == id) else {
+            return Vec::new();
+        };
+        [position + 1, position + 2, position.wrapping_sub(1)]
+            .into_iter()
+            .filter_map(|index| listed.get(index).map(|message| message.id))
+            .collect()
+    }
+
+    fn body_arrived(
+        &mut self,
+        id: i64,
+        outcome: Option<EngineResult<rustlook_core::store::MessageBody>>,
+        cx: &mut Context<Self>,
+    ) {
+        let attachments = self.engine.store().attachments(id).unwrap_or_default();
+        let trusted = self.opened.as_ref().is_some_and(|opened| {
+            self.config
+                .is_trusted_sender(&opened.message.sender.address)
+        });
+        let allow_remote = trusted || self.images_allowed.contains(&id);
+        let Some(opened) = self
+            .opened
+            .as_mut()
+            .filter(|opened| opened.message.id == id)
+        else {
+            return;
+        };
+        opened.attachments = attachments;
+        opened.body = match outcome {
+            Some(Ok(body)) => ready_body(Document::from_sanitized_html(&body.html), allow_remote),
+            Some(Err(error)) => {
+                if let EngineError::Source(_) = &error {
+                    self.activity = activity_for(&error);
+                }
+                Body::Failed(error.to_string())
+            }
+            None => Body::Failed("the message could not be loaded".into()),
+        };
+        let unread = !opened.message.is_read && matches!(opened.body, Body::Ready { .. });
+        cx.notify();
+        if unread {
+            self.mark_read(&[id], true, cx);
+        }
+    }
+
+    /// Opens the selected message again, after a failure.
+    pub fn retry_body(&mut self, cx: &mut Context<Self>) {
+        if let Some(id) = self.opened.as_ref().map(|opened| opened.message.id) {
+            self.open(id, cx);
+        }
+    }
+
+    /// Shows the remote pictures of the open message.
+    pub fn show_images(&mut self, cx: &mut Context<Self>) {
+        let Some(opened) = &mut self.opened else {
+            return;
+        };
+        self.images_allowed.insert(opened.message.id);
+        if let Body::Ready { document, .. } = &opened.body {
+            opened.body = ready_body(document.clone(), true);
+            cx.notify();
+        }
+    }
+
+    // -----------------------------------------------------------------------------------
+    // Actions
+    // -----------------------------------------------------------------------------------
+
+    /// The message the keyboard actions apply to.
+    fn target(&self) -> Option<&Message> {
+        let id = self.selected?;
+        self.listed().into_iter().find(|message| message.id == id)
+    }
+
+    fn after_action(&mut self, outcome: EngineResult<usize>, cx: &mut Context<Self>) {
+        match outcome {
+            Ok(_) => {
+                self.reload(cx);
+                self.flush(cx);
+            }
+            Err(error) => {
+                tracing::warn!(%error, "action failed");
+                self.activity = Activity::Failed(error.to_string());
+                cx.notify();
+            }
+        }
+    }
+
+    pub fn mark_read(&mut self, ids: &[i64], read: bool, cx: &mut Context<Self>) {
+        let outcome = self.engine.mark_read(ids, read);
+        self.after_action(outcome, cx);
+    }
+
+    pub fn toggle_read(&mut self, cx: &mut Context<Self>) {
+        if let Some((id, read)) = self.target().map(|message| (message.id, message.is_read)) {
+            self.mark_read(&[id], !read, cx);
+        }
+    }
+
+    pub fn toggle_flag(&mut self, cx: &mut Context<Self>) {
+        if let Some((id, flagged)) = self
+            .target()
+            .map(|message| (message.id, message.is_flagged))
+        {
+            let outcome = self.engine.set_flagged(&[id], !flagged);
+            self.after_action(outcome, cx);
+        }
+    }
+
+    /// Runs an action that takes the selected message out of the list, then selects the
+    /// message that takes its place.
+    fn remove_selected(
+        &mut self,
+        action: impl FnOnce(&MailEngine, i64) -> EngineResult<usize>,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(id) = self.target().map(|message| message.id) else {
+            return;
+        };
+        let position = self.position(id).unwrap_or_default();
+        let outcome = action(&self.engine, id);
+        let removed = matches!(outcome, Ok(count) if count > 0);
+        self.after_action(outcome, cx);
+        if removed && self.position(id).is_none() {
+            let next = {
+                let listed = self.listed();
+                listed
+                    .get(position)
+                    .or(listed.last())
+                    .map(|message| message.id)
+            };
+            self.selected = None;
+            self.select(next, cx);
+        }
+    }
+
+    pub fn archive_selected(&mut self, cx: &mut Context<Self>) {
+        self.remove_selected(|engine, id| engine.archive(&[id]), cx);
+    }
+
+    pub fn delete_selected(&mut self, cx: &mut Context<Self>) {
+        self.remove_selected(|engine, id| engine.delete(&[id]), cx);
+    }
+
+    pub fn move_selected(&mut self, folder_id: i64, cx: &mut Context<Self>) {
+        self.remove_selected(|engine, id| engine.move_to(&[id], folder_id), cx);
+    }
+
+    pub fn dismiss_failed_action(&mut self, entry_id: i64, cx: &mut Context<Self>) {
+        let _ = self.engine.dismiss_failed_action(entry_id);
+        self.reload_folders();
+        cx.notify();
+    }
+}
+
+fn ready_body(document: Document, allow_remote: bool) -> Body {
+    let shown = document.for_display(allow_remote, &|_| None);
+    Body::Ready {
+        blocked_images: document.remote_image_count() - shown.remote_image_count(),
+        html: shown.to_html(),
+        document,
+    }
+}
+
+/// The offset of the local time zone from UTC, in minutes, for `before:` and `after:`.
+pub fn local_offset_minutes() -> i32 {
+    jiff::ZonedDateTime::now().offset().seconds() / 60
+}

@@ -14,6 +14,7 @@
 //! back, for the search index and for quoting in a reply.
 
 mod convert;
+mod display;
 mod dump;
 mod model;
 mod plain;
@@ -21,6 +22,7 @@ mod sanitize;
 mod serialize;
 mod text;
 
+pub use display::ImageDecision;
 pub use model::{Block, Cell, Document, Image, ImageSource, Inline, Table, TextRun, TextStyle};
 pub use sanitize::sanitize;
 pub use serialize::escape;

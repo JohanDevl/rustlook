@@ -12,9 +12,21 @@ publish.workspace = true
 name = "rustlook"
 path = "src/main.rs"
 
+[features]
+# Lets a script drive the app and take pictures of it (debug builds only). See `gpui_kit::driver`.
+driver = ["gpui-kit/driver"]
+
 [dependencies]
+anyhow.workspace = true
 gpui-kit.workspace = true
+jiff.workspace = true
 rustlook-core.workspace = true
+sys-locale.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+gpui-kit = { workspace = true, features = ["test-support"] }
 
 [lints]
 workspace = true

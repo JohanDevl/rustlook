@@ -1,0 +1,184 @@
+//! The texts of the interface, in English and French.
+//!
+//! Every text is a variant of [`Text`] with both translations side by side, so a missing
+//! translation does not compile.
+
+use std::sync::atomic::{AtomicU8, Ordering};
+
+use rustlook_core::config::Language;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Lang {
+    En,
+    Fr,
+}
+
+static CURRENT: AtomicU8 = AtomicU8::new(0);
+
+/// The language for a setting: the given one, or the language of the OS when it is French.
+pub fn resolve(setting: Language, system_locale: Option<&str>) -> Lang {
+    match setting {
+        Language::En => Lang::En,
+        Language::Fr => Lang::Fr,
+        Language::Auto => match system_locale {
+            Some(locale) if locale.to_lowercase().starts_with("fr") => Lang::Fr,
+            _ => Lang::En,
+        },
+    }
+}
+
+pub fn set_language(lang: Lang) {
+    CURRENT.store(lang as u8, Ordering::Relaxed);
+}
+
+pub fn language() -> Lang {
+    match CURRENT.load(Ordering::Relaxed) {
+        1 => Lang::Fr,
+        _ => Lang::En,
+    }
+}
+
+macro_rules! texts {
+    ($($name:ident: $en:literal, $fr:literal;)*) => {
+        /// A text of the interface.
+        #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+        pub enum Text {
+            $($name,)*
+        }
+
+        impl Text {
+            pub const ALL: &'static [Text] = &[$(Text::$name,)*];
+
+            pub fn in_language(self, lang: Lang) -> &'static str {
+                match (self, lang) {
+                    $((Text::$name, Lang::En) => $en,
+                      (Text::$name, Lang::Fr) => $fr,)*
+                }
+            }
+        }
+    };
+}
+
+texts! {
+    // Folders
+    Inbox: "Inbox", "Boîte de réception";
+    Drafts: "Drafts", "Brouillons";
+    SentItems: "Sent Items", "Éléments envoyés";
+    DeletedItems: "Deleted Items", "Éléments supprimés";
+    JunkEmail: "Junk Email", "Courrier indésirable";
+    Archive: "Archive", "Archive";
+    Folders: "Folders", "Dossiers";
+
+    // Date groups
+    Today: "Today", "Aujourd'hui";
+    Yesterday: "Yesterday", "Hier";
+    ThisWeek: "This week", "Cette semaine";
+    LastWeek: "Last week", "La semaine dernière";
+    ThisMonth: "This month", "Ce mois-ci";
+    Older: "Older", "Plus ancien";
+    NoDate: "No date", "Sans date";
+
+    // Message list and reader
+    NoMessages: "No messages", "Aucun message";
+    NoSubject: "(no subject)", "(sans objet)";
+    SelectAMessage: "Select a message to read it", "Sélectionnez un message pour le lire";
+    Loading: "Loading…", "Chargement…";
+    From: "From", "De";
+    To: "To", "À";
+    Cc: "Cc", "Cc";
+    Me: "me", "moi";
+    Attachments: "Attachments", "Pièces jointes";
+    RemoteImagesBlocked: "Remote pictures are blocked to protect your privacy.", "Les images distantes sont bloquées pour protéger votre vie privée.";
+    ShowImages: "Show pictures", "Afficher les images";
+    AlwaysShowFrom: "Always show from this sender", "Toujours afficher pour cet expéditeur";
+    OpenInOutlook: "Open in Outlook on the web", "Ouvrir dans Outlook sur le web";
+    BodyUnavailable: "The message could not be loaded.", "Le message n'a pas pu être chargé.";
+    Retry: "Retry", "Réessayer";
+    Draft: "Draft", "Brouillon";
+
+    // Status bar
+    Demo: "Demo mailbox", "Boîte de démonstration";
+    Synced: "Up to date", "À jour";
+    Syncing: "Syncing…", "Synchronisation…";
+    Offline: "Offline", "Hors ligne";
+    SignInRequired: "Sign-in required", "Connexion requise";
+    SyncFailed: "Sync failed", "Échec de la synchronisation";
+    PendingActions: "waiting to be sent", "en attente d'envoi";
+    Unread: "unread", "non lus";
+
+    // Commands
+    CommandPalette: "Command palette", "Palette de commandes";
+    TypeACommand: "Type a command or a folder…", "Tapez une commande ou un dossier…";
+    NoResults: "No results", "Aucun résultat";
+    NextMessage: "Next message", "Message suivant";
+    PreviousMessage: "Previous message", "Message précédent";
+    OpenMessage: "Open message", "Ouvrir le message";
+    ArchiveMessage: "Archive", "Archiver";
+    DeleteMessage: "Delete", "Supprimer";
+    ToggleRead: "Mark as read or unread", "Marquer comme lu ou non lu";
+    ToggleFlag: "Flag or unflag", "Activer ou retirer le suivi";
+    MoveToFolder: "Move to folder…", "Déplacer vers un dossier…";
+    Reply: "Reply", "Répondre";
+    ReplyAll: "Reply all", "Répondre à tous";
+    Forward: "Forward", "Transférer";
+    Compose: "New message", "Nouveau message";
+    Search: "Search", "Rechercher";
+    SearchMail: "Search mail (from:, subject:, is:unread…)", "Rechercher (from:, subject:, is:unread…)";
+    GoToInbox: "Go to Inbox", "Aller à la boîte de réception";
+    GoToSent: "Go to Sent Items", "Aller aux éléments envoyés";
+    GoToDrafts: "Go to Drafts", "Aller aux brouillons";
+    GoToFolder: "Go to folder", "Aller au dossier";
+    Refresh: "Sync now", "Synchroniser maintenant";
+    FocusFolders: "Focus the folders", "Aller aux dossiers";
+    FocusMessages: "Focus the message list", "Aller à la liste des messages";
+    FocusReader: "Focus the reading pane", "Aller au panneau de lecture";
+    ToggleTheme: "Switch between light and dark", "Basculer entre clair et sombre";
+    Quit: "Quit Rustlook", "Quitter Rustlook";
+    NotYet: "Not available yet", "Pas encore disponible";
+    ActionFailed: "The server refused an action", "Le serveur a refusé une action";
+    Dismiss: "Dismiss", "Ignorer";
+    Results: "results", "résultats";
+    OneResult: "result", "résultat";
+    Messages: "Messages", "Messages";
+    CloseSearch: "Close search", "Fermer la recherche";
+}
+
+/// The text in the current language.
+pub fn t(text: Text) -> &'static str {
+    text.in_language(language())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_text_has_both_translations() {
+        for text in Text::ALL {
+            assert!(!text.in_language(Lang::En).trim().is_empty(), "{text:?}");
+            assert!(!text.in_language(Lang::Fr).trim().is_empty(), "{text:?}");
+        }
+    }
+
+    #[test]
+    fn most_texts_differ_between_the_languages() {
+        let same = Text::ALL
+            .iter()
+            .filter(|text| text.in_language(Lang::En) == text.in_language(Lang::Fr))
+            .count();
+        assert!(
+            same <= 4,
+            "{same} texts are identical: translations missing?"
+        );
+    }
+
+    #[test]
+    fn the_language_follows_the_setting_then_the_system() {
+        assert_eq!(resolve(Language::Fr, Some("en-US")), Lang::Fr);
+        assert_eq!(resolve(Language::En, Some("fr-FR")), Lang::En);
+        assert_eq!(resolve(Language::Auto, Some("fr-BE")), Lang::Fr);
+        assert_eq!(resolve(Language::Auto, Some("FR")), Lang::Fr);
+        assert_eq!(resolve(Language::Auto, Some("de-DE")), Lang::En);
+        assert_eq!(resolve(Language::Auto, None), Lang::En);
+    }
+}
