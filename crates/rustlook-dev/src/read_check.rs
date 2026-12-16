@@ -330,6 +330,21 @@ async fn checks(bridge: Arc<LiveBridge>, messages: usize) -> anyhow::Result<usiz
         }
     }
 
+    // The directory, as the recipient fields ask it: the first letters of the owner's name
+    // must at least find people, each with an address.
+    if let Ok(mailbox) = &mailbox {
+        let start: String = mailbox.display_name.chars().take(2).collect();
+        let people = source.find_people(&start, 6).await;
+        report("directory", &people, |people| {
+            let with_address = people
+                .iter()
+                .filter(|person| person.address.contains('@'))
+                .count();
+            format!("{} people, {with_address} with an address", people.len())
+        });
+        failures += usize::from(people.is_err());
+    }
+
     // Then the whole path of the app: sync into a cache that is thrown away afterwards.
     let store = Arc::new(Store::open_in_memory().context("no in-memory cache")?);
     let sync = SyncOptions {

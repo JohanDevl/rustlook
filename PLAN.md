@@ -8,7 +8,7 @@ Suivi des jalons, des décisions et des problèmes ouverts. Mis à jour à chaqu
 |---|---|---|
 | **M0** | Dépôt, étude de rusty-teams, squelette du workspace, CI | **Terminé** (2026-12-16) : dépôt privé créé, CI verte sur Linux, Windows et macOS |
 | **M1** | Bridge : moteur web, connexion, détection de session, `rustlook-dev whoami` | macOS : **fait**, `whoami` vérifié sur la vraie session, qui survit au redémarrage du moteur (vérifié à froid). Linux et Windows : moteurs validés en CI (WebView2 et Chromium sous Windows) ; `whoami` sur une vraie session **à faire à la main** sur ces deux OS |
-| **M1.5** | Découverte et documentation des endpoints d'Outlook Web, fixtures anonymisées | Lecture **vérifiée sur la vraie boîte** : dossiers, liste, message complet, pièce jointe, recherche serveur. Écritures documentées (brouillon, envoi, déplacement, marquage), **jamais exécutées** |
+| **M1.5** | Découverte et documentation des endpoints d'Outlook Web, fixtures anonymisées | Lecture **vérifiée sur la vraie boîte** : dossiers, liste, message complet, pièce jointe, recherche serveur, annuaire. Écritures documentées (brouillon, envoi, déplacement, marquage), **jamais exécutées** |
 | **M2** | Sync des dossiers et des messages vers SQLite | **Fait sur macOS** : sync initiale et incrémentale testées sur fixtures, et essai réel en lecture seule (22 dossiers, 584 messages en cache, rien de modifié) |
 | **M3** | UI de lecture GPUI, au clavier | Lecture faite : la vraie boîte s'ouvre dans l'application (données vérifiées dans le cache ; **à regarder par l'utilisateur**, je ne prends pas de capture de son courrier). Marquer lu, archiver, supprimer, déplacer : faits sur la boîte de démonstration, **fermés sur la vraie boîte** en attendant l'accord |
 | **M4** | Recherche locale (FTS5) et serveur | **Fait** : recherche locale avec opérateurs et surlignage, complément serveur fusionné sans doublon, vérifié sur la vraie boîte (6 messages sur 6 retrouvés sous leur identifiant de liste) |
@@ -239,6 +239,9 @@ travail locales, non versionnées.
     Les identifiants rendus par la recherche sont ceux des listes dans un autre alphabet
     (`-` pour `/`, `_` pour `+`) : Rustlook les reconvertit pour reconnaître les messages
     déjà en cache. Trouvé en essayant sur la vraie boîte.
+27. **Destinataires complétés par les suggestions de personnes d'Outlook Web**
+    (`/search/api/v1/suggestions`), après les personnes du cache ; seuls le nom et
+    l'adresse sont demandés. Vérifié sur la vraie boîte.
 26. **Pièces jointes par `GetAttachment`** sur l'origine de la page (contenu en base64 dans
     le JSON), pas par l'hôte de téléchargement d'Outlook Web qui demande un jeton.
 
@@ -253,8 +256,6 @@ travail locales, non versionnées.
   sont des opérations EWS par message, non observées dans Outlook Web. L'envoi de pièces
   jointes (`CreateAttachment`) et la recherche d'annuaire ne sont pas écrits : un
   brouillon avec fichier est refusé plutôt qu'envoyé sans.
-- **Annuaire** : la complétion des destinataires ne connaît que les personnes du cache ;
-  la recherche d'annuaire d'Outlook Web n'est pas branchée.
 - **Brouillon écrit ailleurs** : rouvert comme texte brut (mise en forme perdue), et ses
   pièces jointes ne sont pas reprises.
 - **Outlook Web redirige vers `outlook.cloud.microsoft`.** Les trois hôtes
@@ -282,6 +283,5 @@ Ce qui dépend de l'utilisateur :
 
 Sans attendre :
 
-4. Complétion des destinataires par l'annuaire (lecture seule).
-5. Envoi des pièces jointes (`CreateAttachment`), à écrire puis à essayer avec les
+4. Envoi des pièces jointes (`CreateAttachment`), à écrire puis à essayer avec les
    brouillons.

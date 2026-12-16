@@ -433,11 +433,13 @@ impl MailSource for OwaSource {
 
     fn find_people<'a>(
         &'a self,
-        _: &'a str,
-        _: usize,
+        text: &'a str,
+        limit: usize,
     ) -> BoxFuture<'a, SourceResult<Vec<Recipient>>> {
-        // The directory search of Outlook Web is not wired yet: the cache completes alone.
-        Box::pin(async { Ok(Vec::new()) })
+        Box::pin(async move {
+            let people = owa::people::people(&*self.bridge, text, limit).await?;
+            Ok(people.into_iter().map(recipient).collect())
+        })
     }
 }
 

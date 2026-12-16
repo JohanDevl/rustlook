@@ -20,6 +20,7 @@ pub mod body;
 pub mod ews;
 pub mod folders;
 pub mod items;
+pub mod people;
 pub mod search;
 pub mod write;
 

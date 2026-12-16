@@ -19,7 +19,7 @@ pub const SEARCH_PATH: &str = "/searchservice/api/v2/query";
 /// A random id in the shape the service expects for a request, e.g.
 /// `3f2b8c1e-9a4d-4e6f-8b1a-2c3d4e5f6a7b`. It only ties the log lines of one search
 /// together on Microsoft's side.
-fn request_id() -> String {
+pub(crate) fn request_id() -> String {
     let random = || {
         std::collections::hash_map::RandomState::new()
             .build_hasher()
