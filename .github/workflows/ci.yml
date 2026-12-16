@@ -71,10 +71,12 @@ jobs:
       # Starts the real web engine of the runner (Chrome, or WebView2 on Windows) on a local
       # test page: launch, DevTools channel, injected script, calls, hide, show, stop.
       # No Microsoft account is involved.
+      # The binary comes from the Build step: `cargo run -p` would resolve features for one
+      # package and compile half the workspace again.
       - name: Engine check
         if: runner.os != 'Linux'
-        run: cargo run --locked -p rustlook-dev -- engine-check
+        run: target/debug/rustlook-dev engine-check
 
       - name: Engine check (Linux, virtual display)
         if: runner.os == 'Linux'
-        run: xvfb-run -a cargo run --locked -p rustlook-dev -- engine-check
+        run: xvfb-run -a target/debug/rustlook-dev engine-check

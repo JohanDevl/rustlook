@@ -7,7 +7,7 @@ Suivi des jalons, des décisions et des problèmes ouverts. Mis à jour à chaqu
 | Jalon | Contenu | Statut |
 |---|---|---|
 | **M0** | Dépôt, étude de rusty-teams, squelette du workspace, CI | **Terminé** (2026-12-16) : dépôt privé créé, CI verte sur Linux, Windows et macOS |
-| **M1** | Bridge : moteur web, connexion, détection de session, `rustlook-dev whoami` | En cours : moteurs, client CDP, file d'appels et détection de session écrits ; `whoami` attend une première connexion réelle |
+| **M1** | Bridge : moteur web, connexion, détection de session, `rustlook-dev whoami` | En cours : moteurs validés en CI sur les 3 OS (`engine-check` : WebView2 sous Windows, Chrome sous Linux et macOS) ; `whoami` attend une première connexion réelle |
 | **M1.5** | Découverte et documentation des endpoints d'Outlook Web, fixtures anonymisées | À faire |
 | **M2** | Sync des dossiers et des messages vers SQLite | À faire |
 | **M3** | UI de lecture GPUI, au clavier | À faire |
@@ -50,6 +50,8 @@ Suivi des jalons, des décisions et des problèmes ouverts. Mis à jour à chaqu
   - `signin` : ouvre la fenêtre de connexion et attend la session ;
   - `discover` : journalise la forme des appels d'Outlook Web (URL, actions, noms
     d'en-têtes, structure des payloads), sans aucune valeur ni secret ;
+  - `eval` : évalue une expression dans la page connectée et n'affiche que la forme du
+    résultat, pour explorer Outlook Web sans en sortir de valeur ;
   - `whoami` : à écrire après la première connexion réelle.
 - CI GitHub Actions : format, clippy, build, tests et `engine-check`. Matrice Linux, Windows
   et macOS sur `main` et sur les PR, Linux seul sur les autres branches. Build release sur
