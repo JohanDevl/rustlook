@@ -1,0 +1,58 @@
+{
+  "AccountInfo": {
+    "ArchiveStatistics": null,
+    "City": "Paris",
+    "CountryList": [
+      { "LocalizedDisplayName": "France", "Name": "FR" },
+      { "LocalizedDisplayName": "Belgique", "Name": "BE" }
+    ],
+    "CountryOrRegion": "France",
+    "DisplayName": "Ada Lovelace",
+    "ExternalPasswordChangeLink": "https://account.example.com/password/change",
+    "Fax": "",
+    "FirstName": "Ada",
+    "HomePhone": "",
+    "Initials": "",
+    "LastName": "Lovelace",
+    "Mailbox": {
+      "ArchiveQuota": null,
+      "ArchiveWarningQuota": null,
+      "IssueWarningQuota": { "IsUnlimited": false, "Value": 105226698752 },
+      "ProhibitSendQuota": { "IsUnlimited": false, "Value": 106300440576 },
+      "ProhibitSendReceiveQuota": { "IsUnlimited": false, "Value": 107374182400 },
+      "RecoverableItemsQuota": { "IsUnlimited": false, "Value": 32212254720 },
+      "RecoverableItemsWarningQuota": { "IsUnlimited": false, "Value": 21474836480 },
+      "UnifiedStorageQuota": null,
+      "UseDatabaseQuotaDefaults": false
+    },
+    "MobilePhone": "",
+    "Office": "HQ",
+    "PasswordLinkType": "External",
+    "Phone": "",
+    "PostalCode": "75001",
+    "RecoverableItemsFolderSize": null,
+    "StateOrProvince": "",
+    "Statistics": {
+      "DatabaseIssueWarningQuota": { "IsUnlimited": false, "Value": 105226698752 },
+      "DatabaseProhibitSendQuota": { "IsUnlimited": false, "Value": 106300440576 },
+      "DatabaseProhibitSendReceiveQuota": { "IsUnlimited": false, "Value": 107374182400 },
+      "StorageLimitStatus": 0,
+      "TotalItemSize": { "IsUnlimited": false, "Value": 1234567890 }
+    },
+    "StreetAddress": "1 rue de l'Exemple"
+  },
+  "ErrorCode": 0,
+  "ErrorMessage": null,
+  "Header": {
+    "ServerVersionInfo": {
+      "MajorBuildNumber": 9500,
+      "MajorVersion": 15,
+      "MinorBuildNumber": 10,
+      "MinorVersion": 20,
+      "Version": "V2018_01_08"
+    }
+  },
+  "IsUserError": false,
+  "UserPrompt": null,
+  "WasSuccessful": true
+}

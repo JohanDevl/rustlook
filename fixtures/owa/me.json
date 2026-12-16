@@ -1,0 +1,9 @@
+{
+  "@odata.context": "https://outlook.cloud.microsoft/api/beta/$metadata#Me",
+  "@odata.id": "https://outlook.cloud.microsoft/api/beta/Users('00000000-0000-4000-8000-000000000001@00000000-0000-4000-8000-0000000000aa')",
+  "Id": "00000000-0000-4000-8000-000000000001@00000000-0000-4000-8000-0000000000aa",
+  "EmailAddress": "ada.lovelace@example.com",
+  "DisplayName": "Ada Lovelace",
+  "Alias": "ada.lovelace",
+  "MailboxGuid": "00000000-0000-4000-8000-000000000002"
+}

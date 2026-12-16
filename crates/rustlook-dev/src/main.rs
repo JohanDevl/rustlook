@@ -59,8 +59,11 @@ enum Command {
         #[command(flatten)]
         session: SessionArgs,
     },
-    /// Signs in if needed, then prints the name and address of the mailbox owner (M1).
-    Whoami,
+    /// Signs in if needed, then prints the name and address of the mailbox owner.
+    Whoami {
+        #[command(flatten)]
+        session: SessionArgs,
+    },
     /// Opens Outlook Web and logs the shape of its API calls: URLs, actions, header names and
     /// payload structure. Credentials are redacted and values are never written.
     Discover {
@@ -142,7 +145,7 @@ fn main() -> anyhow::Result<()> {
             linger: Duration::from_secs(linger),
         })),
         Command::Signin { session } => runtime.block_on(signin(session)),
-        Command::Whoami => bail!("`whoami` arrives with milestone M1 (bridge)"),
+        Command::Whoami { session } => runtime.block_on(whoami(session)),
         Command::Discover {
             session,
             output,
@@ -182,6 +185,37 @@ fn main() -> anyhow::Result<()> {
             }))
         }
     }
+}
+
+/// The first real call: who does the mailbox belong to?
+async fn whoami(session: SessionArgs) -> anyhow::Result<()> {
+    let mut config = EngineConfig::new(session.profile_dir()?);
+    config.kind = session.engine.into();
+    config.browser_path = session.browser.clone();
+    let options = LiveOptions {
+        expect_session: true,
+        ..LiveOptions::default()
+    };
+    let bridge = LiveBridge::new(engine::create(config), options);
+    let outcome = async {
+        if bridge.start().await? != SessionState::SignedIn {
+            println!("Sign in to Microsoft 365 in the browser window that just opened.");
+            bridge.sign_in(session.sign_in_timeout()).await?;
+        }
+        let mailbox = rustlook_bridge::owa::whoami(&bridge).await?;
+        if mailbox.address.is_empty() {
+            println!(
+                "{} (Outlook Web did not give the address)",
+                mailbox.display_name
+            );
+        } else {
+            println!("{} <{}>", mailbox.display_name, mailbox.address);
+        }
+        anyhow::Ok(())
+    }
+    .await;
+    bridge.shutdown().await?;
+    outcome
 }
 
 async fn signin(session: SessionArgs) -> anyhow::Result<()> {

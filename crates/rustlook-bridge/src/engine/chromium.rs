@@ -19,6 +19,8 @@ use crate::engine::{BoxFuture, Engine, OpenedPage};
 use crate::error::BridgeError;
 
 const PORT_FILE: &str = "DevToolsActivePort";
+/// Held, with a file lock, by the one process that drives the browser of this profile.
+const LOCK_FILE: &str = "rustlook-engine.lock";
 /// How long a fresh browser may take to open its debugging port.
 const START_TIMEOUT: Duration = Duration::from_secs(30);
 const START_POLL: Duration = Duration::from_millis(100);
@@ -115,6 +117,8 @@ impl DevToolsEndpoint {
 }
 
 struct Running {
+    /// Keeps the profile to this process until the engine stops.
+    _lock: std::fs::File,
     /// `None` for a browser a previous run left behind.
     child: Option<Child>,
     endpoint: DevToolsEndpoint,
@@ -166,6 +170,9 @@ impl ChromiumEngine {
                 profile_dir.display()
             ))
         })?;
+        // One process per profile: a second one would take over the browser of the first and
+        // close it on exit. The lock goes away with its process, even after a crash.
+        let lock = lock_profile(profile_dir)?;
         // A crashed run may have left its browser behind. A second browser on the same profile
         // would only hand over to the first and exit, so take the first one over.
         if let Some(endpoint) = DevToolsEndpoint::read(profile_dir)
@@ -176,6 +183,7 @@ impl ChromiumEngine {
                 "took over the browser of a previous run"
             );
             *slot = Some(Running {
+                _lock: lock,
                 child: None,
                 endpoint,
                 browser,
@@ -202,6 +210,7 @@ impl ChromiumEngine {
             "browser started"
         );
         *slot = Some(Running {
+            _lock: lock,
             child: Some(child),
             endpoint,
             browser,
@@ -304,6 +313,29 @@ async fn wait_for_devtools(
             )));
         }
         tokio::time::sleep(START_POLL).await;
+    }
+}
+
+/// Takes the profile for this process, or says that another Rustlook already has it.
+fn lock_profile(profile_dir: &Path) -> Result<std::fs::File, BridgeError> {
+    let path = profile_dir.join(LOCK_FILE);
+    let file = std::fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(&path)
+        .map_err(|error| {
+            BridgeError::NoEngine(format!("cannot open {}: {error}", path.display()))
+        })?;
+    match file.try_lock() {
+        Ok(()) => Ok(file),
+        Err(std::fs::TryLockError::WouldBlock) => Err(BridgeError::NoEngine(
+            "another Rustlook is already using this browser profile; close it first".into(),
+        )),
+        Err(std::fs::TryLockError::Error(error)) => Err(BridgeError::NoEngine(format!(
+            "cannot lock {}: {error}",
+            path.display()
+        ))),
     }
 }
 
@@ -458,6 +490,19 @@ mod tests {
         ] {
             assert_eq!(DevToolsEndpoint::parse(content), None, "{content:?}");
         }
+    }
+
+    #[test]
+    fn a_profile_is_driven_by_one_engine_at_a_time() {
+        let directory = tempfile::tempdir().unwrap();
+        let first = lock_profile(directory.path()).unwrap();
+        let error = lock_profile(directory.path()).unwrap_err();
+        assert!(
+            matches!(&error, BridgeError::NoEngine(text) if text.contains("already using")),
+            "{error}"
+        );
+        drop(first);
+        lock_profile(directory.path()).unwrap();
     }
 
     #[test]

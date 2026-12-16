@@ -16,6 +16,7 @@ pub mod cdp;
 pub mod engine;
 pub mod error;
 pub mod live;
+pub mod owa;
 pub mod page;
 pub mod queue;
 pub mod redact;

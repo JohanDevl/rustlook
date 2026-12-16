@@ -7,8 +7,8 @@ Suivi des jalons, des décisions et des problèmes ouverts. Mis à jour à chaqu
 | Jalon | Contenu | Statut |
 |---|---|---|
 | **M0** | Dépôt, étude de rusty-teams, squelette du workspace, CI | **Terminé** (2026-12-16) : dépôt privé créé, CI verte sur Linux, Windows et macOS |
-| **M1** | Bridge : moteur web, connexion, détection de session, `rustlook-dev whoami` | En cours : moteurs validés en CI sur les 3 OS (`engine-check` : WebView2 sous Windows, Chrome sous Linux et macOS) ; `whoami` **attend une première connexion réelle** |
-| **M1.5** | Découverte et documentation des endpoints d'Outlook Web, fixtures anonymisées | Outil `discover` prêt ; **attend la connexion** |
+| **M1** | Bridge : moteur web, connexion, détection de session, `rustlook-dev whoami` | En cours : moteurs validés en CI sur les 3 OS ; première connexion faite ; emprunt de session dans la page écrit et prouvé sur page locale ; `whoami` écrit, **à lancer sur la vraie session** (accord de l'utilisateur attendu) |
+| **M1.5** | Découverte et documentation des endpoints d'Outlook Web, fixtures anonymisées | Première capture analysée (démarrage, dossiers, notifications) ; les appels de courrier passent par un web worker : **seconde capture à faire** avec l'outil corrigé |
 | **M2** | Sync des dossiers et des messages vers SQLite | Avancé sans attendre : schéma, moteur de sync et actions testés sur une boîte en mémoire ; reste à brancher Outlook Web et l'essai réel |
 | **M3** | UI de lecture GPUI, au clavier | Rendu HTML (cœur) fait et testé ; interface à faire |
 | **M4** | Recherche locale (FTS5) et serveur | Recherche locale avec opérateurs faite et testée ; reste l'interface et la recherche serveur |
@@ -18,9 +18,10 @@ Suivi des jalons, des décisions et des problèmes ouverts. Mis à jour à chaqu
 | M8 | Serveur MCP (bonus) | À faire |
 | M9 | Packaging et finitions (bonus) | À faire |
 
-M1 est bloqué tant que personne ne s'est connecté dans la fenêtre de Rustlook. En attendant,
-le travail porte sur tout ce qui ne dépend pas d'Outlook Web. Rien de ce travail d'avance
-n'a touché une vraie boîte.
+La suite de M1 et M1.5 demande deux choses à l'utilisateur : son accord pour des appels en
+lecture seule sur sa boîte, et une seconde capture. En attendant, le travail porte sur tout
+ce qui ne dépend pas d'Outlook Web. Aucun appel n'a été fait sur la vraie boîte par
+Rustlook lui-même : seule la capture passive de l'utilisateur a eu lieu.
 
 ## Ce qui existe
 
@@ -107,9 +108,13 @@ travail locales, non versionnées.
    Testé sur macOS : la page reste réactive avec les options anti-throttling. Le hors écran
    ne marche pas (macOS ramène la fenêtre sur un écran) et le headless est exclu pour la
    connexion. Sous Windows, la fenêtre hôte de WebView2 est simplement masquée.
-9. **Détection de session provisoire** : sans sonde, un document resté 8 secondes sur
-   Outlook Web compte comme connecté (Outlook Web charge d'abord, puis redirige vers la
-   connexion au bout d'une seconde). À remplacer par un vrai appel dès qu'il est connu.
+9. **Emprunt de session dans la page.** Outlook Web authentifie ses appels par un en-tête
+   `Authorization` (jeton MSAL), sans cookie « canary ». Le script injecté observe les
+   appels que la page fait elle-même à `/owa/service.svc`, garde huit en-têtes de session
+   dans une fermeture, et les repose sur les appels de Rustlook marqués `with_session`,
+   uniquement vers l'origine de la page. Rien n'est renvoyé à Rust, ni loggé, ni stocké.
+   Une page compte comme connectée dès qu'elle a fait un tel appel. Le moteur démarre sur
+   une page vide pour que le script soit en place avant Outlook Web.
 10. **Le journal de découverte ne contient que des formes** : noms de clés et types. Les
     valeurs ne touchent jamais le disque, sauf quelques constantes de protocole (`__type`,
     `Action`, `BaseShape`…).
@@ -125,14 +130,22 @@ travail locales, non versionnées.
     Pas de sync tant que des actions attendent.
 14. **Cœur indépendant d'Outlook Web** : `rustlook-core` ne connaît que le trait
     `MailSource`. Une boîte en mémoire (`DemoSource`) sert aux tests et au mode démo.
+15. **Un seul processus par profil de navigateur**, garanti par un verrou de fichier dans
+    le profil : un second Rustlook prendrait la main sur le navigateur du premier et le
+    fermerait en sortant. Le verrou tombe avec son processus, même après un crash.
 
 ## Problèmes ouverts
 
-- **Outlook Web s'authentifie par jetons MSAL**, pas par cookies seuls : la page de démarrage
-  charge MSAL puis redirige vers `login.microsoftonline.com`. Il faudra donc que le script
-  injecté obtienne les bons en-têtes *dans la page*, sans jamais renvoyer de jeton à Rust.
-  Pistes : réutiliser les en-têtes des appels que la page fait elle-même, ou demander le
-  jeton à MSAL depuis la page. À trancher sur une session réelle.
+- **Les appels de courrier d'Outlook Web passent par un web worker.** La première capture
+  (page seule) montre le démarrage, les dossiers et les notifications, mais ni la liste des
+  messages, ni la lecture, ni l'envoi. `discover` suit maintenant les workers ; il faut
+  refaire une capture.
+- **Adresse de messagerie pour `whoami`.** `GetAccountInformation` (observé) donne le nom
+  mais pas l'adresse. `whoami` essaie d'abord `GET /api/beta/me` (API REST de la même
+  origine, non observé) ; à vérifier sur la session réelle.
+- **Charge utile de `service.svc`.** Outlook Web la met le plus souvent dans l'en-tête
+  `X-OWA-UrlPostData` ; Rustlook l'envoie dans le corps, comme Outlook Web le fait pour les
+  grosses requêtes. À vérifier.
 - **Outlook Web redirige vers `outlook.cloud.microsoft`.** Les trois hôtes
   (`outlook.office.com`, `outlook.office365.com`, `outlook.cloud.microsoft`) sont acceptés et
   les appels utilisent des chemins relatifs à l'origine de la page.
@@ -147,14 +160,13 @@ travail locales, non versionnées.
 
 ## Prochaine étape
 
-Dès que la connexion est faite (action de l'utilisateur) :
+Avec l'accord de l'utilisateur pour la lecture seule :
 
-1. `rustlook-dev discover` pour voir comment Outlook Web authentifie ses appels et quel
-   appel donne le nom et l'adresse ; écrire `owa::whoami`, la sonde de session et
-   `rustlook-dev whoami` ; vérifier sur Windows et Linux.
-2. M1.5 : documenter les endpoints (dossiers, liste, lecture, recherche, brouillon, envoi,
-   déplacement, marquage), écrire les fixtures anonymisées, puis l'implémentation de
-   `MailSource` qui passe par le bridge.
+1. Lancer `rustlook-dev whoami` sur la session réelle ; ajuster l'appel si besoin ; le
+   vérifier ensuite sur Windows et Linux. M1 est alors terminé.
+2. Seconde capture `rustlook-dev discover` (workers suivis) : liste, lecture, recherche,
+   brouillon, envoi, déplacement, marquage. Compléter la documentation et les fixtures,
+   puis écrire l'implémentation de `MailSource` qui passe par le bridge (M1.5, M2).
 
 Sans attendre :
 

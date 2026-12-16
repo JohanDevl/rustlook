@@ -9,6 +9,16 @@ Rules for every file in this folder:
 - No credentials of any kind: no tokens, cookies or `Authorization` values.
 - Addresses use reserved domains such as `example.com`.
 
+## `owa/`
+
+Answers of Outlook Web, rebuilt by hand from their shape (key names and value types): no
+value comes from a real mailbox.
+
+| Fixture | Call |
+|---|---|
+| `me.json` | `GET /api/beta/me` |
+| `get-account-information.json` | `POST /owa/service.svc?action=GetAccountInformation` |
+
 ## `html/`
 
 Sample mail bodies for the rendering regression tests of `rustlook-core`
