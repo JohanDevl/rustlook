@@ -5,7 +5,7 @@
 
 use std::sync::Arc;
 
-use gpui_kit::component::{Theme, ThemeMode};
+use gpui_kit::component::TitleBar;
 use gpui_kit::{
     App, AppContext as _, Bounds, TaskExt as _, TitlebarOptions, WindowBounds, WindowOptions, px,
     size,
@@ -28,6 +28,7 @@ pub mod keymap;
 pub mod palette;
 pub mod pictures;
 pub mod state;
+pub mod theme;
 pub mod workspace;
 
 use state::AppState;
@@ -64,24 +65,16 @@ impl Arguments {
 }
 
 fn window_options(cx: &App) -> WindowOptions {
-    let bounds = Bounds::centered(None, size(px(1280.0), px(820.0)), cx);
+    let bounds = Bounds::centered(None, size(px(1360.0), px(860.0)), cx);
     WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(bounds)),
-        window_min_size: Some(size(px(760.0), px(480.0))),
+        window_min_size: Some(size(px(900.0), px(520.0))),
+        // The blue bar at the top is the title bar: the window draws its own.
         titlebar: Some(TitlebarOptions {
             title: Some(APP_NAME.into()),
-            ..TitlebarOptions::default()
+            ..TitleBar::title_bar_options()
         }),
         ..WindowOptions::default()
-    }
-}
-
-fn apply_theme(theme: config::Theme, font_size: f32, cx: &mut App) {
-    Theme::global_mut(cx).font_size = px(font_size);
-    match theme {
-        config::Theme::System => Theme::sync_system_appearance(None, cx),
-        config::Theme::Dark => Theme::change(ThemeMode::Dark, None, cx),
-        config::Theme::Light => Theme::change(ThemeMode::Light, None, cx),
     }
 }
 
@@ -189,7 +182,7 @@ pub fn run() {
         .with_http_client(Arc::new(pictures::PictureClient::new()))
         .run(move |cx| {
             gpui_kit::init(cx);
-            apply_theme(config.general.theme, config.general.font_size, cx);
+            theme::apply(config.general.theme, config.general.font_size, cx);
             for problem in keymap::init(cx, &config.keys) {
                 tracing::warn!(%problem, "key binding ignored");
             }

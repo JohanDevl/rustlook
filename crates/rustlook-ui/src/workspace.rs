@@ -3,7 +3,10 @@
 use std::collections::HashMap;
 use std::ops::Range;
 
+use gpui_kit::base::Disableable as _;
 use gpui_kit::base::actions::Confirm;
+use gpui_kit::component::TitleBar;
+use gpui_kit::component::avatar::Avatar;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::label::Label;
 use gpui_kit::component::list::{List, ListDelegate, ListEvent, ListItem, ListState};
@@ -37,7 +40,7 @@ use crate::keymap::{self, *};
 use crate::palette::{self, Entry, Mode};
 use crate::state::{Activity, AppState, Body, Opened, ServerSearch, StateEvent};
 
-const ROW_HEIGHT: f32 = 66.;
+const ROW_HEIGHT: f32 = 68.;
 
 /// One line of the message list, ready to draw.
 #[derive(Clone)]
@@ -208,104 +211,138 @@ impl ListDelegate for MessageListDelegate {
             FontWeight::NORMAL
         };
         let mark = cx.theme().warning.opacity(0.35);
+        let accent = cx.theme().link;
+        // What stands in the first column of an Outlook list: who the mail is from.
+        let avatar_name = row
+            .sender
+            .trim_start_matches(|c: char| !c.is_alphanumeric());
         Some(
             ListItem::new(("message", row.id as u64))
                 .selected(selected)
                 .h(px(ROW_HEIGHT))
-                .px_3()
-                .py_1p5()
+                .p_0()
                 .child(
-                    v_flex()
-                        .w_full()
-                        .overflow_hidden()
-                        .gap_0p5()
+                    h_flex()
+                        .size_full()
+                        .items_start()
+                        // The selected mail is plainly blue, as in Outlook.
+                        .when(selected, |line| line.bg(cx.theme().list_active))
+                        // Unread mail has a blue edge, as in Outlook.
                         .child(
-                            h_flex()
-                                .w_full()
-                                .gap_2()
-                                .child(
-                                    div()
-                                        .w(px(8.))
-                                        .h(px(8.))
-                                        .flex_none()
-                                        .rounded_full()
-                                        .when(row.unread, |dot| dot.bg(cx.theme().primary)),
-                                )
-                                .child(
-                                    div()
-                                        .flex_1()
-                                        .overflow_hidden()
-                                        .whitespace_nowrap()
-                                        .text_ellipsis()
-                                        .text_sm()
-                                        .font_weight(weight)
-                                        .child(marked(row.sender, &row.sender_marks, mark)),
-                                )
-                                .when(row.count > 1, |line| {
-                                    line.child(
-                                        div()
-                                            .flex_none()
-                                            .px_1()
-                                            .rounded_sm()
-                                            .bg(cx.theme().muted)
-                                            .text_xs()
-                                            .text_color(muted)
-                                            .child(row.count.to_string()),
-                                    )
-                                })
-                                .when(row.has_attachments, |line| {
-                                    line.child(
-                                        Icon::new(gpui_kit::assets::IconName::Paperclip).xsmall(),
-                                    )
-                                })
-                                .when(row.flagged, |line| {
-                                    line.child(
-                                        Icon::new(gpui_kit::assets::IconName::Flag)
-                                            .xsmall()
-                                            .text_color(cx.theme().danger),
-                                    )
-                                })
-                                .child(
-                                    div()
-                                        .flex_none()
-                                        .text_xs()
-                                        .text_color(muted)
-                                        .child(row.date),
-                                ),
-                        )
-                        .child(
-                            h_flex()
-                                .pl_4()
-                                .gap_1()
-                                .when(row.draft, |line| {
-                                    line.child(
-                                        div()
-                                            .flex_none()
-                                            .text_sm()
-                                            .text_color(cx.theme().danger)
-                                            .child(format!("[{}]", t(Text::Draft))),
-                                    )
-                                })
-                                .child(
-                                    div()
-                                        .flex_1()
-                                        .overflow_hidden()
-                                        .whitespace_nowrap()
-                                        .text_ellipsis()
-                                        .text_sm()
-                                        .font_weight(weight)
-                                        .child(marked(row.subject, &row.subject_marks, mark)),
-                                ),
+                            div()
+                                .flex_none()
+                                .w(px(3.))
+                                .h_full()
+                                .when(row.unread, |edge| edge.bg(accent)),
                         )
                         .child(
                             div()
-                                .pl_4()
+                                .flex_none()
+                                .pl_2()
+                                .pr_2()
+                                .pt_2()
+                                .child(Avatar::new().name(avatar_name.to_owned()).small()),
+                        )
+                        .child(
+                            v_flex()
+                                .flex_1()
                                 .overflow_hidden()
-                                .whitespace_nowrap()
-                                .text_ellipsis()
-                                .text_xs()
-                                .text_color(muted)
-                                .child(marked(row.preview, &row.preview_marks, mark)),
+                                .pr_3()
+                                .pt_1p5()
+                                .gap_0p5()
+                                .child(
+                                    h_flex()
+                                        .w_full()
+                                        .gap_2()
+                                        .child(
+                                            div()
+                                                .flex_1()
+                                                .overflow_hidden()
+                                                .whitespace_nowrap()
+                                                .text_ellipsis()
+                                                .text_sm()
+                                                .font_weight(weight)
+                                                .child(marked(row.sender, &row.sender_marks, mark)),
+                                        )
+                                        .when(row.count > 1, |line| {
+                                            line.child(
+                                                div()
+                                                    .flex_none()
+                                                    .px_1()
+                                                    .rounded_sm()
+                                                    .bg(cx.theme().muted)
+                                                    .text_xs()
+                                                    .text_color(muted)
+                                                    .child(row.count.to_string()),
+                                            )
+                                        })
+                                        .when(row.has_attachments, |line| {
+                                            line.child(
+                                                Icon::new(gpui_kit::assets::IconName::Paperclip)
+                                                    .xsmall()
+                                                    .text_color(muted),
+                                            )
+                                        })
+                                        .when(row.flagged, |line| {
+                                            line.child(
+                                                Icon::new(gpui_kit::assets::IconName::Flag)
+                                                    .xsmall()
+                                                    .text_color(cx.theme().danger),
+                                            )
+                                        }),
+                                )
+                                .child(
+                                    h_flex()
+                                        .w_full()
+                                        .gap_2()
+                                        .when(row.draft, |line| {
+                                            line.child(
+                                                div()
+                                                    .flex_none()
+                                                    .text_sm()
+                                                    .text_color(cx.theme().danger)
+                                                    .child(format!("[{}]", t(Text::Draft))),
+                                            )
+                                        })
+                                        .child(
+                                            div()
+                                                .flex_1()
+                                                .overflow_hidden()
+                                                .whitespace_nowrap()
+                                                .text_ellipsis()
+                                                .text_sm()
+                                                .when(row.unread, |subject| {
+                                                    subject
+                                                        .font_weight(FontWeight::SEMIBOLD)
+                                                        .text_color(accent)
+                                                })
+                                                .child(marked(
+                                                    row.subject,
+                                                    &row.subject_marks,
+                                                    mark,
+                                                )),
+                                        )
+                                        .child(
+                                            div()
+                                                .flex_none()
+                                                .text_xs()
+                                                .when(row.unread, |date| {
+                                                    date.font_weight(FontWeight::SEMIBOLD)
+                                                        .text_color(accent)
+                                                })
+                                                .when(!row.unread, |date| date.text_color(muted))
+                                                .child(row.date),
+                                        ),
+                                )
+                                .child(
+                                    div()
+                                        .overflow_hidden()
+                                        .whitespace_nowrap()
+                                        .text_ellipsis()
+                                        .text_xs()
+                                        .text_color(muted)
+                                        .child(marked(row.preview, &row.preview_marks, mark)),
+                                ),
                         ),
                 ),
         )
@@ -424,7 +461,7 @@ impl Workspace {
         };
         let list = cx.new(|cx| ListState::new(delegate, window, cx));
         let search_input =
-            cx.new(|cx| InputState::new(window, cx).placeholder(t(Text::SearchMail)));
+            cx.new(|cx| InputState::new(window, cx).placeholder(t(Text::SearchPlaceholder)));
         let subscriptions = vec![
             cx.observe(&state, |_, _, cx| cx.notify()),
             cx.subscribe_in(&state, window, Self::on_state_event),
@@ -561,9 +598,11 @@ impl Workspace {
         match event {
             InputEvent::Change => {
                 let text = input.read(cx).value().to_string();
+                self.search_open = !text.trim().is_empty();
                 self.state
                     .update(cx, |state, cx| state.set_search(&text, cx));
             }
+            InputEvent::Focus => self.search_open = true,
             InputEvent::PressEnter { .. } => {
                 self.focus_list(window, cx);
                 self.state.update(cx, |state, cx| {
@@ -1000,11 +1039,198 @@ impl Workspace {
                             div()
                                 .flex_none()
                                 .text_xs()
-                                .text_color(cx.theme().primary)
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(cx.theme().link)
                                 .child(folder.unread_count.to_string()),
                         )
                     })
             }))
+    }
+
+    /// The blue bar at the top of the window: the name of the app, the search, the account.
+    fn render_title_bar(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let state = self.state.read(cx);
+        let owner = state
+            .account
+            .as_ref()
+            .map(|account| account.display_name.clone());
+        let on_bar = gpui_kit::white();
+        TitleBar::new()
+            .bg(cx.theme().title_bar)
+            .border_color(cx.theme().title_bar_border)
+            .child(
+                h_flex()
+                    .w_full()
+                    .h_full()
+                    .gap_3()
+                    .pr_3()
+                    .child(
+                        div()
+                            .flex_none()
+                            .w(px(150.))
+                            .text_sm()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(on_bar)
+                            .child(rustlook_core::APP_NAME),
+                    )
+                    .child(
+                        h_flex().flex_1().justify_center().child(
+                            div()
+                                .w(px(560.))
+                                .rounded(cx.theme().radius)
+                                .bg(cx.theme().background)
+                                .child(
+                                    Input::new(&self.search_input)
+                                        .xsmall()
+                                        .appearance(false)
+                                        .cleanable(true)
+                                        .prefix(
+                                            Icon::new(gpui_kit::assets::IconName::Search)
+                                                .xsmall()
+                                                .text_color(cx.theme().link),
+                                        ),
+                                ),
+                        ),
+                    )
+                    .child(
+                        h_flex()
+                            .flex_none()
+                            .w(px(150.))
+                            .justify_end()
+                            .when_some(owner, |slot, owner| {
+                                slot.child(Avatar::new().name(owner).xsmall())
+                            }),
+                    ),
+            )
+    }
+
+    /// The bar of the commands used most, as in Outlook: one click away, and each says its
+    /// key in its tooltip.
+    fn render_commands(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        use gpui_kit::assets::IconName;
+        let state = self.state.read(cx);
+        let selected = state.selected.is_some();
+        let opened = state.opened.is_some();
+        let composing = self.compose.is_some();
+        let button = |id: &'static str,
+                      icon: IconName,
+                      label: Text,
+                      command: &'static str,
+                      enabled: bool,
+                      cx: &mut Context<Self>| {
+            Button::new(id)
+                .ghost()
+                .small()
+                .icon(Icon::new(icon).text_color(cx.theme().link))
+                .label(t(label))
+                .disabled(!enabled)
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    this.perform(command, window, cx);
+                }))
+        };
+        let separator = |cx: &mut Context<Self>| {
+            div()
+                .flex_none()
+                .w(px(1.))
+                .h(px(20.))
+                .mx_1()
+                .bg(cx.theme().border)
+        };
+        h_flex()
+            .flex_none()
+            .h(px(44.))
+            .px_3()
+            .gap_1()
+            .border_b_1()
+            .border_color(cx.theme().border)
+            .bg(cx.theme().background)
+            .child(
+                Button::new("new-mail")
+                    .primary()
+                    .small()
+                    .icon(Icon::new(IconName::SquarePen))
+                    .label(t(Text::NewMail))
+                    .disabled(composing)
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.perform("compose", window, cx);
+                    })),
+            )
+            .child(separator(cx))
+            .child(button(
+                "cmd-delete",
+                IconName::Trash,
+                Text::Delete,
+                "delete",
+                selected,
+                cx,
+            ))
+            .child(button(
+                "cmd-archive",
+                IconName::Archive,
+                Text::ArchiveShort,
+                "archive",
+                selected,
+                cx,
+            ))
+            .child(button(
+                "cmd-move",
+                IconName::FolderInput,
+                Text::MoveTo,
+                "move",
+                selected,
+                cx,
+            ))
+            .child(separator(cx))
+            .child(button(
+                "cmd-reply",
+                IconName::Reply,
+                Text::Reply,
+                "reply",
+                opened,
+                cx,
+            ))
+            .child(button(
+                "cmd-reply-all",
+                IconName::ReplyAll,
+                Text::ReplyAll,
+                "reply_all",
+                opened,
+                cx,
+            ))
+            .child(button(
+                "cmd-forward",
+                IconName::Forward,
+                Text::Forward,
+                "forward",
+                opened,
+                cx,
+            ))
+            .child(separator(cx))
+            .child(button(
+                "cmd-read",
+                IconName::MailOpen,
+                Text::ReadUnread,
+                "toggle_read",
+                selected,
+                cx,
+            ))
+            .child(button(
+                "cmd-flag",
+                IconName::Flag,
+                Text::Flag,
+                "toggle_flag",
+                selected,
+                cx,
+            ))
+            .child(div().flex_1())
+            .child(button(
+                "cmd-sync",
+                IconName::RefreshCw,
+                Text::Sync,
+                "refresh",
+                true,
+                cx,
+            ))
     }
 
     fn render_list(&self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -1027,53 +1253,33 @@ impl Workspace {
             (None, Some(folder)) => folder_name(folder),
             (None, None) => "".into(),
         };
+        let searching = state.search.is_some();
         v_flex()
             .size_full()
+            .bg(cx.theme().background)
             .child(
                 h_flex()
                     .flex_none()
-                    .h(px(40.))
-                    .px_3()
+                    .h(px(44.))
+                    .px_4()
                     .gap_2()
                     .border_b_1()
                     .border_color(cx.theme().border)
-                    .when(self.search_open, |bar| {
-                        bar.child(
-                            Input::new(&self.search_input)
-                                .small()
-                                .cleanable(true)
-                                .prefix(Icon::new(gpui_kit::assets::IconName::Search).small()),
-                        )
-                    })
-                    .when(!self.search_open, |bar| {
-                        bar.child(
-                            div()
-                                .flex_1()
-                                .text_sm()
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .child(title.clone()),
-                        )
-                        .child(
-                            Button::new("search")
-                                .ghost()
-                                .small()
-                                .icon(Icon::new(gpui_kit::assets::IconName::Search))
-                                .on_click(cx.listener(|this, _, window, cx| {
-                                    this.open_search(window, cx);
-                                })),
-                        )
-                    }),
+                    .child(
+                        div()
+                            .flex_1()
+                            .overflow_hidden()
+                            .whitespace_nowrap()
+                            .text_ellipsis()
+                            .when(!searching, |title| {
+                                title.text_base().font_weight(FontWeight::SEMIBOLD)
+                            })
+                            .when(searching, |title| {
+                                title.text_sm().text_color(cx.theme().muted_foreground)
+                            })
+                            .child(title),
+                    ),
             )
-            .when(self.search_open && state.search.is_some(), |list| {
-                list.child(
-                    div()
-                        .px_3()
-                        .py_1()
-                        .text_xs()
-                        .text_color(cx.theme().muted_foreground)
-                        .child(title),
-                )
-            })
             .child(
                 div()
                     .flex_1()
@@ -1173,123 +1379,51 @@ impl Workspace {
                 })
                 .collect()
         };
+        use gpui_kit::assets::IconName;
+        let action = |id: &'static str,
+                      icon: IconName,
+                      tip: Text,
+                      command: &'static str,
+                      cx: &mut Context<Self>| {
+            Button::new(id)
+                .ghost()
+                .small()
+                .icon(Icon::new(icon))
+                .tooltip(t(tip))
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    this.perform(command, window, cx);
+                }))
+        };
+        let sender_name = message.sender.label().to_owned();
+        let files: Vec<_> = opened
+            .attachments
+            .iter()
+            .filter(|file| !file.is_inline)
+            .cloned()
+            .collect();
         v_flex()
             .size_full()
+            .bg(cx.theme().muted)
+            // The subject stands above the message, as the title of the pane.
             .child(
-                v_flex()
+                div()
                     .flex_none()
-                    .p_4()
-                    .gap_1()
-                    .border_b_1()
-                    .border_color(cx.theme().border)
-                    .child(
-                        div()
-                            .text_lg()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .child(subject),
-                    )
-                    .child(
-                        h_flex()
-                            .gap_2()
-                            .child(
-                                div()
-                                    .text_sm()
-                                    .font_weight(FontWeight::MEDIUM)
-                                    .child(message.sender.label().to_owned()),
-                            )
-                            .child(
-                                div()
-                                    .text_xs()
-                                    .text_color(muted)
-                                    .child(message.sender.address.clone()),
-                            )
-                            .child(div().flex_1())
-                            .child(div().text_xs().text_color(muted).child(dates::long(
-                                message.received_at,
-                                &zone,
-                                language(),
-                            )))
-                            .child(
-                                Button::new("open-in-outlook")
-                                    .ghost()
-                                    .xsmall()
-                                    .icon(Icon::new(gpui_kit::assets::IconName::ExternalLink))
-                                    .tooltip(t(Text::OpenInOutlook))
-                                    .on_click(cx.listener(|this, _, window, cx| {
-                                        this.perform("open_in_outlook", window, cx);
-                                    })),
-                            ),
-                    )
-                    .when(!message.to.is_empty(), |header| {
-                        header.child(div().text_xs().text_color(muted).child(format!(
-                            "{} : {}",
-                            t(Text::To),
-                            people(&message.to)
-                        )))
-                    })
-                    .when(!message.cc.is_empty(), |header| {
-                        header.child(div().text_xs().text_color(muted).child(format!(
-                            "{} : {}",
-                            t(Text::Cc),
-                            people(&message.cc)
-                        )))
-                    })
-                    .when(
-                        opened.attachments.iter().any(|file| !file.is_inline),
-                        |header| {
-                            header.child(
-                                h_flex().pt_1().gap_2().flex_wrap().children(
-                                    opened
-                                        .attachments
-                                        .iter()
-                                        .filter(|file| !file.is_inline)
-                                        .map(|file| {
-                                            let id = file.id;
-                                            h_flex()
-                                                .id(("attachment", id as u64))
-                                                .gap_1()
-                                                .px_2()
-                                                .py_0p5()
-                                                .rounded(cx.theme().radius)
-                                                .border_1()
-                                                .border_color(cx.theme().border)
-                                                .text_xs()
-                                                .cursor_pointer()
-                                                .hover(|chip| chip.bg(cx.theme().accent))
-                                                .on_click(cx.listener(
-                                                    move |this, _, window, cx| {
-                                                        this.open_attachment(id, window, cx);
-                                                    },
-                                                ))
-                                                .child(
-                                                    Icon::new(
-                                                        gpui_kit::assets::IconName::Paperclip,
-                                                    )
-                                                    .xsmall(),
-                                                )
-                                                .child(file.name.clone())
-                                                .child(
-                                                    div()
-                                                        .text_color(muted)
-                                                        .child(format_size(file.size)),
-                                                )
-                                        }),
-                                ),
-                            )
-                        },
-                    ),
+                    .px_5()
+                    .pt_4()
+                    .pb_3()
+                    .text_xl()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(subject),
             )
             .when(thread.len() > 1, |reader| {
                 reader.child(
                     h_flex()
                         .id("conversation")
                         .flex_none()
-                        .px_4()
-                        .py_1()
+                        .px_5()
+                        .pb_2()
                         .gap_2()
                         .overflow_x_scroll()
-                        .border_b_1()
-                        .border_color(cx.theme().border)
                         .text_xs()
                         .child(div().flex_none().text_color(muted).child(format!(
                             "{} {}",
@@ -1304,8 +1438,14 @@ impl Workspace {
                                 .px_2()
                                 .py_0p5()
                                 .rounded(cx.theme().radius)
+                                .border_1()
+                                .border_color(cx.theme().border)
+                                .bg(cx.theme().background)
                                 .cursor_pointer()
-                                .when(*current, |chip| chip.bg(cx.theme().accent))
+                                .when(*current, |chip| {
+                                    chip.border_color(cx.theme().link)
+                                        .text_color(cx.theme().link)
+                                })
                                 .hover(|chip| chip.bg(cx.theme().accent))
                                 .child(label.clone())
                                 .on_click(cx.listener(move |this, _, _, cx| {
@@ -1315,46 +1455,218 @@ impl Workspace {
                         })),
                 )
             })
-            .when(blocked > 0, |reader| {
-                reader.child(
-                    h_flex()
-                        .flex_none()
-                        .px_4()
-                        .py_1()
-                        .gap_3()
-                        .bg(cx.theme().muted)
-                        .text_xs()
-                        .child(div().flex_1().child(t(Text::RemoteImagesBlocked)))
-                        .child(
-                            Button::new("show-images")
-                                .xsmall()
-                                .label(t(Text::ShowImages))
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    this.state.update(cx, |state, cx| state.show_images(cx));
+            // The message itself is a card, as in Outlook.
+            .child(
+                v_flex()
+                    .flex_1()
+                    .overflow_hidden()
+                    .mx_4()
+                    .mb_4()
+                    .rounded(cx.theme().radius)
+                    .border_1()
+                    .border_color(cx.theme().border)
+                    .bg(cx.theme().background)
+                    .child(
+                        h_flex()
+                            .flex_none()
+                            .items_start()
+                            .gap_3()
+                            .p_4()
+                            .child(
+                                div()
+                                    .flex_none()
+                                    .child(Avatar::new().name(sender_name.clone())),
+                            )
+                            .child(
+                                v_flex()
+                                    .flex_1()
+                                    .overflow_hidden()
+                                    .gap_0p5()
+                                    .child(
+                                        h_flex()
+                                            .gap_2()
+                                            .child(
+                                                div()
+                                                    .text_sm()
+                                                    .font_weight(FontWeight::SEMIBOLD)
+                                                    .child(sender_name),
+                                            )
+                                            .child(
+                                                div()
+                                                    .text_xs()
+                                                    .text_color(muted)
+                                                    .child(message.sender.address.clone()),
+                                            ),
+                                    )
+                                    .when(!message.to.is_empty(), |header| {
+                                        header.child(
+                                            div()
+                                                .overflow_hidden()
+                                                .whitespace_nowrap()
+                                                .text_ellipsis()
+                                                .text_xs()
+                                                .text_color(muted)
+                                                .child(format!(
+                                                    "{} : {}",
+                                                    t(Text::To),
+                                                    people(&message.to)
+                                                )),
+                                        )
+                                    })
+                                    .when(!message.cc.is_empty(), |header| {
+                                        header.child(
+                                            div()
+                                                .overflow_hidden()
+                                                .whitespace_nowrap()
+                                                .text_ellipsis()
+                                                .text_xs()
+                                                .text_color(muted)
+                                                .child(format!(
+                                                    "{} : {}",
+                                                    t(Text::Cc),
+                                                    people(&message.cc)
+                                                )),
+                                        )
+                                    }),
+                            )
+                            .child(
+                                v_flex()
+                                    .flex_none()
+                                    .items_end()
+                                    .gap_1()
+                                    .child(
+                                        h_flex()
+                                            .gap_0p5()
+                                            .child(action(
+                                                "read-reply",
+                                                IconName::Reply,
+                                                Text::Reply,
+                                                "reply",
+                                                cx,
+                                            ))
+                                            .child(action(
+                                                "read-reply-all",
+                                                IconName::ReplyAll,
+                                                Text::ReplyAll,
+                                                "reply_all",
+                                                cx,
+                                            ))
+                                            .child(action(
+                                                "read-forward",
+                                                IconName::Forward,
+                                                Text::Forward,
+                                                "forward",
+                                                cx,
+                                            ))
+                                            .child(action(
+                                                "open-in-outlook",
+                                                IconName::ExternalLink,
+                                                Text::OpenInOutlook,
+                                                "open_in_outlook",
+                                                cx,
+                                            )),
+                                    )
+                                    .child(div().text_xs().text_color(muted).child(dates::long(
+                                        message.received_at,
+                                        &zone,
+                                        language(),
+                                    ))),
+                            ),
+                    )
+                    .when(!files.is_empty(), |card| {
+                        card.child(
+                            h_flex()
+                                .flex_none()
+                                .px_4()
+                                .pb_3()
+                                .gap_2()
+                                .flex_wrap()
+                                .children(files.iter().map(|file| {
+                                    let id = file.id;
+                                    h_flex()
+                                        .id(("attachment", id as u64))
+                                        .gap_2()
+                                        .px_3()
+                                        .py_1p5()
+                                        .rounded(cx.theme().radius)
+                                        .border_1()
+                                        .border_color(cx.theme().border)
+                                        .bg(cx.theme().muted)
+                                        .text_xs()
+                                        .cursor_pointer()
+                                        .hover(|chip| chip.bg(cx.theme().accent))
+                                        .on_click(cx.listener(move |this, _, window, cx| {
+                                            this.open_attachment(id, window, cx);
+                                        }))
+                                        .child(
+                                            Icon::new(IconName::Paperclip)
+                                                .small()
+                                                .text_color(cx.theme().link),
+                                        )
+                                        .child(
+                                            v_flex()
+                                                .child(
+                                                    div()
+                                                        .font_weight(FontWeight::MEDIUM)
+                                                        .child(file.name.clone()),
+                                                )
+                                                .child(
+                                                    div()
+                                                        .text_color(muted)
+                                                        .child(format_size(file.size)),
+                                                ),
+                                        )
                                 })),
                         )
-                        .child(
-                            Button::new("trust-sender")
-                                .ghost()
-                                .xsmall()
-                                .label(t(Text::AlwaysShowFrom))
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    this.state.update(cx, |state, cx| state.trust_sender(cx));
-                                })),
-                        ),
-                )
-            })
-            .child(
-                div()
-                    .id("reader")
-                    .key_context(keymap::READER_CONTEXT)
-                    .track_focus(&self.reader_focus)
-                    .track_scroll(&self.reader_scroll)
-                    .flex_1()
-                    .overflow_y_scroll()
-                    .px_4()
-                    .py_3()
-                    .child(body),
+                    })
+                    .when(blocked > 0, |card| {
+                        card.child(
+                            h_flex()
+                                .flex_none()
+                                .mx_4()
+                                .mb_2()
+                                .px_3()
+                                .py_1()
+                                .gap_3()
+                                .rounded(cx.theme().radius)
+                                .bg(cx.theme().muted)
+                                .text_xs()
+                                .child(div().flex_1().child(t(Text::RemoteImagesBlocked)))
+                                .child(
+                                    Button::new("show-images")
+                                        .xsmall()
+                                        .label(t(Text::ShowImages))
+                                        .on_click(cx.listener(|this, _, _, cx| {
+                                            this.state
+                                                .update(cx, |state, cx| state.show_images(cx));
+                                        })),
+                                )
+                                .child(
+                                    Button::new("trust-sender")
+                                        .ghost()
+                                        .xsmall()
+                                        .label(t(Text::AlwaysShowFrom))
+                                        .on_click(cx.listener(|this, _, _, cx| {
+                                            this.state
+                                                .update(cx, |state, cx| state.trust_sender(cx));
+                                        })),
+                                ),
+                        )
+                    })
+                    .child(
+                        div()
+                            .id("reader")
+                            .key_context(keymap::READER_CONTEXT)
+                            .track_focus(&self.reader_focus)
+                            .track_scroll(&self.reader_scroll)
+                            .flex_1()
+                            .overflow_y_scroll()
+                            .border_t_1()
+                            .border_color(cx.theme().border)
+                            .px_5()
+                            .py_4()
+                            .child(body),
+                    ),
             )
     }
 
@@ -1610,7 +1922,7 @@ impl Render for Workspace {
         root.on_action(cx.listener(|this, _: &Escape, window, cx| {
             if let Some(compose) = this.compose.clone() {
                 compose.update(cx, |compose, cx| compose.close(cx));
-            } else if this.search_open {
+            } else if this.search_open || this.state.read(cx).search.is_some() {
                 this.close_search(window, cx);
             } else {
                 this.focus_list(window, cx);
@@ -1634,6 +1946,10 @@ impl Render for Workspace {
         .on_action(cx.listener(|this, _: &ScrollToBottom, _, cx| {
             this.scroll_reader(Scroll::Bottom, cx);
         }))
+        .child(self.render_title_bar(cx))
+        .when(welcome.is_none(), |root| {
+            root.child(self.render_commands(cx))
+        })
         .child(match welcome {
             Some(welcome) => div()
                 .flex_1()

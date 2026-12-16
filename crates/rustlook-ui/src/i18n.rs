@@ -105,6 +105,16 @@ texts! {
     AttachmentFailed: "The attachment could not be downloaded", "La pièce jointe n'a pas pu être téléchargée";
     NoAttachment: "This message has no attachment", "Ce message n'a pas de pièce jointe";
 
+    // Command bar
+    NewMail: "New mail", "Nouveau courrier";
+    Delete: "Delete", "Supprimer";
+    ArchiveShort: "Archive", "Archiver";
+    MoveTo: "Move to", "Déplacer vers";
+    ReadUnread: "Read / Unread", "Lu / Non lu";
+    Flag: "Flag", "Suivi";
+    Sync: "Sync", "Synchroniser";
+    SearchPlaceholder: "Search", "Rechercher";
+
     // Status bar
     Demo: "Demo mailbox", "Boîte de démonstration";
     Synced: "Up to date", "À jour";

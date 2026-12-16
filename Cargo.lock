@@ -6617,6 +6617,7 @@ dependencies = [
  "gpui-kit",
  "jiff 1.1.1",
  "rustlook-core",
+ "serde_json",
  "sys-locale",
  "tempfile",
  "tokio",
