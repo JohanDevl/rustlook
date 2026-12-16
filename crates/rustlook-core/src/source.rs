@@ -7,6 +7,8 @@ use rustlook_bridge::BridgeError;
 use rustlook_bridge::engine::BoxFuture;
 use rustlook_store::{NewAttachment, NewFolder, NewMessage, Recipient};
 
+use crate::compose::OutgoingMessage;
+
 /// Why a call to the mailbox failed, from the point of view of what to do next.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum SourceError {
@@ -89,6 +91,13 @@ impl Default for BodyContent {
     }
 }
 
+/// A draft as the server keeps it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SavedDraft {
+    pub remote_id: String,
+    pub change_key: Option<String>,
+}
+
 /// The connection to the mailbox: is there a session, and how to get one.
 pub trait Session: Send + Sync {
     /// Gets ready to talk to the mailbox. `Ok(false)` when the user has to sign in first.
@@ -143,6 +152,22 @@ pub trait MailSource: Send + Sync {
 
     /// Deletes messages for good. Moving to the deleted items is a move.
     fn delete_messages<'a>(&'a self, remote_ids: &'a [String]) -> BoxFuture<'a, SourceResult<()>>;
+
+    /// Saves the message as a draft: a new one, or the one it names.
+    fn save_draft<'a>(
+        &'a self,
+        message: &'a OutgoingMessage,
+    ) -> BoxFuture<'a, SourceResult<SavedDraft>>;
+
+    /// Sends a saved draft. This is the one call that mail leaves with.
+    fn send_draft<'a>(&'a self, remote_id: &'a str) -> BoxFuture<'a, SourceResult<()>>;
+
+    /// People of the directory whose name or address starts with `text`.
+    fn find_people<'a>(
+        &'a self,
+        text: &'a str,
+        limit: usize,
+    ) -> BoxFuture<'a, SourceResult<Vec<Recipient>>>;
 }
 
 #[cfg(test)]

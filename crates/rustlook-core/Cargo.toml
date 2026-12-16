@@ -12,6 +12,7 @@ publish.workspace = true
 ammonia.workspace = true
 html5ever.workspace = true
 markup5ever_rcdom.workspace = true
+pulldown-cmark.workspace = true
 directories.workspace = true
 rustlook-bridge.workspace = true
 rustlook-store.workspace = true

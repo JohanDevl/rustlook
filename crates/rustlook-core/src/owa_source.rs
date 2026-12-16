@@ -15,9 +15,10 @@ use rustlook_bridge::owa::items::{MessageSummary, Person};
 use rustlook_bridge::{Bridge, LiveBridge, SessionState, owa};
 use rustlook_store::{FolderKind, Importance, NewAttachment, NewFolder, NewMessage, Recipient};
 
+use crate::compose::OutgoingMessage;
 use crate::source::{
-    BodyContent, FetchedBody, MailSource, Mailbox, MessagePage, Recipients, Session, SourceError,
-    SourceResult,
+    BodyContent, FetchedBody, MailSource, Mailbox, MessagePage, Recipients, SavedDraft, Session,
+    SourceError, SourceResult,
 };
 
 /// How long the user gets to sign in once the browser window is shown.
@@ -237,6 +238,23 @@ impl MailSource for OwaSource {
 
     fn delete_messages<'a>(&'a self, _: &'a [String]) -> BoxFuture<'a, SourceResult<()>> {
         Box::pin(async { not_enabled() })
+    }
+
+    fn save_draft<'a>(&'a self, _: &'a OutgoingMessage) -> BoxFuture<'a, SourceResult<SavedDraft>> {
+        Box::pin(async { not_enabled() })
+    }
+
+    fn send_draft<'a>(&'a self, _: &'a str) -> BoxFuture<'a, SourceResult<()>> {
+        Box::pin(async { not_enabled() })
+    }
+
+    fn find_people<'a>(
+        &'a self,
+        _: &'a str,
+        _: usize,
+    ) -> BoxFuture<'a, SourceResult<Vec<Recipient>>> {
+        // The directory search of Outlook Web is not wired yet: the cache completes alone.
+        Box::pin(async { Ok(Vec::new()) })
     }
 }
 

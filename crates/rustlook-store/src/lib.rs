@@ -11,6 +11,7 @@ mod messages;
 mod migrations;
 mod models;
 mod outbox;
+mod people;
 mod search;
 mod store;
 

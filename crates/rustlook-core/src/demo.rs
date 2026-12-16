@@ -9,8 +9,10 @@ use std::sync::Mutex;
 use rustlook_bridge::engine::BoxFuture;
 use rustlook_store::{FolderKind, Importance, NewAttachment, NewFolder, NewMessage, Recipient};
 
+use crate::compose::OutgoingMessage;
 use crate::source::{
-    BodyContent, FetchedBody, MailSource, Mailbox, MessagePage, Session, SourceError, SourceResult,
+    BodyContent, FetchedBody, MailSource, Mailbox, MessagePage, SavedDraft, Session, SourceError,
+    SourceResult,
 };
 
 const MINUTE: i64 = 60_000;
@@ -35,6 +37,9 @@ struct State {
     new_ids_on_move: bool,
     calls: Vec<String>,
     revision: u64,
+    /// The people of the organization, beyond those who wrote.
+    directory: Vec<Recipient>,
+    drafts_made: u64,
 }
 
 impl State {
@@ -56,6 +61,16 @@ impl State {
     fn touch(&mut self, index: usize) {
         self.revision += 1;
         self.messages[index].header.change_key = Some(format!("ck{}", self.revision));
+    }
+
+    fn folder_of(&self, kind: FolderKind) -> SourceResult<String> {
+        self.folders
+            .iter()
+            .find(|folder| folder.kind == kind)
+            .map(|folder| folder.remote_id.clone())
+            .ok_or_else(|| {
+                SourceError::Refused(format!("the mailbox has no {} folder", kind.as_str()))
+            })
     }
 
     fn position(&self, remote_id: &str) -> Option<usize> {
@@ -176,6 +191,29 @@ impl DemoSource {
     /// Whether a move gives the message a new id, as some servers do.
     pub fn set_new_ids_on_move(&self, enabled: bool) {
         self.lock().new_ids_on_move = enabled;
+    }
+
+    /// Adds someone to the directory of the organization.
+    pub fn add_to_directory(&self, name: &str, address: &str) {
+        self.lock().directory.push(Recipient::new(name, address));
+    }
+
+    /// The body of a message as the "server" has it.
+    pub fn server_body(&self, remote_id: &str) -> Option<BodyContent> {
+        let state = self.lock();
+        state
+            .position(remote_id)
+            .map(|index| state.messages[index].body.clone())
+    }
+
+    /// The ids of the messages of a folder on the "server", in no particular order.
+    pub fn server_folder(&self, folder_remote_id: &str) -> Vec<String> {
+        self.lock()
+            .messages
+            .iter()
+            .filter(|message| message.folder == folder_remote_id)
+            .map(|message| message.header.remote_id.clone())
+            .collect()
     }
 
     /// The calls made so far, e.g. `messages inbox 0 50`.
@@ -386,6 +424,152 @@ impl MailSource for DemoSource {
             Ok(())
         })
     }
+
+    fn save_draft<'a>(
+        &'a self,
+        message: &'a OutgoingMessage,
+    ) -> BoxFuture<'a, SourceResult<SavedDraft>> {
+        Box::pin(async move {
+            let mut state = self.lock();
+            let existing = message
+                .remote_id
+                .as_deref()
+                .and_then(|remote_id| state.position(remote_id));
+            state.enter(format!(
+                "save_draft {}",
+                message.remote_id.as_deref().unwrap_or("new")
+            ))?;
+            let header = NewMessage {
+                sender: Recipient::new(&state.mailbox.display_name, &state.mailbox.address),
+                to: message.to.clone(),
+                cc: message.cc.clone(),
+                bcc: message.bcc.clone(),
+                subject: message.subject.clone(),
+                preview: message.preview.clone(),
+                received_at: Some(message.composed_at),
+                is_read: true,
+                is_draft: true,
+                has_attachments: !message.attachments.is_empty(),
+                size: message.html.len() as i64,
+                ..NewMessage::default()
+            };
+            let attachments = message
+                .attachments
+                .iter()
+                .enumerate()
+                .map(|(index, file)| NewAttachment {
+                    remote_id: format!("file-{index}"),
+                    name: file.name.clone(),
+                    mime_type: file.mime_type.clone(),
+                    size: file.size as i64,
+                    is_inline: false,
+                    content_id: None,
+                })
+                .collect();
+            let index = match existing {
+                Some(index) => index,
+                None => {
+                    // A draft that is gone from the server (deleted elsewhere) is made again.
+                    state.drafts_made += 1;
+                    let folder = state.folder_of(FolderKind::Drafts)?;
+                    let remote_id = format!("draft-{}", state.drafts_made);
+                    state.messages.push(DemoMessage {
+                        folder,
+                        header: NewMessage {
+                            remote_id,
+                            ..NewMessage::default()
+                        },
+                        body: BodyContent::default(),
+                        attachments: Vec::new(),
+                    });
+                    state.messages.len() - 1
+                }
+            };
+            let draft = &mut state.messages[index];
+            draft.header = NewMessage {
+                remote_id: draft.header.remote_id.clone(),
+                conversation_id: draft.header.conversation_id.clone(),
+                ..header
+            };
+            draft.body = BodyContent::Html(message.html.clone());
+            draft.attachments = attachments;
+            state.touch(index);
+            Ok(SavedDraft {
+                remote_id: state.messages[index].header.remote_id.clone(),
+                change_key: state.messages[index].header.change_key.clone(),
+            })
+        })
+    }
+
+    fn send_draft<'a>(&'a self, remote_id: &'a str) -> BoxFuture<'a, SourceResult<()>> {
+        Box::pin(async move {
+            let mut state = self.lock();
+            state.enter(format!("send_draft {remote_id}"))?;
+            let index = state
+                .position(remote_id)
+                .filter(|index| state.messages[*index].header.is_draft)
+                .ok_or_else(|| SourceError::Refused(format!("no draft {remote_id}")))?;
+            let sent = state.folder_of(FolderKind::Sent)?;
+            let me = state.mailbox.address.clone();
+            let message = &mut state.messages[index];
+            message.folder = sent;
+            message.header.is_draft = false;
+            message.header.sent_at = message.header.received_at;
+            let to_me = message
+                .header
+                .to
+                .iter()
+                .chain(&message.header.cc)
+                .chain(&message.header.bcc)
+                .any(|person| person.address.eq_ignore_ascii_case(&me));
+            let copy = to_me.then(|| DemoMessage {
+                folder: String::new(),
+                header: NewMessage {
+                    remote_id: format!("{remote_id}-received"),
+                    is_read: false,
+                    bcc: Vec::new(),
+                    ..message.header.clone()
+                },
+                body: message.body.clone(),
+                attachments: message.attachments.clone(),
+            });
+            state.touch(index);
+            // Mail sent to oneself comes back, as it does on a real server.
+            if let Some(mut copy) = copy {
+                copy.folder = state.folder_of(FolderKind::Inbox)?;
+                state.messages.push(copy);
+                let last = state.messages.len() - 1;
+                state.touch(last);
+            }
+            Ok(())
+        })
+    }
+
+    fn find_people<'a>(
+        &'a self,
+        text: &'a str,
+        limit: usize,
+    ) -> BoxFuture<'a, SourceResult<Vec<Recipient>>> {
+        Box::pin(async move {
+            let mut state = self.lock();
+            state.enter(format!("find_people {text}"))?;
+            let typed = text.trim().to_lowercase();
+            let starts = |text: &str| {
+                text.to_lowercase()
+                    .split(|character: char| !character.is_alphanumeric())
+                    .any(|word| word.starts_with(&typed))
+            };
+            Ok(state
+                .directory
+                .iter()
+                .filter(|person| {
+                    !typed.is_empty() && (starts(&person.name) || starts(&person.address))
+                })
+                .take(limit)
+                .cloned()
+                .collect())
+        })
+    }
 }
 
 // ---------------------------------------------------------------------------------------
@@ -555,6 +739,15 @@ impl DemoSource {
             ),
         ] {
             source.add_folder(remote_id, name, kind, parent);
+        }
+        for name in [
+            "Dorothy Vaughan",
+            "Mary Jackson",
+            "Annie Easley",
+            "Hedy Lamarr",
+        ] {
+            let colleague = person(name);
+            source.add_to_directory(&colleague.name, &colleague.address);
         }
         let me = Recipient::new("Demo User", "demo.user@example.com");
         for sample in &SAMPLES {

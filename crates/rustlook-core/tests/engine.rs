@@ -711,3 +711,383 @@ async fn a_folder_removed_on_the_server_disappears_with_its_messages() {
     assert_eq!(store.folders(account).unwrap().len(), 1);
     assert!(store.message_by_remote_id(account, "t1").unwrap().is_none());
 }
+
+// ---------------------------------------------------------------------------------------
+// Drafts and sending
+// ---------------------------------------------------------------------------------------
+
+use rustlook_core::compose::{ComposeKind, Draft, Original, Problem, QuoteLabels};
+
+fn new_draft(to: &str, subject: &str, body: &str) -> Draft {
+    Draft {
+        to: vec![Recipient::new("", to)],
+        subject: subject.into(),
+        body: body.into(),
+        ..Draft::new()
+    }
+}
+
+fn writes(world: &World) -> Vec<String> {
+    world
+        .source
+        .calls()
+        .into_iter()
+        .filter(|call| !call.starts_with("find_people"))
+        .collect()
+}
+
+#[tokio::test]
+async fn a_draft_is_saved_on_the_server_and_mirrored_in_the_cache() {
+    let world = World::synced().await;
+    let drafts_before = world.source.server_folder("drafts").len();
+    let mut draft = new_draft("ada.lovelace@example.com", "Hello", "Some **bold** text");
+    let id = world
+        .engine
+        .save_draft(world.account, &mut draft)
+        .await
+        .unwrap();
+
+    let remote_id = draft.remote_id.clone().expect("the server gave an id");
+    assert!(draft.change_key.is_some());
+    let cached = world.store.message(id).unwrap().unwrap();
+    assert_eq!(cached.remote_id, remote_id);
+    assert_eq!(cached.folder_id, world.folder(FolderKind::Drafts).id);
+    assert!(cached.is_draft && cached.is_read);
+    assert_eq!(cached.subject, "Hello");
+    assert_eq!(cached.preview, "Some bold text");
+    assert_eq!(cached.sender.address, "demo.user@example.com");
+    assert_eq!(cached.to[0].address, "ada.lovelace@example.com");
+    let body = world.store.body(id).unwrap().unwrap();
+    assert_eq!(body.html, "<p>Some <strong>bold</strong> text</p>");
+
+    let (folder, on_server) = world.source.server_message(&remote_id).unwrap();
+    assert_eq!(folder, "drafts");
+    assert!(on_server.is_draft);
+    assert_eq!(
+        world.source.server_body(&remote_id),
+        Some(BodyContent::Html(
+            "<p>Some <strong>bold</strong> text</p>".into()
+        ))
+    );
+
+    // Saving again updates the same draft: no second one appears.
+    draft.body.push_str("\n\nMore.");
+    let again = world
+        .engine
+        .save_draft(world.account, &mut draft)
+        .await
+        .unwrap();
+    assert_eq!(again, id);
+    assert_eq!(draft.remote_id.as_deref(), Some(remote_id.as_str()));
+    assert_eq!(
+        world.source.server_folder("drafts").len(),
+        drafts_before + 1
+    );
+    assert!(
+        world
+            .store
+            .body(id)
+            .unwrap()
+            .unwrap()
+            .html
+            .contains("More.")
+    );
+    assert_eq!(
+        writes(&world),
+        ["save_draft new", &format!("save_draft {remote_id}")]
+    );
+
+    // The sync that follows agrees with what the cache already shows.
+    let report = world.engine.sync(world.account).await.unwrap();
+    assert_eq!(world.store.message(id).unwrap().unwrap().subject, "Hello");
+    assert!(
+        world.store.body(id).unwrap().is_some(),
+        "the body is kept: {report:?}"
+    );
+}
+
+#[tokio::test]
+async fn sending_saves_then_sends_and_the_mail_moves_to_the_sent_items() {
+    let world = World::synced().await;
+    let mut draft = new_draft("ada.lovelace@example.com", "Hello", "Hi Ada");
+    world
+        .engine
+        .send_draft(world.account, &mut draft)
+        .await
+        .unwrap();
+    let remote_id = draft.remote_id.clone().unwrap();
+    assert_eq!(
+        writes(&world),
+        [
+            "save_draft new".to_owned(),
+            format!("send_draft {remote_id}")
+        ]
+    );
+    assert!(!world.cached(&remote_id), "it left the drafts at once");
+    let (folder, sent) = world.source.server_message(&remote_id).unwrap();
+    assert_eq!(folder, "sent");
+    assert!(!sent.is_draft && sent.sent_at.is_some());
+
+    world.engine.sync(world.account).await.unwrap();
+    let cached = world.message(&remote_id);
+    assert_eq!(cached.folder_id, world.folder(FolderKind::Sent).id);
+    assert!(!cached.is_draft);
+}
+
+#[tokio::test]
+async fn mail_sent_to_oneself_comes_back_in_the_inbox() {
+    let world = World::synced().await;
+    let mut draft = new_draft("Demo.User@example.com", "Note to self", "Remember the milk");
+    world
+        .engine
+        .send_draft(world.account, &mut draft)
+        .await
+        .unwrap();
+    world.engine.sync(world.account).await.unwrap();
+    let received = world.message(&format!("{}-received", draft.remote_id.unwrap()));
+    assert_eq!(received.folder_id, world.folder(FolderKind::Inbox).id);
+    assert!(!received.is_read);
+    assert_eq!(received.subject, "Note to self");
+}
+
+#[tokio::test]
+async fn a_message_that_cannot_be_sent_never_reaches_the_server() {
+    let world = World::synced().await;
+    let mut nobody = Draft::new();
+    nobody.subject = "Hello".into();
+    nobody.body = "Hi".into();
+    let error = world
+        .engine
+        .send_draft(world.account, &mut nobody)
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(&error, EngineError::NotSendable(problems) if problems == &[Problem::NoRecipient]),
+        "{error:?}"
+    );
+    let mut wrong = new_draft("not an address", "Hello", "Hi");
+    let error = world
+        .engine
+        .send_draft(world.account, &mut wrong)
+        .await
+        .unwrap_err();
+    assert!(matches!(error, EngineError::NotSendable(_)), "{error:?}");
+    assert!(writes(&world).is_empty(), "{:?}", world.source.calls());
+
+    // An empty subject only deserves a look: it does not block.
+    let mut bare = new_draft("ada.lovelace@example.com", "", "Hi");
+    world
+        .engine
+        .send_draft(world.account, &mut bare)
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn a_send_that_fails_keeps_the_draft() {
+    let world = World::synced().await;
+    let mut draft = new_draft("ada.lovelace@example.com", "Hello", "Hi Ada");
+    world
+        .engine
+        .save_draft(world.account, &mut draft)
+        .await
+        .unwrap();
+    let remote_id = draft.remote_id.clone().unwrap();
+
+    world.source.set_offline(true);
+    let error = world
+        .engine
+        .send_draft(world.account, &mut draft)
+        .await
+        .unwrap_err();
+    assert!(matches!(error, EngineError::Source(_)), "{error:?}");
+    world.source.set_offline(false);
+    assert!(world.cached(&remote_id), "the draft is still there");
+    assert_eq!(world.source.server_message(&remote_id).unwrap().0, "drafts");
+
+    // And it is never sent twice by itself: sending is the user's call, made again.
+    world.source.clear_calls();
+    world.engine.sync(world.account).await.unwrap();
+    assert!(
+        !world
+            .source
+            .calls()
+            .iter()
+            .any(|call| call.starts_with("send_draft"))
+    );
+    world
+        .engine
+        .send_draft(world.account, &mut draft)
+        .await
+        .unwrap();
+    assert_eq!(world.source.server_message(&remote_id).unwrap().0, "sent");
+}
+
+#[tokio::test]
+async fn a_discarded_draft_is_gone_everywhere() {
+    let world = World::synced().await;
+    // Nothing saved yet: nothing to ask of the server.
+    world
+        .engine
+        .discard_draft(world.account, &Draft::new())
+        .await
+        .unwrap();
+    assert!(writes(&world).is_empty());
+
+    let mut draft = new_draft("ada.lovelace@example.com", "Hello", "Hi");
+    world
+        .engine
+        .save_draft(world.account, &mut draft)
+        .await
+        .unwrap();
+    let remote_id = draft.remote_id.clone().unwrap();
+    world
+        .engine
+        .discard_draft(world.account, &draft)
+        .await
+        .unwrap();
+    assert!(!world.cached(&remote_id));
+    assert!(world.source.server_message(&remote_id).is_none());
+}
+
+#[tokio::test]
+async fn a_draft_opened_again_is_edited_as_it_was_typed() {
+    let world = World::synced().await;
+    let mut draft = new_draft("ada.lovelace@example.com", "Plan", "- one\n- **two**");
+    draft.cc = vec![Recipient::new("Alan Turing", "alan.turing@example.com")];
+    let id = world
+        .engine
+        .save_draft(world.account, &mut draft)
+        .await
+        .unwrap();
+
+    let opened = world.engine.open_draft(id).await.unwrap();
+    assert_eq!(
+        opened, draft,
+        "Markdown, recipients and server id all come back"
+    );
+
+    // Edited on another device since: what the server has wins, as plain text.
+    let remote_id = draft.remote_id.clone().unwrap();
+    world
+        .source
+        .edit_message(&remote_id, |header| header.subject = "Plan v2".into());
+    world.engine.sync(world.account).await.unwrap();
+    let opened = world.engine.open_draft(world.id(&remote_id)).await.unwrap();
+    assert_eq!(opened.subject, "Plan v2");
+    assert_eq!(opened.remote_id.as_deref(), Some(remote_id.as_str()));
+    assert_eq!(opened.to[0].address, "ada.lovelace@example.com");
+    assert!(
+        opened.body.contains("one") && !opened.body.contains("**"),
+        "{}",
+        opened.body
+    );
+
+    let not_a_draft = world
+        .engine
+        .open_draft(world.id("demo-01"))
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(not_a_draft, EngineError::NotADraft(_)),
+        "{not_a_draft:?}"
+    );
+}
+
+#[tokio::test]
+async fn a_reply_is_written_from_the_cache_and_sent_like_any_message() {
+    let world = World::synced().await;
+    let id = world.id("demo-01");
+    let body = world.engine.body(id).await.unwrap();
+    let message = world.store.message(id).unwrap().unwrap();
+    let labels = QuoteLabels::default();
+    let original = Original {
+        message: &message,
+        html: &body.html,
+        date: "today",
+        labels: &labels,
+    };
+    let mut reply = Draft::reply(&original, "demo.user@example.com", true);
+    assert_eq!(reply.kind, ComposeKind::ReplyAll);
+    assert_eq!(reply.to[0].address, message.sender.address);
+    assert!(reply.subject.to_lowercase().starts_with("re:"));
+    reply.body = "Thanks, on it.".into();
+    world
+        .engine
+        .send_draft(world.account, &mut reply)
+        .await
+        .unwrap();
+
+    let sent = world
+        .source
+        .server_body(reply.remote_id.as_deref().unwrap())
+        .unwrap();
+    let BodyContent::Html(html) = sent else {
+        panic!("a reply is HTML")
+    };
+    assert!(html.starts_with("<p>Thanks, on it.</p><hr>"), "{html}");
+    assert!(html.contains("<blockquote>"), "{html}");
+}
+
+#[tokio::test]
+async fn nothing_is_written_or_sent_from_a_read_only_mailbox() {
+    let world = World::synced().await;
+    let engine = MailEngine::new(
+        world.store.clone(),
+        world.source.clone(),
+        options(50, 50, 20),
+    )
+    .read_only();
+    let mut draft = new_draft("ada.lovelace@example.com", "Hello", "Hi");
+    for refused in [
+        engine
+            .save_draft(world.account, &mut draft)
+            .await
+            .map(|_| ()),
+        engine.send_draft(world.account, &mut draft).await,
+    ] {
+        assert!(matches!(refused, Err(EngineError::ReadOnly)), "{refused:?}");
+    }
+    draft.remote_id = Some("draft-x".into());
+    let refused = engine.discard_draft(world.account, &draft).await;
+    assert!(matches!(refused, Err(EngineError::ReadOnly)), "{refused:?}");
+    assert!(writes(&world).is_empty());
+}
+
+#[tokio::test]
+async fn people_come_from_the_cache_first_then_from_the_directory() {
+    let world = World::synced().await;
+    // Someone who wrote: found without asking the server for more than it must.
+    let known = world
+        .engine
+        .find_people(world.account, "ada", 5)
+        .await
+        .unwrap();
+    assert_eq!(known[0].address, "ada.lovelace@example.com");
+
+    // Someone who never wrote is only in the directory.
+    let found = world
+        .engine
+        .find_people(world.account, "doro", 5)
+        .await
+        .unwrap();
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0].name, "Dorothy Vaughan");
+
+    // Offline, the cache still completes.
+    world.source.set_offline(true);
+    let offline = world
+        .engine
+        .find_people(world.account, "ada", 5)
+        .await
+        .unwrap();
+    assert_eq!(offline[0].address, "ada.lovelace@example.com");
+    assert!(
+        world
+            .engine
+            .find_people(world.account, "doro", 5)
+            .await
+            .unwrap()
+            .is_empty()
+    );
+}

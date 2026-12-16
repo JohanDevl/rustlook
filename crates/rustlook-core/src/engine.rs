@@ -34,6 +34,15 @@ pub enum EngineError {
     NoSuchFolder(&'static str),
     #[error("the messages belong to different accounts")]
     MixedAccounts,
+    #[error("account {0} is not in the cache")]
+    UnknownAccount(i64),
+    #[error("draft {0} is not in the cache")]
+    UnknownDraft(String),
+    #[error("message {0} is not a draft")]
+    NotADraft(i64),
+    /// The message has no recipient, a wrong address or files that are too large.
+    #[error("the message cannot be sent as it is")]
+    NotSendable(Vec<crate::compose::Problem>),
     /// The mailbox is open for reading only: nothing may be changed in it.
     #[error("the mailbox is read-only")]
     ReadOnly,

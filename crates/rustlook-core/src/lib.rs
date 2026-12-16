@@ -6,8 +6,10 @@
 #![forbid(unsafe_code)]
 
 pub mod actions;
+pub mod compose;
 pub mod config;
 pub mod demo;
+pub mod drafts;
 pub mod engine;
 pub mod html;
 pub mod logging;

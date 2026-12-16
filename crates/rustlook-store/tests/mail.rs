@@ -978,3 +978,85 @@ fn the_cache_on_disk_survives_a_reopen_with_its_search_index() {
     assert_eq!(hits.len(), 1);
     assert_eq!(store.pending_outbox_count(account).unwrap(), 1);
 }
+
+// ---------------------------------------------------------------------------------------
+// People
+// ---------------------------------------------------------------------------------------
+
+fn people(mailbox: &Mailbox, text: &str) -> Vec<String> {
+    mailbox
+        .store
+        .people(mailbox.account, text, 10)
+        .unwrap()
+        .into_iter()
+        .map(|person| person.address)
+        .collect()
+}
+
+#[test]
+fn people_come_from_senders_and_recipients_the_most_written_to_first() {
+    let mailbox = mailbox();
+    let sent = mailbox
+        .store
+        .folder_by_kind(mailbox.account, FolderKind::Sent)
+        .unwrap()
+        .unwrap()
+        .id;
+    // Ada wrote three times; the owner wrote twice to Alan, with Hélène in copy once.
+    let received: Vec<NewMessage> = (0..3)
+        .map(|index| message(&format!("in-{index}"), "News", DECEMBER + index * DAY))
+        .collect();
+    mailbox
+        .store
+        .upsert_messages(mailbox.inbox, &received)
+        .unwrap();
+    let outgoing: Vec<NewMessage> = (0..2)
+        .map(|index| {
+            let mut sent = message(&format!("out-{index}"), "Plan", DECEMBER + index * DAY);
+            sent.sender = Recipient::new("Me", "me@example.com");
+            sent.to = vec![Recipient::new("Alan Turing", "Alan.Turing@example.com")];
+            if index == 0 {
+                sent.cc = vec![Recipient::new("Hélène Dupont", "helene@example.org")];
+            }
+            sent
+        })
+        .collect();
+    mailbox.store.upsert_messages(sent, &outgoing).unwrap();
+
+    assert_eq!(
+        people(&mailbox, ""),
+        [
+            "alan.turing@example.com",
+            "ada@example.com",
+            "grace@example.com",
+            "helene@example.org",
+            "me@example.com",
+        ],
+        "written to twice beats heard from three times; addresses compare without case"
+    );
+    assert_eq!(people(&mailbox, "al"), ["alan.turing@example.com"]);
+    assert_eq!(people(&mailbox, "TUR"), ["alan.turing@example.com"]);
+    assert_eq!(people(&mailbox, "helene dup"), ["helene@example.org"]);
+    assert_eq!(people(&mailbox, "example.org"), ["helene@example.org"]);
+    assert!(people(&mailbox, "nobody").is_empty());
+    assert_eq!(
+        mailbox.store.people(mailbox.account, "", 2).unwrap().len(),
+        2
+    );
+
+    let alan = &mailbox.store.people(mailbox.account, "alan", 1).unwrap()[0];
+    assert_eq!(alan.name, "Alan Turing");
+}
+
+#[test]
+fn people_without_address_are_left_out() {
+    let mailbox = mailbox();
+    // The message list of Outlook Web only has the names of the recipients.
+    let mut listed = message("m1", "Team update", DECEMBER);
+    listed.to = vec![Recipient::new("Grace Hopper", "")];
+    mailbox
+        .store
+        .upsert_messages(mailbox.inbox, &[listed])
+        .unwrap();
+    assert_eq!(people(&mailbox, ""), ["ada@example.com"]);
+}

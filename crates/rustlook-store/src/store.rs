@@ -75,6 +75,12 @@ impl Store {
         )?;
         Ok(())
     }
+
+    pub fn remove_meta(&self, key: &str) -> Result<()> {
+        self.lock()?
+            .execute("DELETE FROM meta WHERE key = ?1", [key])?;
+        Ok(())
+    }
 }
 
 /// Now, in Unix milliseconds.

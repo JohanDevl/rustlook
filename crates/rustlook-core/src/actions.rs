@@ -253,7 +253,7 @@ impl MailEngine {
         Ok(ids)
     }
 
-    async fn send(&self, pending: &Pending) -> EngineResult<SourceResult<()>> {
+    async fn replay(&self, pending: &Pending) -> EngineResult<SourceResult<()>> {
         let remote = |pairs: &[(i64, String)]| -> Vec<String> {
             pairs
                 .iter()
@@ -348,7 +348,7 @@ impl MailEngine {
                 continue;
             };
             self.store.mark_outbox_in_flight(entry.id)?;
-            match self.send(&pending).await? {
+            match self.replay(&pending).await? {
                 Ok(()) => {
                     self.store.remove_outbox(entry.id)?;
                     report.sent += 1;
