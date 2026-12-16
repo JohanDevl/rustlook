@@ -26,6 +26,7 @@ use jiff::tz::TimeZone;
 use rustlook_core::attachments::opens_safely;
 use rustlook_core::compose::{Draft, QuoteLabels};
 use rustlook_core::html::find_matches;
+use rustlook_core::source::WriteKind;
 use rustlook_core::store::{Folder, FolderKind, Message};
 use rustlook_core::store::{HIGHLIGHT_END, HIGHLIGHT_START};
 
@@ -643,9 +644,15 @@ impl Workspace {
             "previous" => self
                 .state
                 .update(cx, |state, cx| state.select_relative(-1, cx)),
-            "archive" | "delete" | "toggle_read" | "toggle_flag" | "move" | "compose" | "reply"
-            | "reply_all" | "forward"
-                if self.state.read(cx).is_read_only() =>
+            // What this mailbox does not let Rustlook change yet only says so.
+            "toggle_read" | "toggle_flag" if !self.state.read(cx).may(WriteKind::Marks) => {
+                window.push_notification(t(Text::ReadOnlyNotice), cx);
+            }
+            "archive" | "delete" | "move" if !self.state.read(cx).may(WriteKind::Moves) => {
+                window.push_notification(t(Text::ReadOnlyNotice), cx);
+            }
+            "compose" | "reply" | "reply_all" | "forward"
+                if !self.state.read(cx).may(WriteKind::Drafts) =>
             {
                 window.push_notification(t(Text::ReadOnlyNotice), cx);
             }
@@ -669,7 +676,7 @@ impl Workspace {
                     .filter(|opened| opened.message.is_draft)
                     .map(|opened| opened.message.id);
                 match draft {
-                    Some(id) if !self.state.read(cx).is_read_only() => {
+                    Some(id) if self.state.read(cx).may(WriteKind::Drafts) => {
                         self.edit_draft(id, window, cx)
                     }
                     _ => window.focus(&self.reader_focus, cx),

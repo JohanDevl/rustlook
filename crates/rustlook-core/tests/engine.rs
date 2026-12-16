@@ -1315,3 +1315,81 @@ async fn an_attachment_that_cannot_be_fetched_is_an_error_not_an_empty_file() {
         Err(EngineError::UnknownAttachment(987_654))
     ));
 }
+
+// ---------------------------------------------------------------------------------------
+// Permissions
+// ---------------------------------------------------------------------------------------
+
+use rustlook_core::source::Writes;
+
+#[tokio::test]
+async fn each_kind_of_change_is_allowed_on_its_own() {
+    let world = World::synced().await;
+    let id = world.id("demo-01");
+    let inbox = world.folder(FolderKind::Inbox).id;
+    let engine = |writes: Writes| {
+        MailEngine::new(
+            world.store.clone(),
+            world.source.clone(),
+            options(50, 50, 20),
+        )
+        .allowing(writes)
+    };
+    let refused =
+        |outcome: Result<usize, EngineError>| matches!(outcome, Err(EngineError::ReadOnly));
+
+    // Marks only: read marks and flags pass, nothing moves, nothing is written.
+    let marks = engine(Writes {
+        marks: true,
+        ..Writes::NONE
+    });
+    assert!(!marks.is_read_only());
+    assert_eq!(marks.mark_read(&[id], true).unwrap(), 1);
+    assert_eq!(marks.set_flagged(&[id], false).unwrap(), 1);
+    assert!(refused(marks.archive(&[id])));
+    assert!(refused(marks.delete(&[id])));
+    assert!(refused(marks.move_to(&[id], inbox)));
+    let mut draft = new_draft("ada.lovelace@example.com", "Hello", "Hi");
+    assert!(matches!(
+        marks.save_draft(world.account, &mut draft).await,
+        Err(EngineError::ReadOnly)
+    ));
+
+    // Drafts without sending: a message can be written and kept, and cannot leave.
+    let drafts = engine(Writes {
+        drafts: true,
+        ..Writes::NONE
+    });
+    drafts.save_draft(world.account, &mut draft).await.unwrap();
+    assert!(matches!(
+        drafts.send_draft(world.account, &mut draft).await,
+        Err(EngineError::ReadOnly)
+    ));
+    assert!(refused(drafts.mark_read(&[id], false)));
+    assert!(
+        !world
+            .source
+            .calls()
+            .iter()
+            .any(|call| call.starts_with("send_draft"))
+    );
+    // Its own draft can still be thrown away.
+    drafts.discard_draft(world.account, &draft).await.unwrap();
+    assert!(
+        world
+            .source
+            .server_message(draft.remote_id.as_deref().unwrap())
+            .is_none()
+    );
+
+    // Sending needs both: the message is saved before it leaves.
+    let send_only = engine(Writes {
+        send: true,
+        ..Writes::NONE
+    });
+    let mut other = new_draft("ada.lovelace@example.com", "Hello", "Hi");
+    assert!(matches!(
+        send_only.send_draft(world.account, &mut other).await,
+        Err(EngineError::ReadOnly)
+    ));
+}

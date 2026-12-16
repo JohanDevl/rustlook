@@ -16,7 +16,7 @@ use rustlook_core::compose::Draft;
 use rustlook_core::config::Config;
 use rustlook_core::demo::DemoSource;
 use rustlook_core::engine::{MailEngine, SyncOptions};
-use rustlook_core::source::BodyContent;
+use rustlook_core::source::{BodyContent, Writes};
 use rustlook_core::store::{FolderKind, NewMessage, Store};
 use rustlook_ui::compose::{ComposeView, Status};
 use rustlook_ui::i18n::{self, Lang};
@@ -36,6 +36,8 @@ struct Mailbox {
     signed_out: bool,
     /// Nothing may be changed in the mailbox.
     read_only: bool,
+    /// Only these changes may be made in the mailbox.
+    writes: Option<Writes>,
     /// Where the settings changed from the window are saved.
     config_path: Option<std::path::PathBuf>,
 }
@@ -72,6 +74,9 @@ impl App {
             .with_attachment_dir(files.path());
         if mailbox.read_only {
             engine = engine.read_only();
+        }
+        if let Some(writes) = mailbox.writes {
+            engine = engine.allowing(writes);
         }
         source.set_signed_out(mailbox.signed_out);
         let with_session = mailbox.with_session || mailbox.signed_out;
@@ -1266,4 +1271,61 @@ fn without_grouping_an_action_touches_one_message_only(cx: &mut TestAppContext) 
     assert_eq!(app.source.server_message("demo-01").unwrap().0, "archive");
     assert_eq!(app.source.server_message("thread-1").unwrap().0, "inbox");
     assert_eq!(app.source.server_message("thread-2").unwrap().0, "inbox");
+}
+
+#[gpui_kit::test]
+fn a_mailbox_that_only_allows_marks_lets_nothing_else_through(cx: &mut TestAppContext) {
+    let mailbox = Mailbox {
+        writes: Some(Writes {
+            marks: true,
+            ..Writes::NONE
+        }),
+        ..Mailbox::default()
+    };
+    let app = App::start_on(cx, Config::default(), mailbox);
+    // Reading marks the message read, and the flag can be changed.
+    app.press(cx, &["j"]);
+    assert!(app.source.server_message("demo-01").unwrap().1.is_read);
+    app.press(cx, &["s"]);
+    assert!(!app.source.server_message("demo-01").unwrap().1.is_flagged);
+    // Nothing moves, and nothing can be written.
+    app.press(cx, &["e", "#"]);
+    assert_eq!(app.source.server_message("demo-01").unwrap().0, "inbox");
+    assert_eq!(app.listed(cx).len(), 7);
+    app.press(cx, &["c"]);
+    assert!(!app.composing(cx));
+    app.press(cx, &["r"]);
+    assert!(!app.composing(cx));
+}
+
+#[gpui_kit::test]
+fn with_drafts_but_not_sending_a_message_is_written_and_stays(cx: &mut TestAppContext) {
+    let mailbox = Mailbox {
+        writes: Some(Writes {
+            drafts: true,
+            ..Writes::NONE
+        }),
+        ..Mailbox::default()
+    };
+    let app = App::start_on(cx, Config::default(), mailbox);
+    app.press(cx, &["c"]);
+    app.type_text(cx, "ada.lovelace@example.com");
+    app.press(cx, &["tab", "tab"]);
+    app.type_text(cx, "Not yet");
+    app.press(cx, &["secondary-enter"]);
+    assert!(
+        app.compose(cx, |compose, _| compose.notice().is_some()),
+        "sending is refused"
+    );
+    // No confirmation was offered: Enter confirms nothing.
+    app.press(cx, &["enter"]);
+    assert!(
+        !app.source
+            .calls()
+            .iter()
+            .any(|call| call.starts_with("send_draft"))
+    );
+    app.press(cx, &["escape"]);
+    assert_eq!(app.written("drafts").len(), 1, "the draft is kept");
+    assert!(app.written("sent").is_empty());
 }

@@ -487,3 +487,13 @@ async fn a_write_outlook_web_refuses_is_an_error_with_its_code() {
         );
     }
 }
+
+#[test]
+fn the_app_only_writes_what_was_proven_on_a_real_mailbox() {
+    use rustlook_core::owa_source::{PROVEN, proven};
+    // Whatever the settings ask for, nothing goes beyond what is proven.
+    assert_eq!(proven(Writes::ALL), PROVEN);
+    assert_eq!(proven(Writes::NONE), Writes::NONE);
+    // Until a trial with the owner of a mailbox is recorded, that is nothing at all.
+    assert_eq!(PROVEN, Writes::NONE);
+}

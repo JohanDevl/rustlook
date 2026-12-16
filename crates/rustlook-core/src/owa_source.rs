@@ -165,31 +165,25 @@ pub fn fetched_body(details: MessageDetails) -> FetchedBody {
     }
 }
 
-/// Which changes of the mailbox the source may make. Each kind is opened on its own, once
-/// its requests have been tried on a real mailbox with its owner watching. By default none
-/// is: the source only reads.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct Writes {
-    /// Read and unread marks, follow-up flags.
-    pub marks: bool,
-    /// Moves between folders, and deletes, which are moves to the deleted items.
-    pub moves: bool,
-    /// Saving and discarding drafts.
-    pub drafts: bool,
-    /// Sending a draft.
-    pub send: bool,
+pub use crate::source::Writes;
+
+/// The kinds of writes whose requests have run on a real mailbox, with its owner watching,
+/// and did what they should. The app never writes anything else to Outlook Web, whatever
+/// the settings ask for. A kind joins this list in the commit that records its trial.
+pub const PROVEN: Writes = Writes::NONE;
+
+/// `wanted`, limited to what is [`PROVEN`].
+pub fn proven(wanted: Writes) -> Writes {
+    Writes {
+        marks: wanted.marks && PROVEN.marks,
+        moves: wanted.moves && PROVEN.moves,
+        drafts: wanted.drafts && PROVEN.drafts,
+        send: wanted.send && PROVEN.send,
+    }
 }
 
-impl Writes {
-    pub const NONE: Writes = Writes {
-        marks: false,
-        moves: false,
-        drafts: false,
-        send: false,
-    };
-}
-
-/// A mailbox of Outlook Web, read through a [`Bridge`].
+/// A mailbox of Outlook Web, read through a [`Bridge`]. It only reads unless it is allowed
+/// some [`Writes`].
 pub struct OwaSource {
     bridge: Arc<dyn Bridge>,
     writes: Writes,
@@ -345,6 +339,16 @@ impl MailSource for OwaSource {
         Box::pin(async move {
             let request = write::delete_items_request(remote_ids);
             let answer = self.write(self.writes.moves, request).await?;
+            owa::ews::response_messages(&answer)?;
+            Ok(())
+        })
+    }
+
+    fn discard_draft<'a>(&'a self, remote_id: &'a str) -> BoxFuture<'a, SourceResult<()>> {
+        Box::pin(async move {
+            // The right to write drafts covers throwing one's own draft away.
+            let request = write::delete_items_request(std::slice::from_ref(&remote_id.to_owned()));
+            let answer = self.write(self.writes.drafts, request).await?;
             owa::ews::response_messages(&answer)?;
             Ok(())
         })

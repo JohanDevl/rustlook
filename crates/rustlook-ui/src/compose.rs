@@ -27,6 +27,7 @@ use rustlook_core::compose::{
     ATTACHMENTS_LIMIT, ComposeKind, Draft, DraftAttachment, Problem, format_recipient,
     format_recipients, format_size, parse_recipients,
 };
+use rustlook_core::source::WriteKind;
 use rustlook_core::store::Recipient;
 
 use crate::i18n::{Text, t};
@@ -604,6 +605,12 @@ impl ComposeView {
     /// the answer.
     pub fn request_send(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.status == Status::Sending {
+            return;
+        }
+        if !self.state.read(cx).may(WriteKind::Send) {
+            // Drafts may be written on this mailbox, but nothing may leave it yet.
+            self.notice = Some(t(Text::ReadOnlyNotice).to_owned());
+            cx.notify();
             return;
         }
         let invalid = self.read_fields(cx);

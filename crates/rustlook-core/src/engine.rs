@@ -14,7 +14,7 @@ use rustlook_store::{Account, Folder, FolderKind, MessageBody, NewMessage, Store
 
 use crate::config;
 use crate::html::{Document, sanitize};
-use crate::source::{BodyContent, MailSource, SourceError};
+use crate::source::{BodyContent, MailSource, SourceError, WriteKind, Writes};
 
 #[derive(Debug, thiserror::Error)]
 pub enum EngineError {
@@ -47,8 +47,8 @@ pub enum EngineError {
     /// The message has no recipient, a wrong address or files that are too large.
     #[error("the message cannot be sent as it is")]
     NotSendable(Vec<crate::compose::Problem>),
-    /// The mailbox is open for reading only: nothing may be changed in it.
-    #[error("the mailbox is read-only")]
+    /// This kind of change is not allowed on this mailbox.
+    #[error("this change is not enabled for this mailbox")]
     ReadOnly,
 }
 
@@ -128,7 +128,8 @@ pub struct MailEngine {
     pub(crate) store: Arc<Store>,
     pub(crate) source: Arc<dyn MailSource>,
     options: SyncOptions,
-    read_only: bool,
+    /// The changes of the mailbox this engine may make.
+    writes: Writes,
     /// Where downloaded attachments are kept.
     pub(crate) attachment_dir: Option<Arc<std::path::PathBuf>>,
 }
@@ -139,7 +140,7 @@ impl MailEngine {
             store,
             source,
             options,
-            read_only: false,
+            writes: Writes::ALL,
             attachment_dir: None,
         }
     }
@@ -153,21 +154,33 @@ impl MailEngine {
 
     /// An engine that reads the mailbox and never changes it: every action is refused before
     /// it touches the cache or the server.
-    pub fn read_only(mut self) -> Self {
-        self.read_only = true;
+    pub fn read_only(self) -> Self {
+        self.allowing(Writes::NONE)
+    }
+
+    /// An engine that may only make these changes of the mailbox. The others are refused
+    /// before they touch the cache or the server.
+    pub fn allowing(mut self, writes: Writes) -> Self {
+        self.writes = writes;
         self
     }
 
+    /// Whether nothing at all may be changed.
     pub fn is_read_only(&self) -> bool {
-        self.read_only
+        self.writes == Writes::NONE
     }
 
-    /// Refuses when the mailbox may not be changed.
-    pub(crate) fn check_writable(&self) -> EngineResult<()> {
-        if self.read_only {
-            Err(EngineError::ReadOnly)
-        } else {
+    /// Whether this kind of change is allowed.
+    pub fn may(&self, kind: WriteKind) -> bool {
+        self.writes.allows(kind)
+    }
+
+    /// Refuses when the mailbox may not be changed this way.
+    pub(crate) fn check_writable(&self, kind: WriteKind) -> EngineResult<()> {
+        if self.may(kind) {
             Ok(())
+        } else {
+            Err(EngineError::ReadOnly)
         }
     }
 

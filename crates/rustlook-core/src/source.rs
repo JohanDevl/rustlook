@@ -91,6 +91,64 @@ impl Default for BodyContent {
     }
 }
 
+/// A kind of change of the mailbox.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum WriteKind {
+    /// Read and unread marks, follow-up flags.
+    Marks,
+    /// Moves between folders, and deletes, which are moves to the deleted items.
+    Moves,
+    /// Saving and discarding drafts.
+    Drafts,
+    /// Sending a draft.
+    Send,
+}
+
+/// Which changes of the mailbox are allowed. On a real mailbox each kind is opened on its
+/// own, once its requests have been tried there with its owner watching.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Writes {
+    pub marks: bool,
+    pub moves: bool,
+    pub drafts: bool,
+    pub send: bool,
+}
+
+impl Writes {
+    pub const NONE: Writes = Writes {
+        marks: false,
+        moves: false,
+        drafts: false,
+        send: false,
+    };
+    pub const ALL: Writes = Writes {
+        marks: true,
+        moves: true,
+        drafts: true,
+        send: true,
+    };
+
+    pub fn allows(self, kind: WriteKind) -> bool {
+        match kind {
+            WriteKind::Marks => self.marks,
+            WriteKind::Moves => self.moves,
+            WriteKind::Drafts => self.drafts,
+            WriteKind::Send => self.send,
+        }
+    }
+
+    /// The same permissions with `kind` allowed.
+    pub fn with(mut self, kind: WriteKind) -> Self {
+        match kind {
+            WriteKind::Marks => self.marks = true,
+            WriteKind::Moves => self.moves = true,
+            WriteKind::Drafts => self.drafts = true,
+            WriteKind::Send => self.send = true,
+        }
+        self
+    }
+}
+
 /// A message the server found, with the folder it is in.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FoundMessage {
@@ -166,6 +224,14 @@ pub trait MailSource: Send + Sync {
 
     /// Deletes messages for good. Moving to the deleted items is a move.
     fn delete_messages<'a>(&'a self, remote_ids: &'a [String]) -> BoxFuture<'a, SourceResult<()>>;
+
+    /// Throws a draft away. By default a draft is deleted like any message.
+    fn discard_draft<'a>(&'a self, remote_id: &'a str) -> BoxFuture<'a, SourceResult<()>> {
+        Box::pin(async move {
+            self.delete_messages(std::slice::from_ref(&remote_id.to_owned()))
+                .await
+        })
+    }
 
     /// Saves the message as a draft: a new one, or the one it names.
     fn save_draft<'a>(

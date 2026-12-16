@@ -114,7 +114,7 @@ texts! {
     SigningIn: "Sign in in the browser window…", "Connectez-vous dans la fenêtre du navigateur…";
     Connecting: "Connecting to Outlook…", "Connexion à Outlook…";
     ReadOnly: "Read-only", "Lecture seule";
-    ReadOnlyNotice: "The mailbox is open read-only: nothing is changed in it.", "La boîte est ouverte en lecture seule : rien n'y est modifié.";
+    ReadOnlyNotice: "Rustlook may not change this in your mailbox yet. See [mailbox] writes in the settings.", "Rustlook ne peut pas encore modifier cela dans votre boîte. Voir [mailbox] writes dans les réglages.";
     SignIn: "Sign in", "Se connecter";
     SignInTitle: "Sign in to Microsoft 365", "Connectez-vous à Microsoft 365";
     SignInHelp: "Rustlook opens Outlook on the web in a browser window of its own. Your password and your session stay in that browser: Rustlook never sees them.", "Rustlook ouvre Outlook sur le web dans une fenêtre de navigateur qui lui est propre. Votre mot de passe et votre session restent dans ce navigateur : Rustlook ne les voit jamais.";

@@ -86,6 +86,43 @@ pub struct Engine {
     pub browser_path: Option<PathBuf>,
 }
 
+/// A kind of change Rustlook may make in the mailbox.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Write {
+    /// Read and unread marks, follow-up flags.
+    Marks,
+    /// Moving, archiving and deleting (to the deleted items).
+    Moves,
+    /// Saving drafts in the Drafts folder.
+    Drafts,
+    /// Sending mail, after a confirmation each time.
+    Send,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Mailbox {
+    /// What Rustlook may change in the mailbox. Empty, the default: Rustlook only reads it.
+    pub writes: Vec<Write>,
+}
+
+impl Mailbox {
+    /// The permissions these settings give.
+    pub fn permissions(&self) -> crate::source::Writes {
+        self.writes
+            .iter()
+            .fold(crate::source::Writes::NONE, |writes, kind| {
+                writes.with(match kind {
+                    Write::Marks => crate::source::WriteKind::Marks,
+                    Write::Moves => crate::source::WriteKind::Moves,
+                    Write::Drafts => crate::source::WriteKind::Drafts,
+                    Write::Send => crate::source::WriteKind::Send,
+                })
+            })
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Sync {
@@ -152,6 +189,7 @@ pub struct Mcp {
 pub struct Config {
     pub general: General,
     pub engine: Engine,
+    pub mailbox: Mailbox,
     pub sync: Sync,
     pub notifications: Notifications,
     pub images: Images,
@@ -343,6 +381,25 @@ mod tests {
         assert_eq!(config.general.theme, Theme::Dark);
         assert!(Config::parse("[general]\ntheme = \"purple\"").is_err());
         assert!(Config::parse("[general\ntheme = ").is_err());
+    }
+
+    #[test]
+    fn the_mailbox_is_only_read_unless_the_settings_say_otherwise() {
+        use crate::source::Writes;
+        assert_eq!(Config::default().mailbox.permissions(), Writes::NONE);
+        let config = Config::parse("[mailbox]\nwrites = [\"marks\", \"drafts\"]").unwrap();
+        assert_eq!(
+            config.mailbox.permissions(),
+            Writes {
+                marks: true,
+                drafts: true,
+                ..Writes::NONE
+            }
+        );
+        let all = Config::parse("[mailbox]\nwrites = [\"marks\", \"moves\", \"drafts\", \"send\"]");
+        assert_eq!(all.unwrap().mailbox.permissions(), Writes::ALL);
+        // A word that is not a kind of write is an error, not a silent permission.
+        assert!(Config::parse("[mailbox]\nwrites = [\"everything\"]").is_err());
     }
 
     #[test]

@@ -16,7 +16,7 @@ use rustlook_core::compose::{Draft, Original, QuoteLabels};
 use rustlook_core::config::Config;
 use rustlook_core::engine::{EngineError, EngineResult, MailEngine};
 use rustlook_core::html::{Document, ImageSource};
-use rustlook_core::source::{Session, SourceError};
+use rustlook_core::source::{Session, SourceError, WriteKind};
 use rustlook_core::store::{
     Account, Attachment, Folder, FolderKind, Message, OutboxEntry, Recipient, SearchHit,
     SearchQuery,
@@ -227,6 +227,11 @@ impl AppState {
     /// Whether the mailbox is only read: no action changes it.
     pub fn is_read_only(&self) -> bool {
         self.engine.is_read_only()
+    }
+
+    /// Whether this kind of change is allowed on this mailbox.
+    pub fn may(&self, kind: WriteKind) -> bool {
+        self.engine.may(kind)
     }
 
     /// Whether there is a connection to open, as opposed to a mailbox that is just there.
@@ -892,7 +897,7 @@ impl AppState {
             self.load_inline_images(id, inline, cx);
         }
         // A mailbox that is only read keeps its unread marks.
-        if unread && !self.engine.is_read_only() {
+        if unread && self.engine.may(WriteKind::Marks) {
             self.mark_read(&[id], true, cx);
         }
     }

@@ -15,7 +15,7 @@ use rustlook_core::bridge::{LiveBridge, LiveOptions};
 use rustlook_core::config::{self, Config};
 use rustlook_core::demo::DemoSource;
 use rustlook_core::engine::{MailEngine, SyncOptions};
-use rustlook_core::owa_source::OwaSource;
+use rustlook_core::owa_source::{self, OwaSource};
 use rustlook_core::paths::AppPaths;
 use rustlook_core::source::Session;
 use rustlook_core::store::Store;
@@ -108,8 +108,9 @@ fn demo_backend(config: &Config, filler: usize) -> Backend {
 /// The user's mailbox, through Outlook Web in Rustlook's own browser profile, with the cache
 /// on disk.
 ///
-/// The mailbox is only read for now: the engine refuses every action before it reaches the
-/// cache or the server.
+/// The mailbox is only read unless the settings allow some changes, and then only those
+/// whose requests have been proven on a real mailbox: the engine refuses every other action
+/// before it reaches the cache or the server.
 fn live_backend(config: &Config) -> Result<Backend, String> {
     let paths = AppPaths::detect().ok_or("the OS gives no home folder")?;
     let database = paths.database();
@@ -135,11 +136,13 @@ fn live_backend(config: &Config) -> Result<Backend, String> {
         engine.browser_path = config.engine.browser_path.clone();
         Arc::new(LiveBridge::new(web_engine::create(engine), options))
     };
-    let source = Arc::new(OwaSource::new(bridge.clone()));
+    // What the settings ask for, within what has been proven on a real mailbox.
+    let writes = owa_source::proven(config.mailbox.permissions());
+    let source = Arc::new(OwaSource::new(bridge.clone()).allowing(writes));
     Ok(Backend {
         engine: MailEngine::new(Arc::new(store), source, SyncOptions::from(&config.sync))
             .with_attachment_dir(paths.attachments_dir())
-            .read_only(),
+            .allowing(writes),
         session: Some(bridge),
         demo: false,
     })

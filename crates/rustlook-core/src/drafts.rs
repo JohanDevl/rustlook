@@ -10,6 +10,7 @@ use rustlook_store::{FolderKind, NewMessage, Recipient};
 use crate::compose::{Draft, Problem};
 use crate::engine::{EngineError, EngineResult, MailEngine, now_millis};
 use crate::html::{Document, sanitize};
+use crate::source::WriteKind;
 
 /// Where the Markdown of a draft is kept in the cache.
 fn source_key(account_id: i64, remote_id: &str) -> String {
@@ -20,7 +21,7 @@ impl MailEngine {
     /// Saves the draft on the server and mirrors it in the cache. Returns its id in the
     /// cache. The draft learns the id the server gave it, so the next save updates it.
     pub async fn save_draft(&self, account_id: i64, draft: &mut Draft) -> EngineResult<i64> {
-        self.check_writable()?;
+        self.check_writable(WriteKind::Drafts)?;
         let folder = self
             .store
             .folder_by_kind(account_id, FolderKind::Drafts)?
@@ -81,7 +82,7 @@ impl MailEngine {
     ///
     /// This is the only way mail leaves Rustlook. The caller asks the user first.
     pub async fn send_draft(&self, account_id: i64, draft: &mut Draft) -> EngineResult<()> {
-        self.check_writable()?;
+        self.check_writable(WriteKind::Send)?;
         let blocking: Vec<Problem> = draft
             .problems()
             .into_iter()
@@ -112,10 +113,8 @@ impl MailEngine {
         let Some(remote_id) = &draft.remote_id else {
             return Ok(());
         };
-        self.check_writable()?;
-        self.source
-            .delete_messages(std::slice::from_ref(remote_id))
-            .await?;
+        self.check_writable(WriteKind::Drafts)?;
+        self.source.discard_draft(remote_id).await?;
         self.store
             .forget_remote_ids(account_id, std::slice::from_ref(remote_id))?;
         self.store.remove_meta(&source_key(account_id, remote_id))?;
