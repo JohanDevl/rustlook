@@ -137,6 +137,13 @@ pub trait MailSource: Send + Sync {
     /// The body and the attachment list of one message.
     fn body<'a>(&'a self, remote_id: &'a str) -> BoxFuture<'a, SourceResult<FetchedBody>>;
 
+    /// The content of a file attached to a message.
+    fn attachment<'a>(
+        &'a self,
+        message_remote_id: &'a str,
+        attachment_remote_id: &'a str,
+    ) -> BoxFuture<'a, SourceResult<Vec<u8>>>;
+
     fn set_read<'a>(
         &'a self,
         remote_ids: &'a [String],

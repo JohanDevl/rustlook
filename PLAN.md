@@ -11,7 +11,7 @@ Suivi des jalons, des décisions et des problèmes ouverts. Mis à jour à chaqu
 | **M1.5** | Découverte et documentation des endpoints d'Outlook Web, fixtures anonymisées | Seconde capture analysée (workers suivis) : dossiers, liste, conversation, brouillon, envoi, déplacement, marquage documentés. `FindFolder` vérifié en direct. **À vérifier en direct** : `FindItem` et `GetItem` appelés par Rustlook, recherche serveur |
 | **M2** | Sync des dossiers et des messages vers SQLite | Branché sur Outlook Web en lecture (`OwaSource`), testé de bout en bout sur fixtures ; **essai sur la vraie boîte à faire** (demande une reconnexion de l'utilisateur) |
 | **M3** | UI de lecture GPUI, au clavier | Fenêtre à trois panneaux, clavier, palette, écran de connexion : fait et testé sur la boîte de démonstration ; à essayer sur la vraie boîte |
-| **M4** | Recherche locale (FTS5) et serveur | Recherche locale avec opérateurs dans l'interface ; reste la recherche serveur |
+| **M4** | Recherche locale (FTS5) et serveur | Recherche locale avec opérateurs, mots surlignés dans la liste et dans le message, complément serveur fusionné et sans doublon : fait et testé sur la boîte de démonstration. **Reste l'appel de recherche d'Outlook Web** (à essayer en lecture seule après reconnexion) |
 | **M5** | Rédaction : nouveau message, réponses, transfert, brouillons, pièces jointes | Fait et testé sur la boîte de démonstration (panneau de rédaction, Markdown, complétion des destinataires, brouillon enregistré tout seul, confirmation avant envoi). **Reste à brancher sur Outlook Web**, écriture par écriture, avec l'accord de l'utilisateur |
 | M6 | Temps réel et notifications (bonus) | À faire |
 | M7 | Calendrier en lecture seule (bonus) | À faire |
@@ -74,6 +74,10 @@ déplacement, marquage) attend un accord explicite.
   - `drafts` : brouillon enregistré sur le serveur et reflété dans le cache, envoi,
     abandon, réouverture d'un brouillon tel qu'il a été tapé, complétion des destinataires
     (cache d'abord, annuaire ensuite) ;
+  - `attachments` : téléchargement à la demande, fichier gardé sur disque, nom de fichier
+    assaini (il vient de l'expéditeur), liste des types que l'OS exécuterait ;
+  - `html::highlight` : mots cherchés marqués dans un document ;
+  - recherche serveur (`search_server`) : ce que le serveur trouve rejoint le cache ;
   - `owa_source::OwaSource` : la boîte d'Outlook Web à travers le bridge, en lecture ;
     seuls les dossiers de courrier sont gardés, les dossiers connus d'abord ;
   - moteur en lecture seule (`MailEngine::read_only`) : toute action est refusée avant de
@@ -90,7 +94,11 @@ déplacement, marquage) attend un accord explicite.
     lecture), barre d'état, thème clair ou sombre, anglais et français ;
   - tout au clavier : `j`/`k`, `Entrée`, `g i`, `/`, palette `Ctrl+K`, raccourcis
     modifiables dans `config.toml` ;
-  - recherche locale avec opérateurs ; images distantes bloquées par défaut ;
+  - recherche locale avec opérateurs, mots surlignés, complément serveur quand le cache
+    trouve peu ou sur `Entrée` ;
+  - images distantes bloquées par défaut, chargées à la demande (`i`) ou pour un expéditeur
+    de confiance (`Maj+I`) par un client HTTP minimal (`pictures`) ; images `cid:` du
+    message toujours affichées ; pièces jointes ouvertes par l'OS (`p`), jamais exécutées ;
   - panneau de rédaction à la place du panneau de lecture : `c`, `r`, `a`, `f`, `Tab`
     entre les champs, `Ctrl+Entrée` puis confirmation pour envoyer, `Échap` garde le
     brouillon, fichiers par sélecteur ou glisser-déposer ;
@@ -202,6 +210,20 @@ travail locales, non versionnées.
     enregistré 1,5 s après la dernière frappe, les appels en file pour ne jamais créer
     deux brouillons. `Échap` ferme et garde, l'abandon supprime aussi côté serveur.
 
+22. **Images distantes : un client HTTP propre à Rustlook, réduit au minimum.** GPUI n'en
+    a pas par défaut. `GET` en `http(s)` seulement, sans cookie, identifiant ni referrer,
+    taille et durée bornées, aucune adresse de la machine ou du réseau local. C'est le seul
+    accès réseau hors de la page Outlook Web, et il ne part que si l'utilisateur a demandé
+    les images. Documenté dans `SECURITY.md`.
+23. **Une pièce jointe n'est jamais exécutée.** Les types que l'OS lancerait (programmes,
+    scripts, installeurs, raccourcis) et les fichiers sans extension sont seulement montrés
+    dans leur dossier. Le nom du fichier, fourni par l'expéditeur, est assaini et chaque
+    pièce jointe a son propre dossier.
+24. **Recherche serveur fusionnée par le cache.** Les messages trouvés par le serveur sont
+    ajoutés au cache, dans leur dossier ; la recherche locale est relancée et donne un seul
+    résultat fusionné, avec opérateurs et surlignage. Un résultat serveur n'écrase jamais
+    un message déjà en cache (il peut porter une action locale en attente).
+
 ## Problèmes ouverts
 
 - **Windows sans « Rester connecté » ni compte Windows d'entreprise** : avec WebView2,
@@ -217,6 +239,10 @@ travail locales, non versionnées.
   suppression, brouillon et envoi. Les formes sont capturées (`ApplyConversationAction`,
   `CreateItem`, `UpdateItem`) ; les pièces jointes (`CreateAttachment`) et la recherche
   d'annuaire ne le sont pas. À ouvrir une par une sur la vraie boîte.
+- **Pièces jointes et recherche côté Outlook Web** : `OwaSource` ne sait pas encore
+  télécharger une pièce jointe (`GetAttachment`, non capturé) ni chercher sur le serveur.
+  Sur la vraie boîte, les images `cid:` restent donc des emplacements vides pour l'instant.
+- **Vue par conversation** (option du cahier des charges, §8.1) : pas encore faite.
 - **Brouillon écrit ailleurs** : rouvert comme texte brut (mise en forme perdue), et ses
   pièces jointes ne sont pas reprises.
 - **Outlook Web redirige vers `outlook.cloud.microsoft`.** Les trois hôtes

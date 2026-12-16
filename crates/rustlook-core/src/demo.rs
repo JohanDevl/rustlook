@@ -4,6 +4,7 @@
 //! the actions with it, and `rustlook --demo` shows the app with invented mail, so nobody
 //! needs a real account to try, develop or take a screenshot.
 
+use std::collections::HashMap;
 use std::sync::Mutex;
 
 use rustlook_bridge::engine::BoxFuture;
@@ -26,6 +27,10 @@ struct DemoMessage {
     attachments: Vec<NewAttachment>,
 }
 
+/// The pictures of the demo mailbox: a screenshot sent as a file and one shown in the text.
+const DEMO_SETTINGS_PNG: &[u8] = include_bytes!("../assets/demo-settings.png");
+const DEMO_TOGGLE_PNG: &[u8] = include_bytes!("../assets/demo-toggle.png");
+
 #[derive(Default)]
 struct State {
     mailbox: Mailbox,
@@ -40,6 +45,8 @@ struct State {
     /// The people of the organization, beyond those who wrote.
     directory: Vec<Recipient>,
     drafts_made: u64,
+    /// The content of the attachments, by attachment id.
+    files: HashMap<String, Vec<u8>>,
 }
 
 impl State {
@@ -131,6 +138,13 @@ impl DemoSource {
                 attachments.iter().any(|attachment| !attachment.is_inline);
             state.messages[index].attachments = attachments;
         }
+    }
+
+    /// Gives an attachment its content.
+    pub fn set_attachment_content(&self, attachment_remote_id: &str, content: Vec<u8>) {
+        self.lock()
+            .files
+            .insert(attachment_remote_id.to_owned(), content);
     }
 
     /// Removes a message as another device would.
@@ -335,6 +349,33 @@ impl MailSource for DemoSource {
                 attachments: state.messages[index].attachments.clone(),
                 recipients: None,
             })
+        })
+    }
+
+    fn attachment<'a>(
+        &'a self,
+        message_remote_id: &'a str,
+        attachment_remote_id: &'a str,
+    ) -> BoxFuture<'a, SourceResult<Vec<u8>>> {
+        Box::pin(async move {
+            let mut state = self.lock();
+            state.enter(format!(
+                "attachment {message_remote_id} {attachment_remote_id}"
+            ))?;
+            let listed = state.position(message_remote_id).is_some_and(|index| {
+                state.messages[index]
+                    .attachments
+                    .iter()
+                    .any(|attachment| attachment.remote_id == attachment_remote_id)
+            });
+            state
+                .files
+                .get(attachment_remote_id)
+                .filter(|_| listed)
+                .cloned()
+                .ok_or_else(|| {
+                    SourceError::Refused(format!("no attachment {attachment_remote_id}"))
+                })
         })
     }
 
@@ -650,7 +691,7 @@ const SAMPLES: [Sample; 12] = [
         age_minutes: 47,
         read: false,
         flagged: false,
-        body: "<p>Reproduced on my machine. The toggle sends the right value, the list just does not refresh.</p><blockquote><p>The setting looks saved, but the old value comes back after a restart.</p><blockquote><p>Which build is it?</p></blockquote></blockquote><p>Alan</p>",
+        body: "<p>Reproduced on my machine. The toggle sends the right value, the list just does not refresh.</p><blockquote><p>The setting looks saved, but the old value comes back after a restart.</p><blockquote><p>Which build is it?</p></blockquote></blockquote><p><img src=\"cid:toggle@demo.example\" alt=\"The toggle\" width=\"240\" height=\"80\"></p><p>Alan</p>",
     },
     Sample {
         id: "demo-03",
@@ -841,14 +882,26 @@ impl DemoSource {
         }
         source.add_attachments(
             "demo-02",
-            vec![NewAttachment {
-                remote_id: "demo-02-a1".into(),
-                name: "settings.png".into(),
-                mime_type: "image/png".into(),
-                size: 184_320,
-                ..NewAttachment::default()
-            }],
+            vec![
+                NewAttachment {
+                    remote_id: "demo-02-a1".into(),
+                    name: "settings.png".into(),
+                    mime_type: "image/png".into(),
+                    size: DEMO_SETTINGS_PNG.len() as i64,
+                    ..NewAttachment::default()
+                },
+                NewAttachment {
+                    remote_id: "demo-02-a2".into(),
+                    name: "toggle.png".into(),
+                    mime_type: "image/png".into(),
+                    size: DEMO_TOGGLE_PNG.len() as i64,
+                    is_inline: true,
+                    content_id: Some("toggle@demo.example".into()),
+                },
+            ],
         );
+        source.set_attachment_content("demo-02-a1", DEMO_SETTINGS_PNG.to_vec());
+        source.set_attachment_content("demo-02-a2", DEMO_TOGGLE_PNG.to_vec());
         let senders = [
             "Grace Hopper",
             "Alan Turing",
@@ -1017,7 +1070,7 @@ mod tests {
             run(source.body("demo-12")).unwrap().content,
             BodyContent::Text(_)
         ));
-        assert_eq!(run(source.body("demo-02")).unwrap().attachments.len(), 1);
+        assert_eq!(run(source.body("demo-02")).unwrap().attachments.len(), 2);
         assert!(run(source.body("missing")).is_err());
     }
 }

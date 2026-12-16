@@ -70,11 +70,12 @@ Everything is reachable from the keyboard. `Ctrl` is `Cmd` on macOS.
 | `j` / `k`, arrows | Next / previous message |
 | `Enter` | Open the message, then move to the reading pane |
 | `Space` / `Shift+Space` | Scroll the message |
-| `/` | Search the cache: words, `from:`, `to:`, `subject:`, `has:attachment`, `is:unread`, `is:flagged`, `before:`, `after:` |
+| `/` | Search: words, `from:`, `to:`, `subject:`, `has:attachment`, `is:unread`, `is:flagged`, `before:`, `after:`. The cache answers at once; `Enter` also asks the server |
 | `g i`, `g s`, `g d` | Go to Inbox, Sent Items, Drafts |
 | `Ctrl+K` | Command palette: every command and every folder |
 | `Ctrl+1` / `2` / `3` | Focus the folders, the list, the reading pane |
-| `i` | Show the remote pictures of the open message (blocked by default) |
+| `i` / `Shift+I` | Show the remote pictures of the open message (blocked by default) / always for this sender |
+| `p` | Open an attachment with the app your OS has for it; programs and scripts are only shown in their folder |
 | `o` | Open Outlook on the web in your browser |
 | `Ctrl+R` | Check for new mail now |
 | `e`, `#`, `u`, `s`, `v` | Archive, delete, read/unread, flag, move (demo mailbox only for now) |

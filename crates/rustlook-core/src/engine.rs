@@ -34,6 +34,10 @@ pub enum EngineError {
     NoSuchFolder(&'static str),
     #[error("the messages belong to different accounts")]
     MixedAccounts,
+    #[error("attachment {0} is not in the cache")]
+    UnknownAttachment(i64),
+    #[error("the attachment could not be written: {0}")]
+    AttachmentFile(String),
     #[error("account {0} is not in the cache")]
     UnknownAccount(i64),
     #[error("draft {0} is not in the cache")]
@@ -125,6 +129,8 @@ pub struct MailEngine {
     pub(crate) source: Arc<dyn MailSource>,
     options: SyncOptions,
     read_only: bool,
+    /// Where downloaded attachments are kept.
+    pub(crate) attachment_dir: Option<Arc<std::path::PathBuf>>,
 }
 
 impl MailEngine {
@@ -134,7 +140,15 @@ impl MailEngine {
             source,
             options,
             read_only: false,
+            attachment_dir: None,
         }
+    }
+
+    /// With a folder to keep downloaded attachments in. Without one, they go to a folder of
+    /// the temporary files of the OS.
+    pub fn with_attachment_dir(mut self, folder: impl Into<std::path::PathBuf>) -> Self {
+        self.attachment_dir = Some(Arc::new(folder.into()));
+        self
     }
 
     /// An engine that reads the mailbox and never changes it: every action is refused before

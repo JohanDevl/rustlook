@@ -43,6 +43,8 @@ struct Mailbox {
 struct App {
     window: WindowHandle<Root>,
     workspace: Entity<Workspace>,
+    /// Where the attachments the tests open are downloaded. Gone with the test.
+    files: tempfile::TempDir,
     state: Entity<AppState>,
     source: Arc<DemoSource>,
 }
@@ -65,7 +67,9 @@ impl App {
         });
         let source = Arc::new(DemoSource::sample(NOW, 0));
         let store = Arc::new(Store::open_in_memory().unwrap());
-        let mut engine = MailEngine::new(store, source.clone(), SyncOptions::default());
+        let files = tempfile::tempdir().unwrap();
+        let mut engine = MailEngine::new(store, source.clone(), SyncOptions::default())
+            .with_attachment_dir(files.path());
         if mailbox.read_only {
             engine = engine.read_only();
         }
@@ -98,6 +102,7 @@ impl App {
         App {
             window,
             workspace,
+            files,
             state,
             source,
         }
@@ -1078,4 +1083,68 @@ fn enter_asks_the_server_at_once_and_a_failure_leaves_the_local_results(cx: &mut
             .map(|search| search.server.clone())),
         Some(ServerSearch::Failed(_))
     ));
+}
+
+// ---------------------------------------------------------------------------------------
+// Attachments
+// ---------------------------------------------------------------------------------------
+
+#[gpui_kit::test]
+fn pictures_carried_by_the_message_show_without_asking(cx: &mut TestAppContext) {
+    let app = App::start(cx);
+    app.press(cx, &["j", "j"]);
+    assert_eq!(app.selected(cx).as_deref(), Some("demo-02"));
+    let (html, blocked) = app.read(cx, |state| match &state.opened.as_ref().unwrap().body {
+        Body::Ready {
+            html,
+            blocked_images,
+            ..
+        } => (html.clone(), *blocked_images),
+        other => panic!("the body is {other:?}"),
+    });
+    assert!(html.contains("src=\"data:image/png;base64,iVBOR"), "{html}");
+    assert!(!html.contains("cid:"), "{html}");
+    assert_eq!(blocked, 0, "nothing of this message comes from the web");
+    // The picture of the text is not listed among the files to open.
+    let files = app.read(cx, |state| {
+        state
+            .opened
+            .as_ref()
+            .unwrap()
+            .attachments
+            .iter()
+            .filter(|file| !file.is_inline)
+            .map(|file| file.name.clone())
+            .collect::<Vec<_>>()
+    });
+    assert_eq!(files, ["settings.png"]);
+}
+
+#[gpui_kit::test]
+fn p_downloads_the_attachment_and_hands_it_to_the_os(cx: &mut TestAppContext) {
+    let app = App::start(cx);
+    // No message, or a message without a file: nothing happens.
+    app.press(cx, &["p", "j", "p"]);
+    assert!(cx.update(|cx| app.workspace.read(cx).last_attachment().is_none()));
+
+    app.press(cx, &["j", "p"]);
+    let path = cx
+        .update(|cx| {
+            app.workspace
+                .read(cx)
+                .last_attachment()
+                .map(|path| path.to_owned())
+        })
+        .expect("the attachment was opened");
+    assert!(path.starts_with(app.files.path()), "{}", path.display());
+    assert_eq!(path.file_name().unwrap(), "settings.png");
+    assert!(std::fs::read(&path).unwrap().starts_with(b"\x89PNG"));
+    // It was downloaded once, on demand, and not when the message was opened.
+    let downloads: Vec<String> = app
+        .source
+        .calls()
+        .into_iter()
+        .filter(|call| call.starts_with("attachment demo-02 demo-02-a1"))
+        .collect();
+    assert_eq!(downloads.len(), 1);
 }

@@ -12,6 +12,8 @@ use gpui_kit::{
     AppContext as _, Context, ParentElement as _, SharedString, Styled as _, Window, div,
 };
 
+use rustlook_core::compose::format_size;
+
 use crate::i18n::{Text, t};
 use crate::keymap::{self, Command as KeyCommand};
 use crate::workspace::{Workspace, folder_icon, folder_name};
@@ -23,6 +25,7 @@ pub enum Entry {
     OpenFolder(i64),
     MoveTo(i64),
     OpenMessage(i64),
+    OpenAttachment(i64),
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -31,6 +34,8 @@ pub enum Mode {
     Everything,
     /// Folders to move the selected message to.
     MoveTo,
+    /// The files of the open message.
+    Attachments,
 }
 
 struct Item {
@@ -67,6 +72,21 @@ fn groups(workspace: &Workspace, mode: Mode, cx: &Context<Workspace>) -> Vec<Gro
         return vec![Group {
             heading: t(Text::MoveToFolder).into(),
             items: folder_items(Entry::MoveTo),
+        }];
+    }
+    if mode == Mode::Attachments {
+        let files = state.opened.iter().flat_map(|opened| &opened.attachments);
+        return vec![Group {
+            heading: t(Text::Attachments).into(),
+            items: files
+                .filter(|file| !file.is_inline)
+                .map(|file| Item {
+                    label: file.name.clone().into(),
+                    hint: format_size(file.size.max(0) as u64).into(),
+                    icon: Some(gpui_kit::assets::IconName::Paperclip),
+                    entry: Entry::OpenAttachment(file.id),
+                })
+                .collect(),
         }];
     }
     let (resolved, _) = keymap::resolve(&state.config().keys, mac);
@@ -123,6 +143,7 @@ pub fn open(
     let placeholder = match mode {
         Mode::Everything => t(Text::TypeACommand),
         Mode::MoveTo => t(Text::MoveToFolder),
+        Mode::Attachments => t(Text::OpenAttachment),
     };
     let focus_state = state.clone();
     window.open_dialog(cx, move |dialog, _, _| {

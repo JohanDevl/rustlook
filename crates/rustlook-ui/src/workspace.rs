@@ -23,6 +23,7 @@ use gpui_kit::{
     Subscription, Window, div, point, px,
 };
 use jiff::tz::TimeZone;
+use rustlook_core::attachments::opens_safely;
 use rustlook_core::compose::{Draft, QuoteLabels};
 use rustlook_core::html::find_matches;
 use rustlook_core::store::{Folder, FolderKind, Message};
@@ -384,6 +385,8 @@ pub struct Workspace {
     /// The message being written, shown in place of the reading pane.
     compose: Option<Entity<ComposeView>>,
     _compose_subscription: Option<Subscription>,
+    /// The file of the attachment opened last.
+    last_attachment: Option<std::path::PathBuf>,
     /// Whether the welcome screen is shown in place of the panes.
     welcome_shown: bool,
     focus: FocusHandle,
@@ -423,6 +426,7 @@ impl Workspace {
             search_open: false,
             compose: None,
             _compose_subscription: None,
+            last_attachment: None,
             welcome_shown: false,
             focus: cx.focus_handle(),
             folders_focus: cx.focus_handle(),
@@ -657,6 +661,22 @@ impl Workspace {
             }
             "show_images" => self.state.update(cx, |state, cx| state.show_images(cx)),
             "trust_sender" => self.state.update(cx, |state, cx| state.trust_sender(cx)),
+            "open_attachment" => {
+                let files: Vec<i64> = self
+                    .state
+                    .read(cx)
+                    .opened
+                    .iter()
+                    .flat_map(|opened| &opened.attachments)
+                    .filter(|file| !file.is_inline)
+                    .map(|file| file.id)
+                    .collect();
+                match files[..] {
+                    [] => window.push_notification(t(Text::NoAttachment), cx),
+                    [only] => self.open_attachment(only, window, cx),
+                    _ => palette::open(self, Mode::Attachments, window, cx),
+                }
+            }
             "go_inbox" => self.go_to(FolderKind::Inbox, window, cx),
             "go_sent" => self.go_to(FolderKind::Sent, window, cx),
             "go_drafts" => self.go_to(FolderKind::Drafts, window, cx),
@@ -689,6 +709,45 @@ impl Workspace {
             }
             _ => {}
         }
+    }
+
+    /// Downloads an attachment if needed, then hands it to the OS: opened with the app the
+    /// OS has for it, or only shown in its folder when it is a kind of file the OS would run.
+    pub fn open_attachment(
+        &mut self,
+        attachment_id: i64,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let file = self
+            .state
+            .update(cx, |state, cx| state.attachment_file(attachment_id, cx));
+        cx.spawn_in(window, async move |this, cx| {
+            let outcome = file.await;
+            _ = this.update_in(cx, |this, window, cx| match outcome {
+                Ok(path) => {
+                    let name = path
+                        .file_name()
+                        .map(|name| name.to_string_lossy().into_owned())
+                        .unwrap_or_default();
+                    this.last_attachment = Some(path.clone());
+                    if opens_safely(&name) {
+                        cx.open_with_system(&path);
+                    } else {
+                        window.push_notification(t(Text::AttachmentNotOpened), cx);
+                        cx.reveal_path(&path);
+                    }
+                }
+                Err(reason) => window
+                    .push_notification(format!("{} : {reason}", t(Text::AttachmentFailed)), cx),
+            });
+        })
+        .detach();
+    }
+
+    /// The file of the attachment opened last, once it is on disk.
+    pub fn last_attachment(&self) -> Option<&std::path::Path> {
+        self.last_attachment.as_deref()
     }
 
     /// The compose pane, when a message is being written.
@@ -797,6 +856,7 @@ impl Workspace {
                 self.state.update(cx, |state, cx| state.open_folder(id, cx));
                 self.focus_list(window, cx);
             }
+            Entry::OpenAttachment(id) => self.open_attachment(id, window, cx),
             Entry::MoveTo(id) => {
                 self.state
                     .update(cx, |state, cx| state.move_selected(id, cx));
@@ -1122,7 +1182,9 @@ impl Workspace {
                                         .iter()
                                         .filter(|file| !file.is_inline)
                                         .map(|file| {
+                                            let id = file.id;
                                             h_flex()
+                                                .id(("attachment", id as u64))
                                                 .gap_1()
                                                 .px_2()
                                                 .py_0p5()
@@ -1130,6 +1192,13 @@ impl Workspace {
                                                 .border_1()
                                                 .border_color(cx.theme().border)
                                                 .text_xs()
+                                                .cursor_pointer()
+                                                .hover(|chip| chip.bg(cx.theme().accent))
+                                                .on_click(cx.listener(
+                                                    move |this, _, window, cx| {
+                                                        this.open_attachment(id, window, cx);
+                                                    },
+                                                ))
                                                 .child(
                                                     Icon::new(
                                                         gpui_kit::assets::IconName::Paperclip,
@@ -1432,6 +1501,7 @@ impl Render for Workspace {
             FocusReader => "focus_reader",
             ShowImages => "show_images",
             TrustSender => "trust_sender",
+            OpenAttachment => "open_attachment",
             OpenInOutlook => "open_in_outlook",
             ToggleTheme => "toggle_theme",
             Quit => "quit",

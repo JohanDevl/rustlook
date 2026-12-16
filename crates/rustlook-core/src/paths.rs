@@ -67,6 +67,11 @@ impl AppPaths {
         self.data_dir.join(BROWSER_PROFILE_DIR)
     }
 
+    /// Where downloaded attachments are kept.
+    pub fn attachments_dir(&self) -> PathBuf {
+        self.data_dir.join("attachments")
+    }
+
     pub fn log_dir(&self) -> PathBuf {
         self.data_dir.join(LOG_DIR)
     }

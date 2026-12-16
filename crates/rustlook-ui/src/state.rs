@@ -4,17 +4,18 @@
 //! the UI never waits for the network, and asks the [`MailEngine`] for the rest in the
 //! background.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::future::Future;
 use std::path::PathBuf;
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 use gpui_kit::{AppContext as _, Context, EventEmitter, Task};
+use rustlook_core::attachments::data_url;
 use rustlook_core::compose::{Draft, Original, QuoteLabels};
 use rustlook_core::config::Config;
 use rustlook_core::engine::{EngineError, EngineResult, MailEngine};
-use rustlook_core::html::Document;
+use rustlook_core::html::{Document, ImageSource};
 use rustlook_core::source::{Session, SourceError};
 use rustlook_core::store::{
     Account, Attachment, Folder, FolderKind, Message, OutboxEntry, Recipient, SearchHit,
@@ -32,6 +33,8 @@ const SERVER_SEARCH_MIN_CHARS: usize = 3;
 const SERVER_SEARCH_LIMIT: usize = 50;
 /// How long after the last keystroke the server is asked.
 const SERVER_SEARCH_DELAY: Duration = Duration::from_millis(600);
+/// A picture shown in the text of a message is not fetched by itself above this size.
+const INLINE_IMAGE_LIMIT: i64 = 5 * 1024 * 1024;
 
 /// The async runtime the engine runs on. GPUI has its own executor for the interface.
 pub fn runtime() -> &'static tokio::runtime::Runtime {
@@ -78,6 +81,8 @@ pub struct Opened {
     pub message: Message,
     pub body: Body,
     pub attachments: Vec<Attachment>,
+    /// The pictures the text shows from its own attachments, as `data:` URLs by content id.
+    pub inline_images: HashMap<String, String>,
 }
 
 /// The results of a search, shown in place of the folder.
@@ -138,6 +143,7 @@ pub struct AppState {
     body_task: Option<Task<()>>,
     poll_task: Option<Task<()>>,
     search_task: Option<Task<()>>,
+    inline_task: Option<Task<()>>,
 }
 
 impl EventEmitter<StateEvent> for AppState {}
@@ -192,6 +198,7 @@ impl AppState {
             body_task: None,
             poll_task: None,
             search_task: None,
+            inline_task: None,
         }
     }
 
@@ -624,6 +631,7 @@ impl AppState {
         self.opened = None;
         self.open_generation += 1;
         self.body_task = None;
+        self.inline_task = None;
     }
 
     /// Selects a message and opens it in the reading pane.
@@ -671,6 +679,7 @@ impl AppState {
             message,
             body: Body::Loading,
             attachments: Vec::new(),
+            inline_images: HashMap::new(),
         });
         cx.notify();
         let engine = self.engine.clone();
@@ -732,6 +741,7 @@ impl AppState {
                 Document::from_sanitized_html(&body.html),
                 allow_remote,
                 &terms,
+                &opened.inline_images,
             ),
             Some(Err(error)) => {
                 if let EngineError::Source(_) = &error {
@@ -742,11 +752,106 @@ impl AppState {
             None => Body::Failed("the message could not be loaded".into()),
         };
         let unread = !opened.message.is_read && matches!(opened.body, Body::Ready { .. });
+        // The pictures the text shows from its own attachments are part of the message:
+        // they are fetched without asking, unlike pictures from the web.
+        let wanted: Vec<String> = match &opened.body {
+            Body::Ready { document, .. } => document
+                .attachment_ids()
+                .into_iter()
+                .map(content_key)
+                .collect(),
+            _ => Vec::new(),
+        };
+        let inline: Vec<(String, i64, String)> = opened
+            .attachments
+            .iter()
+            .filter(|file| file.size <= INLINE_IMAGE_LIMIT)
+            .filter_map(|file| {
+                let key = content_key(file.content_id.as_deref()?);
+                wanted
+                    .contains(&key)
+                    .then(|| (key, file.id, file.mime_type.clone()))
+            })
+            .collect();
         cx.notify();
+        if !inline.is_empty() {
+            self.load_inline_images(id, inline, cx);
+        }
         // A mailbox that is only read keeps its unread marks.
         if unread && !self.engine.is_read_only() {
             self.mark_read(&[id], true, cx);
         }
+    }
+
+    /// Fetches the pictures a message shows from its own attachments, then draws them.
+    fn load_inline_images(
+        &mut self,
+        message_id: i64,
+        inline: Vec<(String, i64, String)>,
+        cx: &mut Context<Self>,
+    ) {
+        let engine = self.engine.clone();
+        let work = self.engine_task(cx, async move {
+            let mut images = HashMap::new();
+            for (key, attachment_id, mime_type) in inline {
+                // A picture that cannot be fetched keeps its placeholder.
+                if let Ok(bytes) = engine.attachment_bytes(attachment_id).await {
+                    images.insert(key, data_url(&mime_type, &bytes));
+                }
+            }
+            images
+        });
+        self.inline_task = Some(cx.spawn(async move |this, cx| {
+            let Some(images) = work.await else {
+                return;
+            };
+            _ = this.update(cx, |state, cx| {
+                let allow_remote = state.images_allowed.contains(&message_id)
+                    || state.opened.as_ref().is_some_and(|opened| {
+                        state
+                            .config
+                            .is_trusted_sender(&opened.message.sender.address)
+                    });
+                let terms = state.highlight_terms();
+                let Some(opened) = state
+                    .opened
+                    .as_mut()
+                    .filter(|opened| opened.message.id == message_id)
+                else {
+                    return;
+                };
+                opened.inline_images = images;
+                if let Body::Ready { document, .. } = &opened.body {
+                    opened.body = ready_body(
+                        document.clone(),
+                        allow_remote,
+                        &terms,
+                        &opened.inline_images,
+                    );
+                    cx.notify();
+                }
+            });
+        }));
+    }
+
+    /// The attachment as a file on disk, downloaded if it was not yet.
+    pub fn attachment_file(
+        &self,
+        attachment_id: i64,
+        cx: &Context<Self>,
+    ) -> Task<Result<PathBuf, String>> {
+        let engine = self.engine.clone();
+        let task = self.engine_task(
+            cx,
+            async move { engine.attachment_file(attachment_id).await },
+        );
+        cx.background_spawn(async move {
+            match task.await {
+                Some(Ok(path)) => Ok(path),
+                Some(Err(error)) => Err(error.to_string()),
+                None => Err("the download stopped unexpectedly".into()),
+            }
+        })
     }
 
     /// Opens the selected message again, after a failure.
@@ -764,7 +869,7 @@ impl AppState {
         };
         self.images_allowed.insert(opened.message.id);
         if let Body::Ready { document, .. } = &opened.body {
-            opened.body = ready_body(document.clone(), true, &terms);
+            opened.body = ready_body(document.clone(), true, &terms, &opened.inline_images);
             cx.notify();
         }
     }
@@ -996,10 +1101,26 @@ impl AppState {
     }
 }
 
-fn ready_body(document: Document, allow_remote: bool, terms: &[String]) -> Body {
+/// A content id as a message and its attachment list both name it: without the angle
+/// brackets some mailers put around it, whatever the case.
+fn content_key(id: &str) -> String {
+    id.trim().trim_matches(['<', '>']).to_lowercase()
+}
+
+fn ready_body(
+    document: Document,
+    allow_remote: bool,
+    terms: &[String],
+    inline_images: &HashMap<String, String>,
+) -> Body {
     let terms: Vec<&str> = terms.iter().map(String::as_str).collect();
+    let attachment = |id: &str| {
+        inline_images
+            .get(&content_key(id))
+            .map(|url| ImageSource::Embedded(url.clone()))
+    };
     let shown = document
-        .for_display(allow_remote, &|_| None)
+        .for_display(allow_remote, &attachment)
         .highlighted(&terms);
     Body::Ready {
         blocked_images: document.remote_image_count() - shown.remote_image_count(),

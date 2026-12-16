@@ -569,6 +569,31 @@ impl Store {
         Ok(attachments)
     }
 
+    pub fn attachment(&self, id: i64) -> Result<Option<Attachment>> {
+        let connection = self.lock()?;
+        Ok(connection
+            .query_row(
+                "SELECT id, message_id, remote_id, name, mime_type, size, is_inline, content_id,
+                        local_path
+                 FROM attachments WHERE id = ?1",
+                [id],
+                |row| {
+                    Ok(Attachment {
+                        id: row.get(0)?,
+                        message_id: row.get(1)?,
+                        remote_id: row.get(2)?,
+                        name: row.get(3)?,
+                        mime_type: row.get(4)?,
+                        size: row.get(5)?,
+                        is_inline: row.get(6)?,
+                        content_id: row.get(7)?,
+                        local_path: row.get(8)?,
+                    })
+                },
+            )
+            .optional()?)
+    }
+
     /// Records where a downloaded attachment is cached, or that it no longer is.
     pub fn set_attachment_path(&self, attachment_id: i64, local_path: Option<&str>) -> Result<()> {
         self.lock()?.execute(

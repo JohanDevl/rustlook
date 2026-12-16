@@ -346,8 +346,15 @@ async fn a_plain_text_body_is_cached_as_html_and_attachments_are_listed() {
     let with_file = world.id("demo-02");
     world.engine.body(with_file).await.unwrap();
     let attachments = world.store.attachments(with_file).unwrap();
-    assert_eq!(attachments.len(), 1);
+    assert_eq!(attachments.len(), 2);
     assert_eq!(attachments[0].name, "settings.png");
+    assert!(!attachments[0].is_inline);
+    // The picture shown in the text is listed too, with the id the text names it by.
+    assert!(attachments[1].is_inline);
+    assert_eq!(
+        attachments[1].content_id.as_deref(),
+        Some("toggle@demo.example")
+    );
 }
 
 #[tokio::test]
@@ -1203,4 +1210,108 @@ async fn an_empty_search_asks_nothing_and_a_failure_is_reported() {
         .await
         .unwrap_err();
     assert!(matches!(error, EngineError::Source(_)), "{error:?}");
+}
+
+// ---------------------------------------------------------------------------------------
+// Attachments
+// ---------------------------------------------------------------------------------------
+
+#[tokio::test]
+async fn an_attachment_is_downloaded_once_and_kept_as_a_file() {
+    let world = World::synced().await;
+    let folder = tempfile::tempdir().unwrap();
+    let engine = world.engine.clone().with_attachment_dir(folder.path());
+    let id = world.id("demo-02");
+    engine.body(id).await.unwrap();
+    let attachments = world.store.attachments(id).unwrap();
+    assert_eq!(attachments.len(), 2);
+    let file = attachments
+        .iter()
+        .find(|attachment| !attachment.is_inline)
+        .unwrap();
+    assert_eq!(file.local_path, None);
+    world.source.clear_calls();
+
+    let path = engine.attachment_file(file.id).await.unwrap();
+    assert!(path.starts_with(folder.path()), "{}", path.display());
+    assert_eq!(path.file_name().unwrap(), "settings.png");
+    let bytes = std::fs::read(&path).unwrap();
+    assert_eq!(bytes.len() as i64, file.size);
+    assert!(bytes.starts_with(b"\x89PNG"));
+    assert_eq!(world.source.calls(), ["attachment demo-02 demo-02-a1"]);
+
+    // The second time it comes from the disk, also without network.
+    world.source.set_offline(true);
+    assert_eq!(engine.attachment_file(file.id).await.unwrap(), path);
+    assert_eq!(engine.attachment_bytes(file.id).await.unwrap(), bytes);
+    assert_eq!(world.source.calls().len(), 1);
+
+    // A file removed behind Rustlook's back is fetched again.
+    world.source.set_offline(false);
+    std::fs::remove_file(&path).unwrap();
+    assert_eq!(engine.attachment_file(file.id).await.unwrap(), path);
+    assert!(path.is_file());
+}
+
+#[tokio::test]
+async fn two_attachments_with_the_same_name_do_not_overwrite_each_other() {
+    let world = World::synced().await;
+    let folder = tempfile::tempdir().unwrap();
+    let engine = world.engine.clone().with_attachment_dir(folder.path());
+    world.source.add_attachments(
+        "demo-01",
+        vec![
+            rustlook_store::NewAttachment {
+                remote_id: "same-1".into(),
+                name: "../notes.txt".into(),
+                mime_type: "text/plain".into(),
+                size: 3,
+                ..Default::default()
+            },
+            rustlook_store::NewAttachment {
+                remote_id: "same-2".into(),
+                name: "../notes.txt".into(),
+                mime_type: "text/plain".into(),
+                size: 3,
+                ..Default::default()
+            },
+        ],
+    );
+    world
+        .source
+        .set_attachment_content("same-1", b"one".to_vec());
+    world
+        .source
+        .set_attachment_content("same-2", b"two".to_vec());
+    let id = world.id("demo-01");
+    engine.body(id).await.unwrap();
+    let attachments = world.store.attachments(id).unwrap();
+    let first = engine.attachment_file(attachments[0].id).await.unwrap();
+    let second = engine.attachment_file(attachments[1].id).await.unwrap();
+    assert_ne!(first, second);
+    assert_eq!(std::fs::read(&first).unwrap(), b"one");
+    assert_eq!(std::fs::read(&second).unwrap(), b"two");
+    // The name a mail gives never leads out of the folder of the attachments.
+    for path in [&first, &second] {
+        assert!(path.starts_with(folder.path()), "{}", path.display());
+        assert_eq!(path.file_name().unwrap(), "_notes.txt");
+    }
+}
+
+#[tokio::test]
+async fn an_attachment_that_cannot_be_fetched_is_an_error_not_an_empty_file() {
+    let world = World::synced().await;
+    let folder = tempfile::tempdir().unwrap();
+    let engine = world.engine.clone().with_attachment_dir(folder.path());
+    let id = world.id("demo-02");
+    engine.body(id).await.unwrap();
+    let file = world.store.attachments(id).unwrap().remove(0);
+    world.source.set_offline(true);
+    let error = engine.attachment_file(file.id).await.unwrap_err();
+    assert!(matches!(error, EngineError::Source(_)), "{error:?}");
+    assert_eq!(std::fs::read_dir(folder.path()).unwrap().count(), 0);
+    assert!(matches!(
+        engine.attachment_file(987_654).await,
+        Err(EngineError::UnknownAttachment(987_654))
+    ));
 }

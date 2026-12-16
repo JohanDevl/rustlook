@@ -96,6 +96,11 @@ texts! {
     Retry: "Retry", "Réessayer";
     Draft: "Draft", "Brouillon";
 
+    OpenAttachment: "Open an attachment", "Ouvrir une pièce jointe";
+    AttachmentNotOpened: "This kind of file is not opened from Rustlook. It is shown in its folder.", "Ce type de fichier ne s'ouvre pas depuis Rustlook. Il est affiché dans son dossier.";
+    AttachmentFailed: "The attachment could not be downloaded", "La pièce jointe n'a pas pu être téléchargée";
+    NoAttachment: "This message has no attachment", "Ce message n'a pas de pièce jointe";
+
     // Status bar
     Demo: "Demo mailbox", "Boîte de démonstration";
     Synced: "Up to date", "À jour";

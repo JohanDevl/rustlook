@@ -17,6 +17,7 @@ rustlook-store = { path = "crates/rustlook-store" }
 
 ammonia = "4.2"
 anyhow = "1"
+base64 = "0.22"
 clap = { version = "4", features = ["derive"] }
 directories = "6"
 html5ever = "0.40"

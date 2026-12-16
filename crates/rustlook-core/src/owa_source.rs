@@ -220,6 +220,14 @@ impl MailSource for OwaSource {
         })
     }
 
+    fn attachment<'a>(&'a self, _: &'a str, _: &'a str) -> BoxFuture<'a, SourceResult<Vec<u8>>> {
+        Box::pin(async {
+            Err(SourceError::Refused(
+                "downloading attachments from Outlook Web is not wired yet".into(),
+            ))
+        })
+    }
+
     fn set_read<'a>(&'a self, _: &'a [String], _: bool) -> BoxFuture<'a, SourceResult<()>> {
         Box::pin(async { not_enabled() })
     }

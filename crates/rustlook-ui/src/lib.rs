@@ -138,6 +138,7 @@ fn live_backend(config: &Config) -> Result<Backend, String> {
     let source = Arc::new(OwaSource::new(bridge.clone()));
     Ok(Backend {
         engine: MailEngine::new(Arc::new(store), source, SyncOptions::from(&config.sync))
+            .with_attachment_dir(paths.attachments_dir())
             .read_only(),
         session: Some(bridge),
         demo: false,
