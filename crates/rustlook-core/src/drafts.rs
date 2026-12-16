@@ -95,7 +95,10 @@ impl MailEngine {
             .remote_id
             .clone()
             .ok_or_else(|| EngineError::UnknownDraft(String::new()))?;
-        self.source.send_draft(&remote_id).await?;
+        // The draft now names its copy on the server, in the version just saved.
+        self.source
+            .send_draft(&draft.outgoing(now_millis()))
+            .await?;
         // It left the Drafts folder; the next sync shows it in the sent items.
         self.store
             .forget_remote_ids(account_id, std::slice::from_ref(&remote_id))?;

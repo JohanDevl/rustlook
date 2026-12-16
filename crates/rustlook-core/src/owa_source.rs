@@ -12,7 +12,8 @@ use rustlook_bridge::engine::BoxFuture;
 use rustlook_bridge::owa::body::{BodyText, MessageDetails};
 use rustlook_bridge::owa::folders::Folder as OwaFolder;
 use rustlook_bridge::owa::items::{MessageSummary, Person};
-use rustlook_bridge::{Bridge, LiveBridge, SessionState, owa};
+use rustlook_bridge::owa::write::{self, ItemRef};
+use rustlook_bridge::{Bridge, LiveBridge, Request, SessionState, owa};
 use rustlook_store::{FolderKind, Importance, NewAttachment, NewFolder, NewMessage, Recipient};
 
 use crate::compose::OutgoingMessage;
@@ -164,14 +165,57 @@ pub fn fetched_body(details: MessageDetails) -> FetchedBody {
     }
 }
 
+/// Which changes of the mailbox the source may make. Each kind is opened on its own, once
+/// its requests have been tried on a real mailbox with its owner watching. By default none
+/// is: the source only reads.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Writes {
+    /// Read and unread marks, follow-up flags.
+    pub marks: bool,
+    /// Moves between folders, and deletes, which are moves to the deleted items.
+    pub moves: bool,
+    /// Saving and discarding drafts.
+    pub drafts: bool,
+    /// Sending a draft.
+    pub send: bool,
+}
+
+impl Writes {
+    pub const NONE: Writes = Writes {
+        marks: false,
+        moves: false,
+        drafts: false,
+        send: false,
+    };
+}
+
 /// A mailbox of Outlook Web, read through a [`Bridge`].
 pub struct OwaSource {
     bridge: Arc<dyn Bridge>,
+    writes: Writes,
 }
 
 impl OwaSource {
+    /// A source that only reads.
     pub fn new(bridge: Arc<dyn Bridge>) -> Self {
-        OwaSource { bridge }
+        OwaSource {
+            bridge,
+            writes: Writes::NONE,
+        }
+    }
+
+    /// The same source, allowed to make `writes`.
+    pub fn allowing(mut self, writes: Writes) -> Self {
+        self.writes = writes;
+        self
+    }
+
+    /// Sends a request that changes the mailbox, when `allowed`.
+    async fn write(&self, allowed: bool, request: Request) -> SourceResult<serde_json::Value> {
+        if !allowed {
+            return not_enabled();
+        }
+        Ok(self.bridge.send(request).await?.body)
     }
 }
 
@@ -179,6 +223,31 @@ fn not_enabled<T>() -> SourceResult<T> {
     Err(SourceError::Refused(
         "changing the mailbox through Outlook Web is not enabled yet".into(),
     ))
+}
+
+fn person(recipient: &Recipient) -> Person {
+    Person {
+        name: recipient.name.clone(),
+        address: recipient.address.clone(),
+    }
+}
+
+fn outgoing(message: &OutgoingMessage) -> write::Outgoing {
+    let people = |recipients: &[Recipient]| recipients.iter().map(person).collect();
+    write::Outgoing {
+        subject: message.subject.clone(),
+        html: message.html.clone(),
+        to: people(&message.to),
+        cc: people(&message.cc),
+        bcc: people(&message.bcc),
+    }
+}
+
+fn item(remote_id: &str) -> ItemRef {
+    ItemRef {
+        id: remote_id.to_owned(),
+        change_key: None,
+    }
 }
 
 impl MailSource for OwaSource {
@@ -228,32 +297,117 @@ impl MailSource for OwaSource {
         })
     }
 
-    fn set_read<'a>(&'a self, _: &'a [String], _: bool) -> BoxFuture<'a, SourceResult<()>> {
-        Box::pin(async { not_enabled() })
+    fn set_read<'a>(
+        &'a self,
+        remote_ids: &'a [String],
+        read: bool,
+    ) -> BoxFuture<'a, SourceResult<()>> {
+        Box::pin(async move {
+            for remote_id in remote_ids {
+                let request = write::set_read_request(&item(remote_id), read);
+                let answer = self.write(self.writes.marks, request).await?;
+                write::parse_written_item(&answer)?;
+            }
+            Ok(())
+        })
     }
 
-    fn set_flagged<'a>(&'a self, _: &'a [String], _: bool) -> BoxFuture<'a, SourceResult<()>> {
-        Box::pin(async { not_enabled() })
+    fn set_flagged<'a>(
+        &'a self,
+        remote_ids: &'a [String],
+        flagged: bool,
+    ) -> BoxFuture<'a, SourceResult<()>> {
+        Box::pin(async move {
+            for remote_id in remote_ids {
+                let request = write::set_flag_request(&item(remote_id), flagged);
+                let answer = self.write(self.writes.marks, request).await?;
+                write::parse_written_item(&answer)?;
+            }
+            Ok(())
+        })
     }
 
     fn move_messages<'a>(
         &'a self,
-        _: &'a [String],
-        _: &'a str,
+        remote_ids: &'a [String],
+        to_folder_remote_id: &'a str,
     ) -> BoxFuture<'a, SourceResult<Vec<Option<String>>>> {
-        Box::pin(async { not_enabled() })
+        Box::pin(async move {
+            let request = write::move_items_request(remote_ids, to_folder_remote_id);
+            let answer = self.write(self.writes.moves, request).await?;
+            Ok(write::parse_moved_items(&answer, remote_ids.len())?)
+        })
     }
 
-    fn delete_messages<'a>(&'a self, _: &'a [String]) -> BoxFuture<'a, SourceResult<()>> {
-        Box::pin(async { not_enabled() })
+    fn delete_messages<'a>(&'a self, remote_ids: &'a [String]) -> BoxFuture<'a, SourceResult<()>> {
+        Box::pin(async move {
+            let request = write::delete_items_request(remote_ids);
+            let answer = self.write(self.writes.moves, request).await?;
+            owa::ews::response_messages(&answer)?;
+            Ok(())
+        })
     }
 
-    fn save_draft<'a>(&'a self, _: &'a OutgoingMessage) -> BoxFuture<'a, SourceResult<SavedDraft>> {
-        Box::pin(async { not_enabled() })
+    fn save_draft<'a>(
+        &'a self,
+        message: &'a OutgoingMessage,
+    ) -> BoxFuture<'a, SourceResult<SavedDraft>> {
+        Box::pin(async move {
+            if !self.writes.drafts {
+                return not_enabled();
+            }
+            if !message.attachments.is_empty() {
+                return Err(SourceError::Refused(
+                    "files cannot be attached through Outlook Web yet".into(),
+                ));
+            }
+            let content = outgoing(message);
+            let request = match &message.remote_id {
+                Some(remote_id) => write::update_draft_request(
+                    &ItemRef {
+                        id: remote_id.clone(),
+                        change_key: message.change_key.clone(),
+                    },
+                    &content,
+                ),
+                None => write::create_draft_request(&content),
+            };
+            let answer = self.write(true, request).await?;
+            let written = write::parse_written_item(&answer)?;
+            match (written, &message.remote_id) {
+                (Some(written), _) => Ok(SavedDraft {
+                    remote_id: written.id,
+                    change_key: written.change_key,
+                }),
+                // An update that gives no item back left the draft where it was.
+                (None, Some(remote_id)) => Ok(SavedDraft {
+                    remote_id: remote_id.clone(),
+                    change_key: None,
+                }),
+                (None, None) => Err(SourceError::Refused(
+                    "Outlook Web did not say which draft it created".into(),
+                )),
+            }
+        })
     }
 
-    fn send_draft<'a>(&'a self, _: &'a str) -> BoxFuture<'a, SourceResult<()>> {
-        Box::pin(async { not_enabled() })
+    fn send_draft<'a>(&'a self, message: &'a OutgoingMessage) -> BoxFuture<'a, SourceResult<()>> {
+        Box::pin(async move {
+            if !self.writes.send {
+                return not_enabled();
+            }
+            let Some(remote_id) = &message.remote_id else {
+                return Err(SourceError::Refused("the draft was never saved".into()));
+            };
+            let draft = ItemRef {
+                id: remote_id.clone(),
+                change_key: message.change_key.clone(),
+            };
+            let request = write::send_draft_request(&draft, &outgoing(message));
+            let answer = self.write(true, request).await?;
+            write::parse_written_item(&answer)?;
+            Ok(())
+        })
     }
 
     fn search<'a>(

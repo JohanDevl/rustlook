@@ -173,8 +173,9 @@ pub trait MailSource: Send + Sync {
         message: &'a OutgoingMessage,
     ) -> BoxFuture<'a, SourceResult<SavedDraft>>;
 
-    /// Sends a saved draft. This is the one call that mail leaves with.
-    fn send_draft<'a>(&'a self, remote_id: &'a str) -> BoxFuture<'a, SourceResult<()>>;
+    /// Sends a saved draft, as it is written in `message` (which names the draft). This is
+    /// the one call that mail leaves with.
+    fn send_draft<'a>(&'a self, message: &'a OutgoingMessage) -> BoxFuture<'a, SourceResult<()>>;
 
     /// Searches the whole mailbox on the server, newest first. This complements the search
     /// of the cache, which only knows what was synced.

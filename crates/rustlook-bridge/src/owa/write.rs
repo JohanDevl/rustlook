@@ -4,8 +4,9 @@
 //! a draft follow the shapes captured from Outlook Web (`CreateItem`, `UpdateItem`). The
 //! per-message marks, moves and deletes are the plain Exchange Web Services operations:
 //! Outlook Web itself uses conversation-wide actions for these, which would touch more
-//! messages than the one the user picked. Nothing calls this module until each request has
-//! been tried on a real mailbox with its owner watching.
+//! messages than the one the user picked. The Outlook Web source only calls this module for
+//! the kinds of writes it was explicitly allowed, and the app allows none until each request
+//! has been tried on a real mailbox with its owner watching.
 
 use serde_json::{Value, json};
 

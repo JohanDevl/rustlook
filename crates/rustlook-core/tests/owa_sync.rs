@@ -286,3 +286,204 @@ async fn an_expired_session_is_told_apart_from_a_refusal() {
         "{error}"
     );
 }
+
+// ---------------------------------------------------------------------------------------
+// Writes: closed by default, opened one kind at a time
+// ---------------------------------------------------------------------------------------
+
+use rustlook_core::compose::Draft;
+use rustlook_core::owa_source::Writes;
+use rustlook_core::source::MailSource;
+use rustlook_store::Recipient;
+
+/// Outlook Web answering writes the way the captured answers look.
+fn writable_outlook_web() -> MockBridge {
+    MockBridge::new(|request: &Request| {
+        let answer = match request.headers["Action"].as_str() {
+            "CreateItem" => fixture("create-item.json"),
+            "UpdateItem" => {
+                let body = &request.body.as_ref().unwrap()["Body"];
+                let sending = body["MessageDisposition"] == "SendAndSaveCopy";
+                let id = body["ItemChanges"][0]["ItemId"]["Id"].clone();
+                let items = if sending {
+                    Value::Null
+                } else {
+                    json!([{"ItemId": {"Id": id, "ChangeKey": "CK-next"}}])
+                };
+                json!({"Body": {"ResponseMessages": {"Items": [
+                    {"ResponseClass": "Success", "ResponseCode": "NoError", "Items": items}
+                ]}}})
+            }
+            "MoveItem" => json!({"Body": {"ResponseMessages": {"Items": [
+                {"ResponseClass": "Success", "Items": [{"ItemId": {"Id": "MOVED-1"}}]}
+            ]}}}),
+            "DeleteItem" => json!({"Body": {"ResponseMessages": {"Items": [
+                {"ResponseClass": "Success", "ResponseCode": "NoError"}
+            ]}}}),
+            other => panic!("unexpected call to {other}"),
+        };
+        Ok(Response::ok(answer))
+    })
+}
+
+fn outgoing(remote_id: Option<&str>) -> rustlook_core::compose::OutgoingMessage {
+    let mut draft = Draft::new();
+    draft.to = vec![Recipient::new("Ada Lovelace", "ada.lovelace@example.com")];
+    draft.subject = "Plan".into();
+    draft.body = "Bonjour".into();
+    draft.remote_id = remote_id.map(str::to_owned);
+    draft.outgoing(0)
+}
+
+fn actions(bridge: &MockBridge) -> Vec<String> {
+    bridge
+        .requests()
+        .iter()
+        .map(|request| {
+            let disposition = request.body.as_ref().unwrap()["Body"]["MessageDisposition"]
+                .as_str()
+                .map(|disposition| format!(" {disposition}"))
+                .unwrap_or_default();
+            format!("{}{disposition}", request.headers["Action"])
+        })
+        .collect()
+}
+
+#[tokio::test]
+async fn by_default_no_write_ever_reaches_outlook_web() {
+    let bridge = Arc::new(writable_outlook_web());
+    let source = OwaSource::new(bridge.clone());
+    let ids = ["ITEM".to_owned()];
+    let refused = [
+        source.set_read(&ids, true).await.is_err(),
+        source.set_flagged(&ids, true).await.is_err(),
+        source.move_messages(&ids, "FOLDER").await.is_err(),
+        source.delete_messages(&ids).await.is_err(),
+        source.save_draft(&outgoing(None)).await.is_err(),
+        source.send_draft(&outgoing(Some("DRAFT"))).await.is_err(),
+    ];
+    assert_eq!(refused, [true; 6]);
+    assert!(bridge.requests().is_empty(), "{:?}", actions(&bridge));
+}
+
+#[tokio::test]
+async fn each_kind_of_write_is_opened_on_its_own() {
+    let bridge = Arc::new(writable_outlook_web());
+    let source = OwaSource::new(bridge.clone()).allowing(Writes {
+        marks: true,
+        ..Writes::NONE
+    });
+    let ids = ["ITEM".to_owned()];
+    source.set_read(&ids, true).await.unwrap();
+    source.set_flagged(&ids, false).await.unwrap();
+    assert!(source.move_messages(&ids, "FOLDER").await.is_err());
+    assert!(source.delete_messages(&ids).await.is_err());
+    assert!(source.save_draft(&outgoing(None)).await.is_err());
+    assert!(source.send_draft(&outgoing(Some("DRAFT"))).await.is_err());
+    assert_eq!(
+        actions(&bridge),
+        ["UpdateItem SaveOnly", "UpdateItem SaveOnly"]
+    );
+
+    // Drafts without sending: a message can be written and saved, and still not leave.
+    let bridge = Arc::new(writable_outlook_web());
+    let source = OwaSource::new(bridge.clone()).allowing(Writes {
+        drafts: true,
+        ..Writes::NONE
+    });
+    let saved = source.save_draft(&outgoing(None)).await.unwrap();
+    assert!(saved.change_key.is_some());
+    let again = source
+        .save_draft(&outgoing(Some(&saved.remote_id)))
+        .await
+        .unwrap();
+    assert_eq!(again.remote_id, saved.remote_id);
+    assert_eq!(again.change_key.as_deref(), Some("CK-next"));
+    assert!(
+        source
+            .send_draft(&outgoing(Some(&saved.remote_id)))
+            .await
+            .is_err()
+    );
+    assert_eq!(
+        actions(&bridge),
+        ["CreateItem SaveOnly", "UpdateItem SaveOnly"]
+    );
+}
+
+#[tokio::test]
+async fn with_every_write_open_a_message_is_saved_sent_moved_and_deleted() {
+    let bridge = Arc::new(writable_outlook_web());
+    let source = OwaSource::new(bridge.clone()).allowing(Writes {
+        marks: true,
+        moves: true,
+        drafts: true,
+        send: true,
+    });
+    let saved = source.save_draft(&outgoing(None)).await.unwrap();
+    source
+        .send_draft(&outgoing(Some(&saved.remote_id)))
+        .await
+        .unwrap();
+    let ids = ["ITEM-1".to_owned(), "ITEM-2".to_owned()];
+    let moved = source.move_messages(&ids, "FOLDER").await.unwrap();
+    assert_eq!(moved, [Some("MOVED-1".to_owned()), None]);
+    source.delete_messages(&ids).await.unwrap();
+    assert_eq!(
+        actions(&bridge),
+        [
+            "CreateItem SaveOnly",
+            "UpdateItem SendAndSaveCopy",
+            "MoveItem",
+            "DeleteItem"
+        ]
+    );
+    // The one request that sends is the only one with a sending disposition, and none of
+    // them is ever replayed by the queue.
+    for request in bridge.requests() {
+        assert!(!request.idempotent, "{}", request.label);
+    }
+
+    // Files are not carried yet: such a draft is refused rather than sent without them.
+    let mut with_file = outgoing(None);
+    with_file
+        .attachments
+        .push(rustlook_core::compose::DraftAttachment {
+            path: "report.pdf".into(),
+            name: "report.pdf".into(),
+            size: 10,
+            mime_type: "application/pdf".into(),
+        });
+    let error = source.save_draft(&with_file).await.unwrap_err();
+    assert!(
+        error.to_string().contains("files cannot be attached"),
+        "{error}"
+    );
+}
+
+#[tokio::test]
+async fn a_write_outlook_web_refuses_is_an_error_with_its_code() {
+    let bridge = Arc::new(MockBridge::new(|_| {
+        Ok(Response::ok(
+            json!({"Body": {"ResponseMessages": {"Items": [
+                {"ResponseClass": "Error", "ResponseCode": "ErrorItemNotFound", "MessageText": "The specified object was not found in the store."}
+            ]}}}),
+        ))
+    }));
+    let source = OwaSource::new(bridge).allowing(Writes {
+        marks: true,
+        moves: true,
+        ..Writes::NONE
+    });
+    let ids = ["GONE".to_owned()];
+    for error in [
+        source.set_read(&ids, true).await.unwrap_err(),
+        source.move_messages(&ids, "FOLDER").await.unwrap_err(),
+        source.delete_messages(&ids).await.unwrap_err(),
+    ] {
+        assert!(
+            matches!(&error, SourceError::Refused(text) if text.contains("ErrorItemNotFound")),
+            "{error}"
+        );
+    }
+}

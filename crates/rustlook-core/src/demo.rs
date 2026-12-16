@@ -542,8 +542,9 @@ impl MailSource for DemoSource {
         })
     }
 
-    fn send_draft<'a>(&'a self, remote_id: &'a str) -> BoxFuture<'a, SourceResult<()>> {
+    fn send_draft<'a>(&'a self, message: &'a OutgoingMessage) -> BoxFuture<'a, SourceResult<()>> {
         Box::pin(async move {
+            let remote_id = message.remote_id.as_deref().unwrap_or_default();
             let mut state = self.lock();
             state.enter(format!("send_draft {remote_id}"))?;
             let index = state

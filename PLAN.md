@@ -189,10 +189,11 @@ travail locales, non versionnées.
     Rustlook ne lit ni n'écrit aucun cookie. Écartés : `--restore-last-session` (remplace
     la fenêtre d'app par une fenêtre de navigateur) et la préférence `restore_on_startup`
     (sans effet en mode app).
-17. **Lecture seule tant que les écritures ne sont pas vérifiées.** Sur la vraie boîte, le
-    moteur refuse toute action et `OwaSource` ne sait pas écrire. Chaque écriture sera
-    ouverte une à une, après essai sur la vraie boîte avec l'accord de l'utilisateur.
-
+17. **Lecture seule tant que les écritures ne sont pas vérifiées.** Deux verrous : le
+    moteur de l'application refuse toute action sur la vraie boîte (`read_only`), et
+    `OwaSource` n'écrit que les familles qu'on lui ouvre une à une (`Writes` : marques,
+    déplacements, brouillons, envoi), aucune par défaut. Chaque famille sera ouverte après
+    essai sur la vraie boîte avec l'accord de l'utilisateur.
 18. **Windows : WebView2 par défaut, Chromium au choix.** WebView2 perd les cookies de
     session à l'arrêt, quoi qu'on fasse (marque de crash, `--restore-last-session`, attente
     de 40 s avant l'arrêt : trois essais en CI, même résultat). Rendre ces cookies
@@ -239,10 +240,12 @@ travail locales, non versionnées.
   il faut que l'utilisateur se reconnecte une fois pour les essayer.
 - **Recherche serveur** : `POST /searchservice/api/v2/query` observé, en-têtes nécessaires
   non essayés.
-- **Écritures sur Outlook Web** : `OwaSource` refuse encore marquage, déplacement,
-  suppression, brouillon et envoi. Les formes sont capturées (`ApplyConversationAction`,
-  `CreateItem`, `UpdateItem`) ; les pièces jointes (`CreateAttachment`) et la recherche
-  d'annuaire ne le sont pas. À ouvrir une par une sur la vraie boîte.
+- **Écritures sur Outlook Web** : écrites et testées sur des réponses simulées, fermées
+  par défaut, **jamais exécutées sur une vraie boîte**. Brouillon et envoi suivent les
+  formes capturées (`CreateItem`, `UpdateItem`) ; marques, déplacements et suppressions
+  sont des opérations EWS par message, non observées dans Outlook Web. L'envoi de pièces
+  jointes (`CreateAttachment`) et la recherche d'annuaire ne sont pas écrits : un
+  brouillon avec fichier est refusé plutôt qu'envoyé sans.
 - **Pièces jointes et recherche côté Outlook Web** : `OwaSource` ne sait pas encore
   télécharger une pièce jointe (`GetAttachment`, non capturé) ni chercher sur le serveur.
   Sur la vraie boîte, les images `cid:` restent donc des emplacements vides pour l'instant.
