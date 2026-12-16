@@ -1,0 +1,160 @@
+{
+  "ApiVersion": "2.0",
+  "EntitySets": [
+    {
+      "EntityType": "Message",
+      "IsPartial": false,
+      "Properties": {
+        "HasParseException": false,
+        "WordBreakerLanguage": "fr"
+      },
+      "ResultSets": [
+        {
+          "ContentSources": [
+            "Exchange"
+          ],
+          "MoreResultsAvailable": false,
+          "Provenance": "Exchange",
+          "QueryId": "00000000-0000-0000-0000-0000000000aa",
+          "Rank": 1,
+          "Results": [
+            {
+              "ContentSource": "Exchange",
+              "HitHighlightedSummary": "Le contrat est signé.",
+              "Id": "AAkALgAAAAAAHYQDEapmEc2byACqAC-EWg0Arrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr",
+              "Provenance": "Exchange",
+              "ProviderType": "Exchange",
+              "Rank": 1,
+              "ReferenceId": "00000000-0000-0000-0000-000000000001.1",
+              "ResultSearchType": "Lexical",
+              "SortOrderSource": "Time",
+              "Source": {
+                "ConversationId": {
+                  "Id": "AAQkADExAMPLEconv0001yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyA="
+                },
+                "ConversationTopic": "Contrat de maintenance signé",
+                "DateTimeCreated": "2024-07-01T08:45:00.0000000Z",
+                "DateTimeLastModified": "2024-07-01T08:45:00.0000000Z",
+                "DateTimeReceived": "2024-07-01T08:45:00.0000000Z",
+                "DateTimeSent": "2024-07-01T08:45:00.0000000Z",
+                "DisplayBcc": "",
+                "DisplayTo": "Ada Lovelace",
+                "From": {
+                  "EmailAddress": {
+                    "Address": "helene.dupont@example.org",
+                    "Name": "Hélène Dupont"
+                  }
+                },
+                "Sender": {
+                  "EmailAddress": {
+                    "Address": "helene.dupont@example.org",
+                    "Name": "Hélène Dupont"
+                  }
+                },
+                "HasAttachments": true,
+                "Id": "AAkALgAAAAAAHYQDEapmEc2byACqAC-EWg0Arrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr",
+                "ImmutableId": "AAkALgAAAAAAHYQDEapmEc2byACqAC-EWg0AitemEXAMPLE0001xxxxxxxxxxxxxxxA=",
+                "Importance": "Normal",
+                "InferenceClassification": "Focused",
+                "IsDraft": false,
+                "IsRead": true,
+                "ItemClass": "IPM.Note",
+                "ItemId": {
+                  "Id": "AAkALgAAAAAAHYQDEapmEc2byACqAC-EWg0Arrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr"
+                },
+                "NormalizedSubject": "Contrat de maintenance signé",
+                "ParentFolderDisplayName": "Archive",
+                "ParentFolderId": {
+                  "Id": "AAMkADExAMPLE6xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxA="
+                },
+                "ParentFolderRestId": "AAMkADExAMPLE6xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxA=",
+                "Preview": "Le contrat est signé.",
+                "Sensitivity": "Normal",
+                "Size": 48213,
+                "Subject": "Contrat de maintenance signé"
+              },
+              "Type": "Message"
+            },
+            {
+              "ContentSource": "Exchange",
+              "HitHighlightedSummary": "Le contrat est signé.",
+              "Id": "AAkALgAAAAAAHYQDEapmEc2byACqAC-EWg0Arrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr",
+              "Provenance": "Exchange",
+              "ProviderType": "Exchange",
+              "Rank": 2,
+              "ReferenceId": "00000000-0000-0000-0000-000000000002.1",
+              "ResultSearchType": "Lexical",
+              "SortOrderSource": "Time",
+              "Source": {
+                "ConversationId": {
+                  "Id": "AAQkADExAMPLEconv0002yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyA="
+                },
+                "ConversationTopic": "RE: Contrat de maintenance",
+                "DateTimeCreated": "2024-06-28T15:02:11.0000000Z",
+                "DateTimeLastModified": "2024-06-28T15:02:11.0000000Z",
+                "DateTimeReceived": "2024-06-28T15:02:11.0000000Z",
+                "DateTimeSent": "2024-06-28T15:02:11.0000000Z",
+                "DisplayBcc": "",
+                "DisplayTo": "Ada Lovelace",
+                "From": {
+                  "EmailAddress": {
+                    "Address": "alan.turing@example.com",
+                    "Name": "Alan Turing"
+                  }
+                },
+                "Sender": {
+                  "EmailAddress": {
+                    "Address": "alan.turing@example.com",
+                    "Name": "Alan Turing"
+                  }
+                },
+                "HasAttachments": false,
+                "Id": "AAkALgAAAAAAHYQDEapmEc2byACqAC-EWg0Arrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr",
+                "ImmutableId": "AAkALgAAAAAAHYQDEapmEc2byACqAC-EWg0AitemEXAMPLE0002xxxxxxxxxxxxxxxA=",
+                "Importance": "High",
+                "InferenceClassification": "Focused",
+                "IsDraft": false,
+                "IsRead": false,
+                "ItemClass": "IPM.Note",
+                "ItemId": {
+                  "Id": "AAkALgAAAAAAHYQDEapmEc2byACqAC-EWg0Arrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr"
+                },
+                "NormalizedSubject": "RE: Contrat de maintenance",
+                "ParentFolderDisplayName": "Archive",
+                "ParentFolderId": {
+                  "Id": "AAMkADExAMPLE6xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxA="
+                },
+                "ParentFolderRestId": "AAMkADExAMPLE6xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxA=",
+                "Preview": "Le contrat est signé.",
+                "Sensitivity": "Normal",
+                "Size": 48213,
+                "Subject": "RE: Contrat de maintenance",
+                "FlagStatus": "Flagged"
+              },
+              "Type": "Message"
+            },
+            {
+              "ContentSource": "Exchange",
+              "Id": "file-1",
+              "Type": "File",
+              "Source": {
+                "FileName": "contrat.pdf"
+              }
+            }
+          ],
+          "Total": 2,
+          "TotalWithoutCollapsing": 2
+        }
+      ],
+      "SearchTerms": [
+        "contrat"
+      ]
+    }
+  ],
+  "Instrumentation": {
+    "TraceId": "00000000-0000-0000-0000-0000000000bb"
+  },
+  "SearchTerms": [
+    "contrat"
+  ]
+}

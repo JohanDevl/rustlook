@@ -15,10 +15,12 @@
 use serde::Deserialize;
 use serde_json::{Value, json};
 
+pub mod attachments;
 pub mod body;
 pub mod ews;
 pub mod folders;
 pub mod items;
+pub mod search;
 pub mod write;
 
 use crate::bridge::{Bridge, BridgeExt};

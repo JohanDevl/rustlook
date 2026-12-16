@@ -289,11 +289,13 @@ impl MailSource for OwaSource {
         })
     }
 
-    fn attachment<'a>(&'a self, _: &'a str, _: &'a str) -> BoxFuture<'a, SourceResult<Vec<u8>>> {
-        Box::pin(async {
-            Err(SourceError::Refused(
-                "downloading attachments from Outlook Web is not wired yet".into(),
-            ))
+    fn attachment<'a>(
+        &'a self,
+        _message_remote_id: &'a str,
+        attachment_remote_id: &'a str,
+    ) -> BoxFuture<'a, SourceResult<Vec<u8>>> {
+        Box::pin(async move {
+            Ok(owa::attachments::attachment(&*self.bridge, attachment_remote_id).await?)
         })
     }
 
@@ -412,11 +414,21 @@ impl MailSource for OwaSource {
 
     fn search<'a>(
         &'a self,
-        _: &'a str,
-        _: usize,
+        text: &'a str,
+        limit: usize,
     ) -> BoxFuture<'a, SourceResult<Vec<FoundMessage>>> {
-        // The search of Outlook Web is not wired yet: the cache answers alone.
-        Box::pin(async { Ok(Vec::new()) })
+        Box::pin(async move {
+            let found = owa::search::search(&*self.bridge, text, limit).await?;
+            Ok(found
+                .into_iter()
+                .filter_map(|summary| {
+                    Some(FoundMessage {
+                        folder_remote_id: summary.folder_id.clone()?,
+                        message: new_message(summary),
+                    })
+                })
+                .collect())
+        })
     }
 
     fn find_people<'a>(

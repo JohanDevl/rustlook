@@ -7,11 +7,11 @@ Suivi des jalons, des décisions et des problèmes ouverts. Mis à jour à chaqu
 | Jalon | Contenu | Statut |
 |---|---|---|
 | **M0** | Dépôt, étude de rusty-teams, squelette du workspace, CI | **Terminé** (2026-12-16) : dépôt privé créé, CI verte sur Linux, Windows et macOS |
-| **M1** | Bridge : moteur web, connexion, détection de session, `rustlook-dev whoami` | macOS : **fait**, `whoami` vérifié sur la vraie session (nom et adresse), la session survit à un redémarrage du moteur. Linux et Windows : moteurs validés en CI (WebView2 et Chromium sous Windows) ; `whoami` sur une vraie session **à faire à la main** sur ces deux OS |
-| **M1.5** | Découverte et documentation des endpoints d'Outlook Web, fixtures anonymisées | Seconde capture analysée (workers suivis) : dossiers, liste, conversation, brouillon, envoi, déplacement, marquage documentés. `FindFolder` vérifié en direct. **À vérifier en direct** : `FindItem` et `GetItem` appelés par Rustlook, recherche serveur |
-| **M2** | Sync des dossiers et des messages vers SQLite | Branché sur Outlook Web en lecture (`OwaSource`), testé de bout en bout sur fixtures ; **essai sur la vraie boîte à faire** (demande une reconnexion de l'utilisateur) |
-| **M3** | UI de lecture GPUI, au clavier | Fenêtre à trois panneaux, clavier, palette, écran de connexion : fait et testé sur la boîte de démonstration ; à essayer sur la vraie boîte |
-| **M4** | Recherche locale (FTS5) et serveur | Recherche locale avec opérateurs, mots surlignés dans la liste et dans le message, complément serveur fusionné et sans doublon : fait et testé sur la boîte de démonstration. **Reste l'appel de recherche d'Outlook Web** (à essayer en lecture seule après reconnexion) |
+| **M1** | Bridge : moteur web, connexion, détection de session, `rustlook-dev whoami` | macOS : **fait**, `whoami` vérifié sur la vraie session, qui survit au redémarrage du moteur (vérifié à froid). Linux et Windows : moteurs validés en CI (WebView2 et Chromium sous Windows) ; `whoami` sur une vraie session **à faire à la main** sur ces deux OS |
+| **M1.5** | Découverte et documentation des endpoints d'Outlook Web, fixtures anonymisées | Lecture **vérifiée sur la vraie boîte** : dossiers, liste, message complet, pièce jointe, recherche serveur. Écritures documentées (brouillon, envoi, déplacement, marquage), **jamais exécutées** |
+| **M2** | Sync des dossiers et des messages vers SQLite | **Fait sur macOS** : sync initiale et incrémentale testées sur fixtures, et essai réel en lecture seule (22 dossiers, 584 messages en cache, rien de modifié) |
+| **M3** | UI de lecture GPUI, au clavier | Lecture faite : la vraie boîte s'ouvre dans l'application (données vérifiées dans le cache ; **à regarder par l'utilisateur**, je ne prends pas de capture de son courrier). Marquer lu, archiver, supprimer, déplacer : faits sur la boîte de démonstration, **fermés sur la vraie boîte** en attendant l'accord |
+| **M4** | Recherche locale (FTS5) et serveur | **Fait** : recherche locale avec opérateurs et surlignage, complément serveur fusionné sans doublon, vérifié sur la vraie boîte (6 messages sur 6 retrouvés sous leur identifiant de liste) |
 | **M5** | Rédaction : nouveau message, réponses, transfert, brouillons, pièces jointes | Fait et testé sur la boîte de démonstration (panneau de rédaction, Markdown, complétion des destinataires, brouillon enregistré tout seul, confirmation avant envoi). **Reste à brancher sur Outlook Web**, écriture par écriture, avec l'accord de l'utilisateur |
 | M6 | Temps réel et notifications (bonus) | À faire |
 | M7 | Calendrier en lecture seule (bonus) | À faire |
@@ -19,10 +19,11 @@ Suivi des jalons, des décisions et des problèmes ouverts. Mis à jour à chaqu
 | M9 | Packaging et finitions (bonus) | À faire |
 
 L'utilisateur a donné son accord pour des appels en **lecture seule** sur sa boîte. Rustlook
-n'y a fait que des lectures (`whoami`, `GET /api/beta/me`, `FindFolder`) et n'en a affiché
-que des formes. L'application ouvre la vraie boîte en lecture seule : aucune action ne
-part vers le serveur, et lire un message ne le marque pas comme lu. Toute écriture (envoi,
-déplacement, marquage) attend un accord explicite.
+n'y a fait que des lectures (propriétaire, dossiers, listes, messages, une pièce jointe,
+recherches) et n'en a affiché que des nombres et des formes. L'application ouvre la vraie
+boîte en lecture seule : aucune action ne part vers le serveur, et lire un message ne le
+marque pas comme lu. Toute écriture (envoi, déplacement, marquage) attend un accord
+explicite.
 
 ## Ce qui existe
 
@@ -232,26 +233,28 @@ travail locales, non versionnées.
     résultat fusionné, avec opérateurs et surlignage. Un résultat serveur n'écrase jamais
     un message déjà en cache (il peut porter une action locale en attente).
 
+25. **Recherche serveur par le service de recherche d'Outlook Web**
+    (`/searchservice/api/v2/query`), avec la session de la page. `FindItem` avec
+    `QueryString` est accepté mais ne rend rien, et refuse plusieurs dossiers à la fois.
+    Les identifiants rendus par la recherche sont ceux des listes dans un autre alphabet
+    (`-` pour `/`, `_` pour `+`) : Rustlook les reconvertit pour reconnaître les messages
+    déjà en cache. Trouvé en essayant sur la vraie boîte.
+26. **Pièces jointes par `GetAttachment`** sur l'origine de la page (contenu en base64 dans
+    le JSON), pas par l'hôte de téléchargement d'Outlook Web qui demande un jeton.
+
 ## Problèmes ouverts
 
 - **Windows sans « Rester connecté » ni compte Windows d'entreprise** : avec WebView2,
   la connexion est redemandée à chaque démarrage (décision 18). Le README le dit et donne
   le réglage qui l'évite.
-- **`FindItem` et `GetItem` non vérifiés en direct.** Leurs formes viennent de la capture
-  (`FindItem`) et de la convention des noms de champs (`GetItem` : `Body`, `ToRecipients`,
-  `Attachments`). La session réelle a été perdue pendant la mise au point du redémarrage ;
-  il faut que l'utilisateur se reconnecte une fois pour les essayer.
-- **Recherche serveur** : `POST /searchservice/api/v2/query` observé, en-têtes nécessaires
-  non essayés.
 - **Écritures sur Outlook Web** : écrites et testées sur des réponses simulées, fermées
   par défaut, **jamais exécutées sur une vraie boîte**. Brouillon et envoi suivent les
   formes capturées (`CreateItem`, `UpdateItem`) ; marques, déplacements et suppressions
   sont des opérations EWS par message, non observées dans Outlook Web. L'envoi de pièces
   jointes (`CreateAttachment`) et la recherche d'annuaire ne sont pas écrits : un
   brouillon avec fichier est refusé plutôt qu'envoyé sans.
-- **Pièces jointes et recherche côté Outlook Web** : `OwaSource` ne sait pas encore
-  télécharger une pièce jointe (`GetAttachment`, non capturé) ni chercher sur le serveur.
-  Sur la vraie boîte, les images `cid:` restent donc des emplacements vides pour l'instant.
+- **Annuaire** : la complétion des destinataires ne connaît que les personnes du cache ;
+  la recherche d'annuaire d'Outlook Web n'est pas branchée.
 - **Brouillon écrit ailleurs** : rouvert comme texte brut (mise en forme perdue), et ses
   pièces jointes ne sont pas reprises.
 - **Outlook Web redirige vers `outlook.cloud.microsoft`.** Les trois hôtes
@@ -270,17 +273,15 @@ travail locales, non versionnées.
 
 Ce qui dépend de l'utilisateur :
 
-1. Se reconnecter une fois : `cargo run -p rustlook-dev -- read-check` ouvre la fenêtre de
-   connexion puis vérifie en lecture, en nombres seulement, tout ce dont l'application a
-   besoin (la session a été perdue pendant la mise au point du redémarrage). Ensuite :
-   correction des formes de `FindItem` et `GetItem` si besoin, puis la vraie boîte dans
-   l'application. M2 et M3 se terminent là sur macOS.
-2. Accord explicite, écriture par écriture, pour brancher sur Outlook Web : marquer lu,
-   drapeau, déplacer, supprimer, puis brouillon et envoi à soi-même (M3 et M5).
-3. `whoami` et l'application sur de vraies machines Windows et Linux.
+1. Regarder sa boîte dans l'application (`cargo run -p rustlook-ui`) et dire ce qui ne va
+   pas à l'écran : je vérifie les données, pas l'affichage de son courrier.
+2. Accord explicite, famille par famille, pour ouvrir les écritures sur Outlook Web :
+   marques (lu, drapeau), déplacements et suppressions, brouillons, puis envoi à
+   soi-même. C'est ce qui reste pour finir M3 et M5 sur la vraie boîte.
+3. `whoami`, `read-check` et l'application sur de vraies machines Windows et Linux.
 
 Sans attendre :
 
-4. M4 : recherche serveur (lecture seule, dès la reconnexion).
-5. Requêtes d'écriture d'`OwaSource` écrites et testées sur fixtures, prêtes à être
-   essayées avec l'utilisateur.
+4. Complétion des destinataires par l'annuaire (lecture seule).
+5. Envoi des pièces jointes (`CreateAttachment`), à écrire puis à essayer avec les
+   brouillons.

@@ -192,6 +192,144 @@ async fn checks(bridge: Arc<LiveBridge>, messages: usize) -> anyhow::Result<usiz
         }
     }
 
+    if let Ok(page) = &page {
+        // A picture shown in the text of a message, if one of the newest messages has one.
+        let mut picture = None;
+        for message in page.messages.iter().take(8) {
+            if let Ok(body) = source.body(&message.remote_id).await
+                && let Some(file) = body.attachments.into_iter().find(|file| file.is_inline)
+            {
+                picture = Some((message.remote_id.clone(), file));
+                break;
+            }
+        }
+        match picture {
+            Some((message, file)) => {
+                let bytes = source.attachment(&message, &file.remote_id).await;
+                report("picture of a message", &bytes, |bytes| {
+                    let known = bytes.starts_with(b"\x89PNG")
+                        || bytes.starts_with(b"\xff\xd8")
+                        || bytes.starts_with(b"GIF8")
+                        || bytes.starts_with(b"BM")
+                        || bytes.get(8..12) == Some(b"WEBP");
+                    format!(
+                        "{}; a picture format: {}",
+                        roughly(bytes.len()),
+                        if known { "yes" } else { "not recognized" }
+                    )
+                });
+                failures += usize::from(bytes.is_err());
+            }
+            None => println!("  --    picture of a message: none in the newest messages"),
+        }
+
+        // The search of the whole mailbox: a word of a subject must find its message again,
+        // under the id the message list knows it by. The newest messages may not be indexed
+        // yet, so several are tried.
+        let mut tried = 0;
+        let mut found_again = 0;
+        let mut results = 0;
+        let mut shown = 0;
+        let mut same_length = true;
+        let mut twins: Vec<String> = Vec::new();
+        let mut failed = None;
+        for message in page.messages.iter().take(6) {
+            let Some(word) = message
+                .subject
+                .split(|character: char| !character.is_alphanumeric())
+                .find(|word| word.chars().count() >= 5)
+            else {
+                continue;
+            };
+            tried += 1;
+            match source.search(word, 50).await {
+                Ok(found) => {
+                    results += found.len();
+                    shown += folders.as_ref().map_or(0, |folders| {
+                        found
+                            .iter()
+                            .filter(|found| {
+                                folders
+                                    .iter()
+                                    .any(|folder| folder.remote_id == found.folder_remote_id)
+                            })
+                            .count()
+                    });
+                    same_length &= found
+                        .iter()
+                        .all(|found| found.message.remote_id.len() == message.remote_id.len());
+                    found_again += usize::from(
+                        found
+                            .iter()
+                            .any(|found| found.message.remote_id == message.remote_id),
+                    );
+                    // The same message under another id would show here.
+                    if let Some(twin) = found.iter().find(|found| {
+                        if found.message.remote_id == message.remote_id {
+                            return false;
+                        }
+                        // The search dates messages to a fraction of a second.
+                        let second = |at: Option<i64>| at.map(|at| at.div_euclid(1000));
+                        second(found.message.received_at) == second(message.received_at)
+                            && found
+                                .message
+                                .sender
+                                .address
+                                .eq_ignore_ascii_case(&message.sender.address)
+                    }) {
+                        let (ours, theirs) = (&message.remote_id, &twin.message.remote_id);
+                        let prefix = ours
+                            .chars()
+                            .zip(theirs.chars())
+                            .take_while(|(left, right)| left == right)
+                            .count();
+                        let suffix = ours
+                            .chars()
+                            .rev()
+                            .zip(theirs.chars().rev())
+                            .take_while(|(left, right)| left == right)
+                            .count();
+                        let between = |id: &str| -> String {
+                            id.chars()
+                                .skip(prefix)
+                                .take(id.len().saturating_sub(prefix + suffix))
+                                .collect()
+                        };
+                        twins.push(format!(
+                            "same date and sender, ids share {prefix} first and {suffix} last characters of {} and {}; in between: {:?} in the list, {:?} in the search",
+                            ours.len(),
+                            theirs.len(),
+                            between(ours),
+                            between(theirs)
+                        ));
+                    }
+                }
+                Err(error) => {
+                    failed = Some(error);
+                    break;
+                }
+            }
+        }
+        match failed {
+            Some(error) => {
+                println!("  FAIL  server search: {error}");
+                failures += 1;
+            }
+            None if tried == 0 => println!("  --    server search: no word to search for"),
+            None => {
+                println!(
+                    "  {}  server search: {tried} searches, {results} results, {shown} in a folder Rustlook shows; found its own message again: {found_again} of {tried}; ids of the same length as the list's: {}",
+                    if found_again > 0 { "ok  " } else { "FAIL" },
+                    if same_length { "yes" } else { "NO" }
+                );
+                for twin in &twins {
+                    println!("        {twin}");
+                }
+                failures += usize::from(found_again == 0);
+            }
+        }
+    }
+
     // Then the whole path of the app: sync into a cache that is thrown away afterwards.
     let store = Arc::new(Store::open_in_memory().context("no in-memory cache")?);
     let sync = SyncOptions {

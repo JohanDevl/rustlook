@@ -97,8 +97,20 @@ impl Request {
         self
     }
 
+    /// A JSON body. It says so, unless the request already names its content type: a body
+    /// sent without one would be read as plain text.
     pub fn body(mut self, body: Value) -> Self {
         self.body = Some(body);
+        let named = self
+            .headers
+            .keys()
+            .any(|name| name.eq_ignore_ascii_case("content-type"));
+        if !named {
+            self.headers.insert(
+                "Content-Type".to_owned(),
+                "application/json; charset=utf-8".to_owned(),
+            );
+        }
         self
     }
 

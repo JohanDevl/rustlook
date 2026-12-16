@@ -63,7 +63,13 @@ enum Step {
     Service { action: String, payload: Value },
     /// `{"get": "/api/beta/me"}`
     Get { get: String },
+    /// `{"post": "/searchservice/api/v2/query", "body": {...}}`: a query, on the short list
+    /// of paths that only read.
+    Post { post: String, body: Value },
 }
+
+/// Paths that take a `POST` and only read.
+const READ_ONLY_POSTS: [&str; 2] = ["/searchservice/api/v2/query", "/search/api/v1/suggestions"];
 
 fn error_texts(value: &Value, found: &mut Vec<String>) {
     match value {
@@ -101,6 +107,15 @@ fn request_for(step: &Step) -> anyhow::Result<(String, Request)> {
                 bail!("`{get}` is not a path on the origin of the page");
             }
             Ok((get.clone(), Request::get(get.clone()).with_session()))
+        }
+        Step::Post { post, body } => {
+            if !READ_ONLY_POSTS.contains(&post.as_str()) {
+                bail!("`{post}` is not on the list of read-only queries");
+            }
+            Ok((
+                post.clone(),
+                Request::post_read(post.clone(), body.clone()).with_session(),
+            ))
         }
     }
 }
@@ -188,6 +203,23 @@ mod tests {
         let (_, request) = request_for(&step(json!({"get": "/api/beta/me"}))).unwrap();
         assert!(request.with_session && request.idempotent);
         assert!(request_for(&step(json!({"get": "https://example.com/"}))).is_err());
+    }
+
+    #[test]
+    fn a_post_is_only_accepted_for_the_queries_that_read() {
+        let query = json!({"post": "/searchservice/api/v2/query", "body": {}});
+        let (_, request) = request_for(&step(query)).unwrap();
+        assert!(request.with_session && request.idempotent);
+        for path in [
+            "/owa/service.svc",
+            "/api/v2.0/me/sendmail",
+            "https://example.com/",
+        ] {
+            assert!(
+                request_for(&step(json!({"post": path, "body": {}}))).is_err(),
+                "{path}"
+            );
+        }
     }
 
     #[test]
