@@ -11,6 +11,7 @@ pub mod demo;
 pub mod engine;
 pub mod html;
 pub mod logging;
+pub mod owa_source;
 pub mod paths;
 pub mod source;
 

@@ -1,0 +1,386 @@
+{
+  "Header": {
+    "ServerVersionInfo": {
+      "MajorBuildNumber": 9500,
+      "MajorVersion": 15,
+      "MinorBuildNumber": 10,
+      "MinorVersion": 20,
+      "Version": "V2018_01_08"
+    }
+  },
+  "Body": {
+    "__type": "FindFolderResponse:#Exchange",
+    "ResponseMessages": {
+      "Items": [
+        {
+          "__type": "FindFolderResponseMessage:#Exchange",
+          "ResponseClass": "Success",
+          "ResponseCode": "NoError",
+          "RootFolder": {
+            "__type": "FindFolderParentWrapper:#Exchange",
+            "CustomSorted": false,
+            "IncludesLastItemInRange": true,
+            "IndexedPagingOffset": 18,
+            "TotalItemsInView": 18,
+            "ParentFolder": {
+              "__type": "Folder:#Exchange",
+              "FolderId": {
+                "__type": "FolderId:#Exchange",
+                "Id": "AAMkADExAMPLE0xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxA=",
+                "ChangeKey": "AQAAABYAAADccccccccccccccccccccccccccccc"
+              },
+              "ParentFolderId": {
+                "__type": "FolderId:#Exchange",
+                "Id": "AAMkADExAMPLE99xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxA=",
+                "ChangeKey": "AQAAAA=="
+              },
+              "DisplayName": "Partie supérieure de la banque",
+              "DistinguishedFolderId": "msgfolderroot",
+              "TotalCount": 0,
+              "UnreadCount": 0
+            },
+            "Folders": [
+              {
+                "__type": "Folder:#Exchange",
+                "FolderId": {
+                  "__type": "FolderId:#Exchange",
+                  "Id": "AAMkADExAMPLE1xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxA=",
+                  "ChangeKey": "AQAAABYAAADccccccccccccccccccccccccccccc"
+                },
+                "ParentFolderId": {
+                  "__type": "FolderId:#Exchange",
+                  "Id": "AAMkADExAMPLE0xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxA=",
+                  "ChangeKey": "AQAAAA=="
+                },
+                "DisplayName": "Boîte de réception",
+                "FolderClass": "IPF.Note",
+                "TotalCount": 1240,
+                "UnreadCount": 3,
+                "Charm": "None",
+                "DistinguishedFolderId": "inbox"
+              },
+              {
+                "__type": "Folder:#Exchange",
+                "FolderId": {
+                  "__type": "FolderId:#Exchange",
+                  "Id": "AAMkADExAMPLE2xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxA=",
+                  "ChangeKey": "AQAAABYAAADccccccccccccccccccccccccccccc"
+                },
+                "ParentFolderId": {
+                  "__type": "FolderId:#Exchange",
+                  "Id": "AAMkADExAMPLE1xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxA=",
+                  "ChangeKey": "AQAAAA=="
+                },
+                "DisplayName": "Projets",
+                "FolderClass": "IPF.Note",
+                "TotalCount": 12,
+                "UnreadCount": 1,
+                "Charm": "None"
+              },
+              {
+                "__type": "Folder:#Exchange",
+                "FolderId": {
+                  "__type": "FolderId:#Exchange",
+                  "Id": "AAMkADExAMPLE3xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxA=",
+                  "ChangeKey": "AQAAABYAAADccccccccccccccccccccccccccccc"
+                },
+                "ParentFolderId": {
+                  "__type": "FolderId:#Exchange",
+                  "Id": "AAMkADExAMPLE2xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxA=",
+                  "ChangeKey": "AQAAAA=="
+                },
+                "DisplayName": "Rustlook",
+                "FolderClass": "IPF.Note",
+                "TotalCount": 4,
+                "UnreadCount": 0,
+                "Charm": "None"
+              },
+              {
+                "__type": "Folder:#Exchange",
+                "FolderId": {
+                  "__type": "FolderId:#Exchange",
+                  "Id": "AAMkADExAMPLE4xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxA=",
+                  "ChangeKey": "AQAAABYAAADccccccccccccccccccccccccccccc"
+                },
+                "ParentFolderId": {
+                  "__type": "FolderId:#Exchange",
+                  "Id": "AAMkADExAMPLE0xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxA=",
+                  "ChangeKey": "AQAAAA=="
+                },
+                "DisplayName": "Brouillons",
+                "FolderClass": "IPF.Note",
+                "TotalCount": 2,
+                "UnreadCount": 0,
+                "Charm": "None",
+                "DistinguishedFolderId": "drafts"
+              },
+              {
+                "__type": "Folder:#Exchange",
+                "FolderId": {
+                  "__type": "FolderId:#Exchange",
+                  "Id": "AAMkADExAMPLE5xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxA=",
+                  "ChangeKey": "AQAAABYAAADccccccccccccccccccccccccccccc"
+                },
+                "ParentFolderId": {
+                  "__type": "FolderId:#Exchange",
+                  "Id": "AAMkADExAMPLE0xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxA=",
+                  "ChangeKey": "AQAAAA=="
+                },
+                "DisplayName": "Éléments envoyés",
+                "FolderClass": "IPF.Note",
+                "TotalCount": 830,
+                "UnreadCount": 0,
+                "Charm": "None",
+                "DistinguishedFolderId": "sentitems"
+              },
+              {
+                "__type": "Folder:#Exchange",
+                "FolderId": {
+                  "__type": "FolderId:#Exchange",
+                  "Id": "AAMkADExAMPLE6xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxA=",
+                  "ChangeKey": "AQAAABYAAADccccccccccccccccccccccccccccc"
+                },
+                "ParentFolderId": {
+                  "__type": "FolderId:#Exchange",
+                  "Id": "AAMkADExAMPLE0xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxA=",
+                  "ChangeKey": "AQAAAA=="
+                },
+                "DisplayName": "Éléments supprimés",
+                "FolderClass": "IPF.Note",
+                "TotalCount": 45,
+                "UnreadCount": 2,
+                "Charm": "None",
+                "DistinguishedFolderId": "deleteditems"
+              },
+              {
+                "__type": "Folder:#Exchange",
+                "FolderId": {
+                  "__type": "FolderId:#Exchange",
+                  "Id": "AAMkADExAMPLE7xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxA=",
+                  "ChangeKey": "AQAAABYAAADccccccccccccccccccccccccccccc"
+                },
+                "ParentFolderId": {
+                  "__type": "FolderId:#Exchange",
+                  "Id": "AAMkADExAMPLE0xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxA=",
+                  "ChangeKey": "AQAAAA=="
+                },
+                "DisplayName": "Courrier indésirable",
+                "FolderClass": "IPF.Note",
+                "TotalCount": 3,
+                "UnreadCount": 3,
+                "Charm": "None",
+                "DistinguishedFolderId": "junkemail"
+              },
+              {
+                "__type": "Folder:#Exchange",
+                "FolderId": {
+                  "__type": "FolderId:#Exchange",
+                  "Id": "AAMkADExAMPLE8xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxA=",
+                  "ChangeKey": "AQAAABYAAADccccccccccccccccccccccccccccc"
+                },
+                "ParentFolderId": {
+                  "__type": "FolderId:#Exchange",
+                  "Id": "AAMkADExAMPLE0xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxA=",
+                  "ChangeKey": "AQAAAA=="
+                },
+                "DisplayName": "Archive",
+                "FolderClass": "IPF.Note",
+                "TotalCount": 5120,
+                "UnreadCount": 0,
+                "Charm": "None",
+                "DistinguishedFolderId": "archive"
+              },
+              {
+                "__type": "Folder:#Exchange",
+                "FolderId": {
+                  "__type": "FolderId:#Exchange",
+                  "Id": "AAMkADExAMPLE9xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxA=",
+                  "ChangeKey": "AQAAABYAAADccccccccccccccccccccccccccccc"
+                },
+                "ParentFolderId": {
+                  "__type": "FolderId:#Exchange",
+                  "Id": "AAMkADExAMPLE0xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxA=",
+                  "ChangeKey": "AQAAAA=="
+                },
+                "DisplayName": "Boîte d'envoi",
+                "FolderClass": "IPF.Note",
+                "TotalCount": 0,
+                "UnreadCount": 0,
+                "Charm": "None",
+                "DistinguishedFolderId": "outbox"
+              },
+              {
+                "__type": "CalendarFolder:#Exchange",
+                "FolderId": {
+                  "__type": "FolderId:#Exchange",
+                  "Id": "AAMkADExAMPLE10xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxA=",
+                  "ChangeKey": "AQAAABYAAADccccccccccccccccccccccccccccc"
+                },
+                "ParentFolderId": {
+                  "__type": "FolderId:#Exchange",
+                  "Id": "AAMkADExAMPLE0xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxA=",
+                  "ChangeKey": "AQAAAA=="
+                },
+                "DisplayName": "Calendrier",
+                "FolderClass": "IPF.Appointment",
+                "TotalCount": 310,
+                "UnreadCount": 0,
+                "Charm": "None",
+                "DistinguishedFolderId": "calendar"
+              },
+              {
+                "__type": "Folder:#Exchange",
+                "FolderId": {
+                  "__type": "FolderId:#Exchange",
+                  "Id": "AAMkADExAMPLE11xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxA=",
+                  "ChangeKey": "AQAAABYAAADccccccccccccccccccccccccccccc"
+                },
+                "ParentFolderId": {
+                  "__type": "FolderId:#Exchange",
+                  "Id": "AAMkADExAMPLE0xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxA=",
+                  "ChangeKey": "AQAAAA=="
+                },
+                "DisplayName": "Contacts",
+                "FolderClass": "IPF.Contact",
+                "TotalCount": 80,
+                "UnreadCount": 0,
+                "Charm": "None",
+                "DistinguishedFolderId": "contacts"
+              },
+              {
+                "__type": "Folder:#Exchange",
+                "FolderId": {
+                  "__type": "FolderId:#Exchange",
+                  "Id": "AAMkADExAMPLE12xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxA=",
+                  "ChangeKey": "AQAAABYAAADccccccccccccccccccccccccccccc"
+                },
+                "ParentFolderId": {
+                  "__type": "FolderId:#Exchange",
+                  "Id": "AAMkADExAMPLE0xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxA=",
+                  "ChangeKey": "AQAAAA=="
+                },
+                "DisplayName": "Notes",
+                "FolderClass": "IPF.StickyNote",
+                "TotalCount": 0,
+                "UnreadCount": 0,
+                "Charm": "None",
+                "DistinguishedFolderId": "notes"
+              },
+              {
+                "__type": "Folder:#Exchange",
+                "FolderId": {
+                  "__type": "FolderId:#Exchange",
+                  "Id": "AAMkADExAMPLE13xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxA=",
+                  "ChangeKey": "AQAAABYAAADccccccccccccccccccccccccccccc"
+                },
+                "ParentFolderId": {
+                  "__type": "FolderId:#Exchange",
+                  "Id": "AAMkADExAMPLE0xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxA=",
+                  "ChangeKey": "AQAAAA=="
+                },
+                "DisplayName": "Tâches",
+                "FolderClass": "IPF.Task",
+                "TotalCount": 0,
+                "UnreadCount": 0,
+                "Charm": "None",
+                "DistinguishedFolderId": "tasks"
+              },
+              {
+                "__type": "Folder:#Exchange",
+                "FolderId": {
+                  "__type": "FolderId:#Exchange",
+                  "Id": "AAMkADExAMPLE14xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxA=",
+                  "ChangeKey": "AQAAABYAAADccccccccccccccccccccccccccccc"
+                },
+                "ParentFolderId": {
+                  "__type": "FolderId:#Exchange",
+                  "Id": "AAMkADExAMPLE0xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxA=",
+                  "ChangeKey": "AQAAAA=="
+                },
+                "DisplayName": "Historique des conversations",
+                "FolderClass": "IPF.Note.Microsoft.Conversation",
+                "TotalCount": 9,
+                "UnreadCount": 0,
+                "Charm": "None",
+                "DistinguishedFolderId": "conversationhistory"
+              },
+              {
+                "__type": "Folder:#Exchange",
+                "FolderId": {
+                  "__type": "FolderId:#Exchange",
+                  "Id": "AAMkADExAMPLE15xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxA=",
+                  "ChangeKey": "AQAAABYAAADccccccccccccccccccccccccccccc"
+                },
+                "ParentFolderId": {
+                  "__type": "FolderId:#Exchange",
+                  "Id": "AAMkADExAMPLE0xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxA=",
+                  "ChangeKey": "AQAAAA=="
+                },
+                "DisplayName": "Problèmes de synchronisation",
+                "FolderClass": "IPF.Note",
+                "TotalCount": 1,
+                "UnreadCount": 0,
+                "Charm": "None",
+                "DistinguishedFolderId": "syncissues"
+              },
+              {
+                "__type": "Folder:#Exchange",
+                "FolderId": {
+                  "__type": "FolderId:#Exchange",
+                  "Id": "AAMkADExAMPLE16xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxA=",
+                  "ChangeKey": "AQAAABYAAADccccccccccccccccccccccccccccc"
+                },
+                "ParentFolderId": {
+                  "__type": "FolderId:#Exchange",
+                  "Id": "AAMkADExAMPLE15xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxA=",
+                  "ChangeKey": "AQAAAA=="
+                },
+                "DisplayName": "Conflits",
+                "FolderClass": "IPF.Note",
+                "TotalCount": 0,
+                "UnreadCount": 0,
+                "Charm": "None",
+                "DistinguishedFolderId": "conflicts"
+              },
+              {
+                "__type": "Folder:#Exchange",
+                "FolderId": {
+                  "__type": "FolderId:#Exchange",
+                  "Id": "AAMkADExAMPLE17xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxA=",
+                  "ChangeKey": "AQAAABYAAADccccccccccccccccccccccccccccc"
+                },
+                "ParentFolderId": {
+                  "__type": "FolderId:#Exchange",
+                  "Id": "AAMkADExAMPLE0xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxA=",
+                  "ChangeKey": "AQAAAA=="
+                },
+                "DisplayName": "Clients",
+                "FolderClass": "IPF.Note",
+                "TotalCount": 77,
+                "UnreadCount": 5,
+                "Charm": "None"
+              },
+              {
+                "__type": "Folder:#Exchange",
+                "FolderId": {
+                  "__type": "FolderId:#Exchange",
+                  "Id": "AAMkADExAMPLE18xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxA=",
+                  "ChangeKey": "AQAAABYAAADccccccccccccccccccccccccccccc"
+                },
+                "ParentFolderId": {
+                  "__type": "FolderId:#Exchange",
+                  "Id": "AAMkADExAMPLE0xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxA=",
+                  "ChangeKey": "AQAAAA=="
+                },
+                "DisplayName": "Sans classe",
+                "TotalCount": 1,
+                "UnreadCount": 0,
+                "Charm": "None"
+              }
+            ]
+          }
+        }
+      ]
+    }
+  }
+}

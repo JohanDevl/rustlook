@@ -1,0 +1,87 @@
+{
+  "Header": {
+    "ServerVersionInfo": {
+      "MajorBuildNumber": 9500,
+      "MajorVersion": 15,
+      "MinorBuildNumber": 10,
+      "MinorVersion": 20,
+      "Version": "V2018_01_08"
+    }
+  },
+  "Body": {
+    "__type": "GetItemResponse:#Exchange",
+    "ResponseMessages": {
+      "Items": [
+        {
+          "__type": "ItemInfoResponseMessage:#Exchange",
+          "ResponseClass": "Success",
+          "ResponseCode": "NoError",
+          "Items": [
+            {
+              "__type": "Message:#Exchange",
+              "ItemId": {
+                "__type": "ItemId:#Exchange",
+                "Id": "AAkALgAAAAAAHYQDEapmEc2byACqAC-EWg0AitemEXAMPLE0001xxxxxxxxxxxxxxxA=",
+                "ChangeKey": "CQAAABYAAADkkkkkkkkkkkkkkkkkkkkkkkkkkkkk"
+              },
+              "Body": {
+                "BodyType": "HTML",
+                "IsTruncated": false,
+                "Value": "<html><body><p>Bonjour Ada,</p><p>Le plan de livraison est <b>presque prêt</b>. <img src=\"cid:logo@example\" width=\"120\" height=\"32\"></p><p>Grace</p></body></html>"
+              },
+              "ToRecipients": [
+                {
+                  "Name": "Ada Lovelace",
+                  "EmailAddress": "ada.lovelace@example.com",
+                  "RoutingType": "SMTP",
+                  "MailboxType": "Mailbox"
+                },
+                {
+                  "Name": "Alan Turing",
+                  "EmailAddress": "alan.turing@example.com",
+                  "RoutingType": "SMTP",
+                  "MailboxType": "Mailbox"
+                }
+              ],
+              "CcRecipients": [
+                {
+                  "Name": "Équipe",
+                  "EmailAddress": "equipe@example.com",
+                  "RoutingType": "SMTP",
+                  "MailboxType": "PublicDL"
+                }
+              ],
+              "BccRecipients": [],
+              "Attachments": [
+                {
+                  "__type": "FileAttachment:#Exchange",
+                  "AttachmentId": {
+                    "__type": "AttachmentId:#Exchange",
+                    "Id": "AAMkADExAMPLEattachment0001="
+                  },
+                  "Name": "rapport.pdf",
+                  "ContentType": "application/pdf",
+                  "Size": 48213,
+                  "IsInline": false,
+                  "LastModifiedTime": "2026-12-16T10:16:00+01:00"
+                },
+                {
+                  "__type": "FileAttachment:#Exchange",
+                  "AttachmentId": {
+                    "__type": "AttachmentId:#Exchange",
+                    "Id": "AAMkADExAMPLEattachment0002="
+                  },
+                  "Name": "logo.png",
+                  "ContentType": "image/png",
+                  "Size": 2048,
+                  "IsInline": true,
+                  "ContentId": "logo@example"
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  }
+}

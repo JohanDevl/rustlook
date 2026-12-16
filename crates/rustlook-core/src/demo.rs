@@ -10,7 +10,7 @@ use rustlook_bridge::engine::BoxFuture;
 use rustlook_store::{FolderKind, Importance, NewAttachment, NewFolder, NewMessage, Recipient};
 
 use crate::source::{
-    BodyContent, FetchedBody, MailSource, Mailbox, MessagePage, SourceError, SourceResult,
+    BodyContent, FetchedBody, MailSource, Mailbox, MessagePage, Session, SourceError, SourceResult,
 };
 
 const MINUTE: i64 = 60_000;
@@ -188,6 +188,36 @@ impl DemoSource {
     }
 }
 
+/// The demo mailbox is always there. `set_signed_out` stands in for a session that has to be
+/// renewed, and `sign_in` for the user doing so.
+impl Session for DemoSource {
+    fn connect(&self) -> BoxFuture<'_, SourceResult<bool>> {
+        Box::pin(async move {
+            let mut state = self.lock();
+            state.calls.push("connect".into());
+            if state.offline {
+                return Err(SourceError::Unavailable("offline".into()));
+            }
+            Ok(!state.signed_out)
+        })
+    }
+
+    fn sign_in(&self) -> BoxFuture<'_, SourceResult<()>> {
+        Box::pin(async move {
+            let mut state = self.lock();
+            state.calls.push("sign_in".into());
+            state.signed_out = false;
+            Ok(())
+        })
+    }
+
+    fn disconnect(&self) -> BoxFuture<'_, ()> {
+        Box::pin(async move {
+            self.lock().calls.push("disconnect".into());
+        })
+    }
+}
+
 impl MailSource for DemoSource {
     fn mailbox(&self) -> BoxFuture<'_, SourceResult<Mailbox>> {
         Box::pin(async move {
@@ -265,6 +295,7 @@ impl MailSource for DemoSource {
             Ok(FetchedBody {
                 content: state.messages[index].body.clone(),
                 attachments: state.messages[index].attachments.clone(),
+                recipients: None,
             })
         })
     }

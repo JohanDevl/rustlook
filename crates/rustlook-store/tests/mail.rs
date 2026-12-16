@@ -294,6 +294,38 @@ fn a_second_sync_updates_in_place_and_keeps_the_body() {
 }
 
 #[test]
+fn the_recipients_of_an_opened_message_survive_the_next_sync() {
+    let mailbox = mailbox();
+    let mut listed = message("m1", "Team update", DECEMBER);
+    listed.to = vec![Recipient::new("Grace Hopper", "")];
+    mailbox
+        .store
+        .upsert_messages(mailbox.inbox, &[listed.clone()])
+        .unwrap();
+    let id = mailbox
+        .store
+        .messages_in_folder(mailbox.inbox, 1, 0)
+        .unwrap()[0]
+        .id;
+
+    // Opening it brings the body and the full recipients.
+    mailbox.store.set_body(id, "<p>Hello</p>", "Hello").unwrap();
+    let to = [Recipient::new("Grace Hopper", "grace@example.com")];
+    let cc = [Recipient::new("Alan Turing", "alan@example.com")];
+    mailbox.store.set_recipients(id, &to, &cc, &[]).unwrap();
+    assert_eq!(search(&mailbox, "to:alan@example.com"), ["m1"]);
+
+    // The list syncs again with display names only: the full recipients stay.
+    mailbox
+        .store
+        .upsert_messages(mailbox.inbox, &[listed])
+        .unwrap();
+    let cached = mailbox.store.message(id).unwrap().unwrap();
+    assert_eq!(cached.to, to);
+    assert_eq!(cached.cc, cc);
+}
+
+#[test]
 fn an_edited_draft_loses_its_stale_body() {
     let mailbox = mailbox();
     let mut draft = message("d1", "Draft", DECEMBER);

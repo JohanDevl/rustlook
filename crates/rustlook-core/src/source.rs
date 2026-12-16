@@ -5,7 +5,7 @@
 
 use rustlook_bridge::BridgeError;
 use rustlook_bridge::engine::BoxFuture;
-use rustlook_store::{NewAttachment, NewFolder, NewMessage};
+use rustlook_store::{NewAttachment, NewFolder, NewMessage, Recipient};
 
 /// Why a call to the mailbox failed, from the point of view of what to do next.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -35,8 +35,11 @@ impl From<BridgeError> for SourceError {
             BridgeError::Http { .. } if !error.is_retryable() => {
                 SourceError::Refused(error.to_string())
             }
-            // An answer Rustlook cannot read will not get better by asking again.
-            BridgeError::Decode(_) => SourceError::Refused(error.to_string()),
+            // An answer Rustlook cannot read will not get better by asking again, and neither
+            // will a call Outlook Web took and refused.
+            BridgeError::Decode(_) | BridgeError::Service { .. } => {
+                SourceError::Refused(error.to_string())
+            }
             _ => SourceError::Unavailable(error.to_string()),
         }
     }
@@ -62,6 +65,16 @@ pub struct MessagePage {
 pub struct FetchedBody {
     pub content: BodyContent,
     pub attachments: Vec<NewAttachment>,
+    /// The full recipients, when the server gives them with the body. The message list
+    /// often only has display names.
+    pub recipients: Option<Recipients>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Recipients {
+    pub to: Vec<Recipient>,
+    pub cc: Vec<Recipient>,
+    pub bcc: Vec<Recipient>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -74,6 +87,19 @@ impl Default for BodyContent {
     fn default() -> Self {
         BodyContent::Text(String::new())
     }
+}
+
+/// The connection to the mailbox: is there a session, and how to get one.
+pub trait Session: Send + Sync {
+    /// Gets ready to talk to the mailbox. `Ok(false)` when the user has to sign in first.
+    fn connect(&self) -> BoxFuture<'_, SourceResult<bool>>;
+
+    /// Lets the user sign in (for Outlook Web: shows the browser window) and waits until
+    /// the session is there.
+    fn sign_in(&self) -> BoxFuture<'_, SourceResult<()>>;
+
+    /// Closes the connection. The session itself stays for the next start.
+    fn disconnect(&self) -> BoxFuture<'_, ()>;
 }
 
 /// A mailbox on a server.

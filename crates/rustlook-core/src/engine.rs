@@ -34,6 +34,9 @@ pub enum EngineError {
     NoSuchFolder(&'static str),
     #[error("the messages belong to different accounts")]
     MixedAccounts,
+    /// The mailbox is open for reading only: nothing may be changed in it.
+    #[error("the mailbox is read-only")]
+    ReadOnly,
 }
 
 pub type EngineResult<T> = Result<T, EngineError>;
@@ -112,6 +115,7 @@ pub struct MailEngine {
     pub(crate) store: Arc<Store>,
     pub(crate) source: Arc<dyn MailSource>,
     options: SyncOptions,
+    read_only: bool,
 }
 
 impl MailEngine {
@@ -120,6 +124,27 @@ impl MailEngine {
             store,
             source,
             options,
+            read_only: false,
+        }
+    }
+
+    /// An engine that reads the mailbox and never changes it: every action is refused before
+    /// it touches the cache or the server.
+    pub fn read_only(mut self) -> Self {
+        self.read_only = true;
+        self
+    }
+
+    pub fn is_read_only(&self) -> bool {
+        self.read_only
+    }
+
+    /// Refuses when the mailbox may not be changed.
+    pub(crate) fn check_writable(&self) -> EngineResult<()> {
+        if self.read_only {
+            Err(EngineError::ReadOnly)
+        } else {
+            Ok(())
         }
     }
 
@@ -279,6 +304,14 @@ impl MailEngine {
         };
         let text = Document::from_sanitized_html(&html).to_text();
         self.store.set_body(message_id, &html, &text)?;
+        if let Some(recipients) = &fetched.recipients {
+            self.store.set_recipients(
+                message_id,
+                &recipients.to,
+                &recipients.cc,
+                &recipients.bcc,
+            )?;
+        }
         self.store
             .replace_attachments(message_id, &fetched.attachments)?;
         self.store

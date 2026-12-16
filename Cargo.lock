@@ -6487,6 +6487,7 @@ name = "rustlook-bridge"
 version = "0.1.0"
 dependencies = [
  "futures-util",
+ "jiff 1.1.1",
  "regex",
  "serde",
  "serde_json",

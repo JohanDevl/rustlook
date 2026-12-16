@@ -159,8 +159,13 @@ impl Store {
                          ?17, ?18, ?19, ?20, ?21)",
             )?;
             let mut update = transaction.prepare(
+                // The list only knows display names; once a message was opened, its full
+                // recipients are kept.
                 "UPDATE messages SET folder_id = ?2, conversation_id = ?4, sender_name = ?5,
-                     sender_address = ?6, to_json = ?7, cc_json = ?8, bcc_json = ?9,
+                     sender_address = ?6,
+                     to_json = CASE WHEN body_fetched_at IS NULL THEN ?7 ELSE to_json END,
+                     cc_json = CASE WHEN body_fetched_at IS NULL THEN ?8 ELSE cc_json END,
+                     bcc_json = CASE WHEN body_fetched_at IS NULL THEN ?9 ELSE bcc_json END,
                      subject = ?10, preview = ?11, received_at = ?12, sent_at = ?13,
                      is_read = ?14, is_flagged = ?15, is_draft = ?16, importance = ?17,
                      categories_json = ?18, has_attachments = ?19, size = ?20, change_key = ?21
@@ -330,6 +335,25 @@ impl Store {
         transaction.execute(
             "UPDATE messages SET body_html = ?2, body_text = ?3, body_fetched_at = ?4 WHERE id = ?1",
             params![id, html, text, now_millis()],
+        )?;
+        index_message(&transaction, id)?;
+        transaction.commit()?;
+        Ok(())
+    }
+
+    /// Records the full recipients of a message, known once it was opened.
+    pub fn set_recipients(
+        &self,
+        id: i64,
+        to: &[Recipient],
+        cc: &[Recipient],
+        bcc: &[Recipient],
+    ) -> Result<()> {
+        let mut connection = self.lock()?;
+        let transaction = connection.transaction()?;
+        transaction.execute(
+            "UPDATE messages SET to_json = ?2, cc_json = ?3, bcc_json = ?4 WHERE id = ?1",
+            params![id, to_json(to), to_json(cc), to_json(bcc)],
         )?;
         index_message(&transaction, id)?;
         transaction.commit()?;

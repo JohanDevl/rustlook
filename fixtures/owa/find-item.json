@@ -1,0 +1,293 @@
+{
+  "Header": {
+    "ServerVersionInfo": {
+      "MajorBuildNumber": 9500,
+      "MajorVersion": 15,
+      "MinorBuildNumber": 10,
+      "MinorVersion": 20,
+      "Version": "V2018_01_08"
+    }
+  },
+  "Body": {
+    "__type": "FindItemResponse:#Exchange",
+    "ResponseMessages": {
+      "Items": [
+        {
+          "__type": "FindItemResponseMessage:#Exchange",
+          "ResponseClass": "Success",
+          "ResponseCode": "NoError",
+          "HighlightTerms": null,
+          "RootFolder": {
+            "__type": "FindItemParentWrapper:#Exchange",
+            "Groups": null,
+            "IncludesLastItemInRange": false,
+            "IndexedPagingOffset": 4,
+            "TotalItemsInView": 1240,
+            "Items": [
+              {
+                "__type": "Message:#Exchange",
+                "ItemId": {
+                  "__type": "ItemId:#Exchange",
+                  "Id": "AAkALgAAAAAAHYQDEapmEc2byACqAC-EWg0AitemEXAMPLE0001xxxxxxxxxxxxxxxA=",
+                  "ChangeKey": "CQAAABYAAADkkkkkkkkkkkkkkkkkkkkkkkkkkkkk"
+                },
+                "ParentFolderId": {
+                  "__type": "FolderId:#Exchange",
+                  "Id": "AAMkADExAMPLE1xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxA=",
+                  "ChangeKey": "AQAAAA=="
+                },
+                "ConversationId": {
+                  "__type": "ItemId:#Exchange",
+                  "Id": "AAQkADExAMPLEconv0001yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyA="
+                },
+                "ItemClass": "IPM.Note",
+                "Subject": "Plan de livraison 0.2",
+                "Sensitivity": "Normal",
+                "Size": 20001,
+                "DateTimeReceived": "2026-12-16T10:17:00+01:00",
+                "DateTimeSent": "2026-12-16T10:17:00+01:00",
+                "DateTimeCreated": "2026-12-16T10:17:00+01:00",
+                "LastModifiedTime": "2026-12-16T10:17:00+01:00",
+                "ReceivedOrRenewTime": "2026-12-16T10:17:00+01:00",
+                "Importance": "High",
+                "IsSubmitted": false,
+                "IsDraft": false,
+                "IsRead": false,
+                "IsReadReceiptRequested": false,
+                "HasAttachments": false,
+                "IsExternalSender": false,
+                "DisplayTo": "Ada Lovelace",
+                "Preview": "Aperçu du message 1",
+                "Flag": {
+                  "FlagStatus": "Flagged"
+                },
+                "InferenceClassification": "Focused",
+                "InstanceKey": "AQAAAAAAAQwBAAAA0000000001==",
+                "MessageToMe": true,
+                "MessageCcMe": false,
+                "MessageBulkCategory": "Individual",
+                "ExtendedProperty": [
+                  {
+                    "ExtendedFieldURI": {
+                      "__type": "ExtendedPropertyUri:#Exchange",
+                      "PropertyTag": "0xe1d",
+                      "PropertyType": "String"
+                    },
+                    "Value": "Plan de livraison 0.2"
+                  }
+                ],
+                "From": {
+                  "Mailbox": {
+                    "Name": "Grace Hopper",
+                    "EmailAddress": "grace.hopper@example.com",
+                    "RoutingType": "SMTP",
+                    "MailboxType": "OneOff"
+                  }
+                },
+                "Sender": {
+                  "Mailbox": {
+                    "Name": "Grace Hopper",
+                    "EmailAddress": "grace.hopper@example.com",
+                    "RoutingType": "SMTP",
+                    "MailboxType": "OneOff"
+                  }
+                }
+              },
+              {
+                "__type": "Message:#Exchange",
+                "ItemId": {
+                  "__type": "ItemId:#Exchange",
+                  "Id": "AAkALgAAAAAAHYQDEapmEc2byACqAC-EWg0AitemEXAMPLE0002xxxxxxxxxxxxxxxA=",
+                  "ChangeKey": "CQAAABYAAADkkkkkkkkkkkkkkkkkkkkkkkkkkkkk"
+                },
+                "ParentFolderId": {
+                  "__type": "FolderId:#Exchange",
+                  "Id": "AAMkADExAMPLE1xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxA=",
+                  "ChangeKey": "AQAAAA=="
+                },
+                "ConversationId": {
+                  "__type": "ItemId:#Exchange",
+                  "Id": "AAQkADExAMPLEconv0002yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyA="
+                },
+                "ItemClass": "IPM.Note",
+                "Subject": "RE: Capture du bug des réglages",
+                "Sensitivity": "Normal",
+                "Size": 20002,
+                "DateTimeReceived": "2026-12-16T09:02:30+01:00",
+                "DateTimeSent": "2026-12-16T09:02:30+01:00",
+                "DateTimeCreated": "2026-12-16T09:02:30+01:00",
+                "LastModifiedTime": "2026-12-16T09:02:30+01:00",
+                "ReceivedOrRenewTime": "2026-12-16T09:02:30+01:00",
+                "Importance": "Normal",
+                "IsSubmitted": false,
+                "IsDraft": false,
+                "IsRead": false,
+                "IsReadReceiptRequested": false,
+                "HasAttachments": true,
+                "IsExternalSender": false,
+                "DisplayTo": "Ada Lovelace",
+                "Preview": "Aperçu du message 2",
+                "Flag": {
+                  "FlagStatus": "NotFlagged"
+                },
+                "InferenceClassification": "Focused",
+                "InstanceKey": "AQAAAAAAAQwBAAAA0000000002==",
+                "MessageToMe": true,
+                "MessageCcMe": false,
+                "MessageBulkCategory": "Individual",
+                "ExtendedProperty": [
+                  {
+                    "ExtendedFieldURI": {
+                      "__type": "ExtendedPropertyUri:#Exchange",
+                      "PropertyTag": "0xe1d",
+                      "PropertyType": "String"
+                    },
+                    "Value": "RE: Capture du bug des réglages"
+                  }
+                ],
+                "From": {
+                  "Mailbox": {
+                    "Name": "Alan Turing",
+                    "EmailAddress": "alan.turing@example.com",
+                    "RoutingType": "SMTP",
+                    "MailboxType": "OneOff"
+                  }
+                },
+                "Sender": {
+                  "Mailbox": {
+                    "Name": "Alan Turing",
+                    "EmailAddress": "alan.turing@example.com",
+                    "RoutingType": "SMTP",
+                    "MailboxType": "OneOff"
+                  }
+                }
+              },
+              {
+                "__type": "Message:#Exchange",
+                "ItemId": {
+                  "__type": "ItemId:#Exchange",
+                  "Id": "AAkALgAAAAAAHYQDEapmEc2byACqAC-EWg0AitemEXAMPLE0003xxxxxxxxxxxxxxxA=",
+                  "ChangeKey": "CQAAABYAAADkkkkkkkkkkkkkkkkkkkkkkkkkkkkk"
+                },
+                "ParentFolderId": {
+                  "__type": "FolderId:#Exchange",
+                  "Id": "AAMkADExAMPLE1xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxA=",
+                  "ChangeKey": "AQAAAA=="
+                },
+                "ConversationId": {
+                  "__type": "ItemId:#Exchange",
+                  "Id": "AAQkADExAMPLEconv0003yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyA="
+                },
+                "ItemClass": "IPM.Note",
+                "Subject": "Chiffres du trimestre",
+                "Sensitivity": "Normal",
+                "Size": 20003,
+                "DateTimeReceived": "2026-12-15T17:45:00+01:00",
+                "DateTimeSent": "2026-12-15T17:45:00+01:00",
+                "DateTimeCreated": "2026-12-15T17:45:00+01:00",
+                "LastModifiedTime": "2026-12-15T17:45:00+01:00",
+                "ReceivedOrRenewTime": "2026-12-15T17:45:00+01:00",
+                "Importance": "Normal",
+                "IsSubmitted": false,
+                "IsDraft": false,
+                "IsRead": true,
+                "IsReadReceiptRequested": false,
+                "HasAttachments": false,
+                "IsExternalSender": false,
+                "DisplayTo": "Ada Lovelace",
+                "Preview": "Aperçu du message 3",
+                "Flag": {
+                  "FlagStatus": "Complete"
+                },
+                "InferenceClassification": "Focused",
+                "InstanceKey": "AQAAAAAAAQwBAAAA0000000003==",
+                "MessageToMe": true,
+                "MessageCcMe": false,
+                "MessageBulkCategory": "Individual",
+                "ExtendedProperty": [
+                  {
+                    "ExtendedFieldURI": {
+                      "__type": "ExtendedPropertyUri:#Exchange",
+                      "PropertyTag": "0xe1d",
+                      "PropertyType": "String"
+                    },
+                    "Value": "Chiffres du trimestre"
+                  }
+                ],
+                "From": {
+                  "Mailbox": {
+                    "Name": "Ada Lovelace",
+                    "EmailAddress": "ada.lovelace@example.com",
+                    "RoutingType": "SMTP",
+                    "MailboxType": "OneOff"
+                  }
+                },
+                "Sender": {
+                  "Mailbox": {
+                    "Name": "Ada Lovelace",
+                    "EmailAddress": "ada.lovelace@example.com",
+                    "RoutingType": "SMTP",
+                    "MailboxType": "OneOff"
+                  }
+                }
+              },
+              {
+                "__type": "Message:#Exchange",
+                "ItemId": {
+                  "__type": "ItemId:#Exchange",
+                  "Id": "AAkALgAAAAAAHYQDEapmEc2byACqAC-EWg0AitemEXAMPLE0004xxxxxxxxxxxxxxxA=",
+                  "ChangeKey": "CQAAABYAAADkkkkkkkkkkkkkkkkkkkkkkkkkkkkk"
+                },
+                "ParentFolderId": {
+                  "__type": "FolderId:#Exchange",
+                  "Id": "AAMkADExAMPLE1xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxA=",
+                  "ChangeKey": "AQAAAA=="
+                },
+                "ConversationId": {
+                  "__type": "ItemId:#Exchange",
+                  "Id": "AAQkADExAMPLEconv0004yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyA="
+                },
+                "ItemClass": "IPM.Note",
+                "Subject": "",
+                "Sensitivity": "Normal",
+                "Size": 20004,
+                "DateTimeReceived": "2026-12-14T08:00:00Z",
+                "DateTimeSent": "2026-12-14T08:00:00Z",
+                "DateTimeCreated": "2026-12-14T08:00:00Z",
+                "LastModifiedTime": "2026-12-14T08:00:00Z",
+                "ReceivedOrRenewTime": "2026-12-14T08:00:00Z",
+                "Importance": "Low",
+                "IsSubmitted": false,
+                "IsDraft": true,
+                "IsRead": true,
+                "IsReadReceiptRequested": false,
+                "HasAttachments": false,
+                "IsExternalSender": false,
+                "DisplayTo": "Ada Lovelace",
+                "Preview": "Aperçu du message 4",
+                "Flag": {
+                  "FlagStatus": "NotFlagged"
+                },
+                "InferenceClassification": "Focused",
+                "InstanceKey": "AQAAAAAAAQwBAAAA0000000004==",
+                "MessageToMe": true,
+                "MessageCcMe": false,
+                "MessageBulkCategory": "Individual",
+                "ExtendedProperty": [
+                  {
+                    "ExtendedFieldURI": {
+                      "__type": "ExtendedPropertyUri:#Exchange",
+                      "PropertyTag": "0xe1d",
+                      "PropertyType": "String"
+                    },
+                    "Value": ""
+                  }
+                ]
+              }
+            ]
+          }
+        }
+      ]
+    }
+  }
+}

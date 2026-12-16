@@ -1,0 +1,25 @@
+{
+  "Header": {
+    "ServerVersionInfo": {
+      "MajorBuildNumber": 9500,
+      "MajorVersion": 15,
+      "MinorBuildNumber": 10,
+      "MinorVersion": 20,
+      "Version": "V2018_01_08"
+    }
+  },
+  "Body": {
+    "__type": "FindItemResponse:#Exchange",
+    "ResponseMessages": {
+      "Items": [
+        {
+          "__type": "FindItemResponseMessage:#Exchange",
+          "ResponseClass": "Error",
+          "ResponseCode": "ErrorFolderNotFound",
+          "MessageText": "The specified folder could not be found in the store.",
+          "RootFolder": null
+        }
+      ]
+    }
+  }
+}

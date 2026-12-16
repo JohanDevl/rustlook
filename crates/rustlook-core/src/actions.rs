@@ -101,6 +101,7 @@ impl MailEngine {
 
     /// Marks messages read or unread. Returns how many changed.
     pub fn mark_read(&self, ids: &[i64], read: bool) -> EngineResult<usize> {
+        self.check_writable()?;
         let Some((account_id, messages)) = self.messages_of_one_account(ids)? else {
             return Ok(0);
         };
@@ -129,6 +130,7 @@ impl MailEngine {
 
     /// Sets or clears the follow-up flag. Returns how many changed.
     pub fn set_flagged(&self, ids: &[i64], flagged: bool) -> EngineResult<usize> {
+        self.check_writable()?;
         let Some((account_id, messages)) = self.messages_of_one_account(ids)? else {
             return Ok(0);
         };
@@ -157,6 +159,7 @@ impl MailEngine {
 
     /// Moves messages to a folder. Returns how many moved.
     pub fn move_to(&self, ids: &[i64], to_folder_id: i64) -> EngineResult<usize> {
+        self.check_writable()?;
         let Some((account_id, messages)) = self.messages_of_one_account(ids)? else {
             return Ok(0);
         };
@@ -211,6 +214,7 @@ impl MailEngine {
 
     /// Deletes messages: to the deleted items, or for good when they are already there.
     pub fn delete(&self, ids: &[i64]) -> EngineResult<usize> {
+        self.check_writable()?;
         let Some((account_id, messages)) = self.messages_of_one_account(ids)? else {
             return Ok(0);
         };

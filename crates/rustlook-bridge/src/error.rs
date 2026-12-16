@@ -21,6 +21,9 @@ pub enum BridgeError {
         message: String,
         retry_after: Option<Duration>,
     },
+    /// Outlook Web took the call and refused it, e.g. `ErrorItemNotFound`.
+    #[error("Outlook Web refused: {code}: {message}")]
+    Service { code: String, message: String },
     /// The answer was not the JSON shape Rustlook expects: Outlook Web probably changed.
     #[error("unexpected answer from Outlook Web: {0}")]
     Decode(String),

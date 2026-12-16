@@ -15,6 +15,11 @@
 use serde::Deserialize;
 use serde_json::{Value, json};
 
+pub mod body;
+pub mod ews;
+pub mod folders;
+pub mod items;
+
 use crate::bridge::{Bridge, BridgeExt};
 use crate::error::BridgeError;
 use crate::request::Request;
@@ -129,12 +134,12 @@ pub async fn whoami(bridge: &dyn Bridge) -> Result<Mailbox, BridgeError> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::bridge::MockBridge;
     use crate::request::{Method, Response};
 
-    fn fixture(name: &str) -> Value {
+    pub(crate) fn fixture(name: &str) -> Value {
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../../fixtures/owa")
             .join(name);
