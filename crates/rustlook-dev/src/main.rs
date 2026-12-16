@@ -14,6 +14,7 @@ mod call;
 mod discover;
 mod engine_check;
 mod eval;
+mod read_check;
 mod shape;
 
 #[derive(Parser)]
@@ -82,6 +83,18 @@ enum Command {
         /// Starts the log without waiting for a session, to test the tool without an account.
         #[arg(long, hide = true)]
         without_session: bool,
+    },
+    /// Reads the signed-in mailbox the way the app does and reports what worked, in numbers
+    /// only. Changes nothing in the mailbox.
+    ReadCheck {
+        #[command(flatten)]
+        session: SessionArgs,
+        /// How many messages of the inbox to read.
+        #[arg(long, default_value_t = 25)]
+        messages: usize,
+        /// Gives up when there is no session, instead of showing the sign-in window.
+        #[arg(long)]
+        no_sign_in: bool,
     },
     /// Sends read-only calls to Outlook Web and prints the shape of each answer.
     Call {
@@ -173,6 +186,18 @@ fn main() -> anyhow::Result<()> {
             sign_in_timeout: session.sign_in_timeout(),
             reload: !no_reload,
             without_session,
+        })),
+        Command::ReadCheck {
+            session,
+            messages,
+            no_sign_in,
+        } => runtime.block_on(read_check::run(read_check::Options {
+            kind: session.engine.into(),
+            browser_path: session.browser.clone(),
+            profile_dir: session.profile_dir()?,
+            sign_in_timeout: session.sign_in_timeout(),
+            messages: messages.clamp(1, 200),
+            sign_in: !no_sign_in,
         })),
         Command::Call {
             session,

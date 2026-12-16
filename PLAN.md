@@ -117,7 +117,11 @@ déplacement, marquage) attend un accord explicite.
     résultat, pour explorer Outlook Web sans en sortir de valeur ;
   - `whoami` : le nom et l'adresse du propriétaire de la boîte ;
   - `call` : rejoue des appels en lecture seule (liste fermée d'actions) et n'affiche que
-    la forme des réponses.
+    la forme des réponses ;
+  - `read-check` : lit la vraie boîte comme le fait l'application (propriétaire, dossiers,
+    liste de la boîte de réception, corps, sync dans un cache jetable) et dit ce qui a
+    marché, en nombres seulement, sans rien modifier ; `--no-sign-in` renonce au lieu
+    d'ouvrir la fenêtre de connexion.
 - CI GitHub Actions : format, clippy, build, tests et `engine-check`. Matrice Linux, Windows
   et macOS sur `main` et sur les PR, Linux seul sur les autres branches. Build release sur
   les tags.
@@ -261,10 +265,11 @@ travail locales, non versionnées.
 
 Ce qui dépend de l'utilisateur :
 
-1. Se reconnecter une fois (`rustlook`, puis Entrée) : la session a été perdue pendant la
-   mise au point du redémarrage. Ensuite : essai de `FindItem` et `GetItem` en lecture sur
-   la vraie boîte, correction des formes, puis la vraie boîte dans l'application. M2 et M3
-   se terminent là sur macOS.
+1. Se reconnecter une fois : `cargo run -p rustlook-dev -- read-check` ouvre la fenêtre de
+   connexion puis vérifie en lecture, en nombres seulement, tout ce dont l'application a
+   besoin (la session a été perdue pendant la mise au point du redémarrage). Ensuite :
+   correction des formes de `FindItem` et `GetItem` si besoin, puis la vraie boîte dans
+   l'application. M2 et M3 se terminent là sur macOS.
 2. Accord explicite, écriture par écriture, pour brancher sur Outlook Web : marquer lu,
    drapeau, déplacer, supprimer, puis brouillon et envoi à soi-même (M3 et M5).
 3. `whoami` et l'application sur de vraies machines Windows et Linux.
