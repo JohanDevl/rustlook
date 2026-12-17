@@ -13,9 +13,8 @@ A native, keyboard-first client for Outlook (Microsoft 365), written in Rust wit
 
 > [!NOTE]
 > Early development. Rustlook reads, searches, files and writes mail on a Microsoft 365
-> mailbox; every kind of request it makes was tried on a real one on macOS. Windows and Linux
-> run the same code and pass the same automated checks, but have not been tried with a real
-> account yet. [PLAN.md](PLAN.md) tracks the milestones and the open problems.
+> mailbox, on Windows, Linux and macOS; every kind of request it makes was tried on a real
+> one. [PLAN.md](PLAN.md) tracks the milestones and the open problems.
 
 ## Why
 

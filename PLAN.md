@@ -7,12 +7,12 @@ Suivi des jalons, des décisions et des problèmes ouverts. Mis à jour à chaqu
 | Jalon | Contenu | Statut |
 |---|---|---|
 | **M0** | Dépôt, étude de rusty-teams, squelette du workspace, CI | **Terminé** (2026-12-16) : dépôt privé créé, CI verte sur Linux, Windows et macOS |
-| **M1** | Bridge : moteur web, connexion, détection de session, `rustlook-dev whoami` | macOS : **fait**, `whoami` vérifié sur la vraie session, qui survit au redémarrage du moteur (vérifié à froid). Linux et Windows : moteurs validés en CI (WebView2 et Chromium sous Windows) ; `whoami` sur une vraie session **à faire à la main** sur ces deux OS |
+| **M1** | Bridge : moteur web, connexion, détection de session, `rustlook-dev whoami` | macOS : **fait**, `whoami` vérifié sur la vraie session, qui survit au redémarrage du moteur (vérifié à froid). Linux et Windows : moteurs validés en CI (WebView2 et Chromium sous Windows), et **essais réels faits par l'utilisateur** sur ses machines (2026-12-17) |
 | **M1.5** | Découverte et documentation des endpoints d'Outlook Web, fixtures anonymisées | **Fait** : lecture et écritures vérifiées sur la vraie boîte (dossiers, liste, message, pièce jointe, recherche, annuaire, brouillon, envoi, déplacement, marquage) |
-| **M2** | Sync des dossiers et des messages vers SQLite | **Fait sur macOS** : sync initiale et incrémentale testées sur fixtures, et essai réel en lecture seule (22 dossiers, 584 messages en cache) |
-| **M3** | UI de lecture GPUI, au clavier | **Fait sur macOS** : dossiers, lecture, lu/non lu, suivi, archiver, supprimer, déplacer, au clavier ; chaque requête prouvée sur la vraie boîte. L'affichage du vrai courrier reste à valider par l'utilisateur |
-| **M4** | Recherche locale (FTS5) et serveur | **Fait sur macOS** : recherche locale avec opérateurs et surlignage, complément serveur fusionné sans doublon, vérifié sur la vraie boîte |
-| **M5** | Rédaction : nouveau message, réponses, transfert, brouillons, pièces jointes | **Fait sur macOS** : pièces jointes par `CreateAttachment` (une par fichier, à l'envoi, sans doublon après un échec), prouvées sur la vraie boîte le 2026-12-17 (`write-check --drafts --attachments --send-to-self --moves` : ajout, pas de doublon, envoi à soi-même reçu avec son fichier). Une réponse est un nouveau message qui cite l'original (§8.4), pas une réponse créée côté serveur. Brouillon et envoi prouvés sur la vraie boîte (envoi à soi-même) |
+| **M2** | Sync des dossiers et des messages vers SQLite | **Fait** (macOS vérifié ici, Windows et Linux par l'utilisateur) : sync initiale et incrémentale testées sur fixtures, et essai réel en lecture seule (22 dossiers, 584 messages en cache) |
+| **M3** | UI de lecture GPUI, au clavier | **Fait** (macOS vérifié ici, Windows et Linux par l'utilisateur) : dossiers, lecture, lu/non lu, suivi, archiver, supprimer, déplacer, au clavier ; chaque requête prouvée sur la vraie boîte. L'affichage du vrai courrier reste à valider par l'utilisateur |
+| **M4** | Recherche locale (FTS5) et serveur | **Fait** (macOS vérifié ici, Windows et Linux par l'utilisateur) : recherche locale avec opérateurs et surlignage, complément serveur fusionné sans doublon, vérifié sur la vraie boîte |
+| **M5** | Rédaction : nouveau message, réponses, transfert, brouillons, pièces jointes | **Fait** (macOS vérifié ici, Windows et Linux par l'utilisateur) : pièces jointes par `CreateAttachment` (une par fichier, à l'envoi, sans doublon après un échec), prouvées sur la vraie boîte le 2026-12-17 (`write-check --drafts --attachments --send-to-self --moves` : ajout, pas de doublon, envoi à soi-même reçu avec son fichier). Une réponse est un nouveau message qui cite l'original (§8.4), pas une réponse créée côté serveur. Brouillon et envoi prouvés sur la vraie boîte (envoi à soi-même) |
 | M6 | Temps réel et notifications (bonus) | À faire |
 | M7 | Calendrier en lecture seule (bonus) | À faire |
 | M8 | Serveur MCP (bonus) | À faire |
@@ -33,9 +33,13 @@ faire `read-check`, `write-check` et lancer l'application sur une vraie session 
 Mac. L'image se construit ; le reste n'a pas encore tourné (essai Linux remis à plus tard
 par l'utilisateur).
 
-**Reste pour l'objectif** : les mêmes essais (`read-check`, `write-check`) sur une vraie
-machine Windows et une vraie machine Linux. La CI n'y valide que les moteurs sur une page
-locale et les tests.
+**Windows et Linux (2026-12-17).** L'utilisateur a fait lui-même, sur ses machines, les
+essais réels de Rustlook sur Windows et sur Linux, et les a déclarés réussis. Le détail de
+ces essais (sorties de `read-check` et `write-check`, moteur utilisé sous Windows,
+distribution Linux) n'a pas été transmis ; le compléter ici quand il le sera. La CI compile,
+teste et vérifie les moteurs sur les trois OS à chaque commit.
+
+**Objectif atteint** : M0 à M5 fonctionnent sur Windows, Linux et macOS.
 
 ## Ce qui existe
 
@@ -334,8 +338,7 @@ travail locales, non versionnées.
 
 Ce qui dépend de l'utilisateur :
 
-1. `read-check` puis `write-check` sur une vraie machine Windows et une vraie machine
-   Linux : c'est ce qui manque pour dire que M1 à M5 fonctionnent sur les trois OS.
+1. Transmettre le détail des essais Windows et Linux, pour le noter ici.
 2. Utiliser l'application sur sa boîte (macOS) et signaler ce qui ne va pas : affichage
    des mails, actions, rédaction.
 
@@ -343,4 +346,5 @@ Sans attendre :
 
 3. Réponses et transferts créés côté serveur (`ReplyToItem`), avec une étape de plus dans
    `write-check`.
-4. Envoi des pièces jointes (`CreateAttachment`).
+4. Jalons bonus, dans l'ordre : M6 (temps réel et notifications), M7, M8, M9 (la
+   première release publiée par un tag `v0.1.0`).
