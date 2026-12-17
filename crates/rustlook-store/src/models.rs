@@ -193,6 +193,9 @@ pub struct MessageBody {
     /// The text of the body, as indexed for the search.
     pub text: String,
     pub fetched_at: i64,
+    /// The body as its sender styled it, for a view that can draw HTML. `None` for a body
+    /// cached before Rustlook kept it.
+    pub rich: Option<String>,
 }
 
 /// A file attached to a message, as the server describes it.

@@ -118,9 +118,11 @@ Left out, the default, Rustlook does what a mail client does. Sending always ask
   that folder is left to Outlook.
 - **A reply is a new message that quotes the original.** It is not yet created as a reply
   on the server, so Outlook may not thread it with the message it answers.
-- **Mail is drawn with native widgets, not a web engine.** Text, headings, lists, quotes,
-  simple tables, links and pictures are shown; the colors, fonts and multi-column layouts of
-  a newsletter are not. `o` opens Outlook on the web for those.
+- **On Linux, mail is drawn with native widgets.** Text, headings, lists, quotes, simple
+  tables, links and pictures are shown; the colors, fonts and layouts of a newsletter are
+  not (`o` opens Outlook on the web for those). On macOS and Windows a message is drawn by
+  the web view of the OS, the way Outlook shows it; `[general] mail_view = "native"` in
+  `config.toml` asks for the native drawing there too.
 - **Messages are written in Markdown.** There is no rich-text editor, and a draft written in
   another client opens as plain text. Attachments are not sent through Outlook on the web yet.
 - **One account, mail only.** No calendar, no contacts, no shared mailboxes, no rules.

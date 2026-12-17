@@ -1,7 +1,9 @@
 //! The main window: folders, message list and reading pane side by side, a status bar below.
 
+use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::ops::Range;
+use std::rc::Rc;
 
 use gpui_kit::base::Disableable as _;
 use gpui_kit::base::actions::Confirm;
@@ -23,7 +25,7 @@ use gpui_kit::{
     App, AppContext as _, Context, Entity, FocusHandle, Focusable, FontWeight, HighlightStyle,
     InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Render, ScrollHandle,
     ScrollStrategy, SharedString, StatefulInteractiveElement as _, Styled as _, StyledText,
-    Subscription, Window, div, point, px,
+    Subscription, Window, canvas, div, point, px,
 };
 use jiff::tz::TimeZone;
 use rustlook_core::attachments::opens_safely;
@@ -37,6 +39,7 @@ use crate::compose::{ComposeEvent, ComposeView};
 use crate::dates::{self, DateGroup};
 use crate::i18n::{Text, language, t};
 use crate::keymap::{self, *};
+use crate::mail_view::{MailView, ScrollBy};
 use crate::palette::{self, Entry, Mode};
 use crate::state::{Activity, AppState, Body, Opened, ServerSearch, StateEvent};
 
@@ -444,6 +447,10 @@ pub struct Workspace {
     _compose_subscription: Option<Subscription>,
     /// The file of the attachment opened last.
     last_attachment: Option<std::path::PathBuf>,
+    /// The web view that draws the open message, where the OS has one.
+    mail_view: Option<Rc<RefCell<MailView>>>,
+    /// Whether the frame being drawn has a message for the web view.
+    web_shown: Cell<bool>,
     /// Whether the welcome screen is shown in place of the panes.
     welcome_shown: bool,
     focus: FocusHandle,
@@ -474,8 +481,21 @@ impl Workspace {
                 if follows_system {
                     Theme::sync_system_appearance(Some(window), cx);
                 }
+                this.tell_appearance(cx);
             }),
         ];
+        // Messages are drawn by the web view of the OS when the settings ask for it and the
+        // OS has one; the state then prepares pages for it.
+        let wants_web =
+            state.read(cx).config().general.mail_view == rustlook_core::config::MailView::Web;
+        let mail_view = wants_web
+            .then(|| MailView::new(window, cx))
+            .flatten()
+            .map(|view| Rc::new(RefCell::new(view)));
+        if mail_view.is_some() {
+            let dark = cx.theme().is_dark();
+            state.update(cx, |state, cx| state.set_web_view(Some(dark), cx));
+        }
         let mut workspace = Workspace {
             state,
             list,
@@ -484,6 +504,8 @@ impl Workspace {
             compose: None,
             _compose_subscription: None,
             last_attachment: None,
+            mail_view,
+            web_shown: Cell::new(false),
             welcome_shown: false,
             focus: cx.focus_handle(),
             folders_focus: cx.focus_handle(),
@@ -656,6 +678,17 @@ impl Workspace {
 
     /// Scrolls the open message.
     fn scroll_reader(&mut self, amount: Scroll, cx: &mut Context<Self>) {
+        // The web view scrolls its own page. The native body under it stays put: the view is
+        // laid over it, and would move with it.
+        if let Some(view) = self.mail_view.as_ref().filter(|_| self.web_shown.get()) {
+            view.borrow().scroll(match amount {
+                Scroll::Lines(lines) => ScrollBy::Lines(lines),
+                Scroll::Pages(pages) => ScrollBy::Pages(pages),
+                Scroll::Top => ScrollBy::Top,
+                Scroll::Bottom => ScrollBy::Bottom,
+            });
+            return;
+        }
         let page = self.reader_scroll.bounds().size.height;
         let max = self.reader_scroll.max_offset().y;
         let offset = self.reader_scroll.offset();
@@ -778,6 +811,7 @@ impl Workspace {
                     ThemeMode::Dark
                 };
                 Theme::change(mode, Some(window), cx);
+                self.tell_appearance(cx);
             }
             "quit" => cx.quit(),
             "compose" | "reply" | "reply_all" | "forward" => self.write(command, window, cx),
@@ -832,6 +866,15 @@ impl Workspace {
     /// The file of the attachment opened last, once it is on disk.
     pub fn last_attachment(&self) -> Option<&std::path::Path> {
         self.last_attachment.as_deref()
+    }
+
+    /// Tells the state whether the window is dark, for the pages of the web view.
+    fn tell_appearance(&mut self, cx: &mut Context<Self>) {
+        if self.mail_view.is_some() {
+            let dark = cx.theme().is_dark();
+            self.state
+                .update(cx, |state, cx| state.set_web_view(Some(dark), cx));
+        }
     }
 
     /// The compose pane, when a message is being written.
@@ -1362,6 +1405,22 @@ impl Workspace {
             Body::Ready { blocked_images, .. } => *blocked_images,
             _ => 0,
         };
+        // Where there is a web view, it draws the message over the place of the body. The
+        // native body stays underneath: it shows while a dialog covers the window, which a
+        // native view would otherwise sit on top of.
+        let web = match (&self.mail_view, &opened.body) {
+            (
+                Some(view),
+                Body::Ready {
+                    page: Some(page), ..
+                },
+            ) => {
+                view.borrow_mut().show(page);
+                Some(view.clone())
+            }
+            _ => None,
+        };
+        self.web_shown.set(web.is_some());
         // The other messages of the conversation in this folder, to step through.
         let thread: Vec<(i64, String, bool)> = {
             let state = self.state.read(cx);
@@ -1659,13 +1718,27 @@ impl Workspace {
                             .key_context(keymap::READER_CONTEXT)
                             .track_focus(&self.reader_focus)
                             .track_scroll(&self.reader_scroll)
+                            .relative()
                             .flex_1()
                             .overflow_y_scroll()
                             .border_t_1()
                             .border_color(cx.theme().border)
                             .px_5()
                             .py_4()
-                            .child(body),
+                            .child(body)
+                            .when_some(web, |reader, view| {
+                                reader.child(
+                                    canvas(
+                                        move |bounds, window, cx| {
+                                            let covered = window.has_active_dialog(cx);
+                                            view.borrow_mut().place((!covered).then_some(bounds));
+                                        },
+                                        |_, _, _, _| {},
+                                    )
+                                    .absolute()
+                                    .inset_0(),
+                                )
+                            }),
                     ),
             )
     }
@@ -1863,6 +1936,7 @@ macro_rules! route {
 
 impl Render for Workspace {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.web_shown.set(false);
         let welcome = self.welcome(cx);
         if welcome.is_some() != self.welcome_shown {
             // The panes come and go with their focus: the keys must keep a place to land.
@@ -1919,62 +1993,70 @@ impl Render for Workspace {
             ToggleTheme => "toggle_theme",
             Quit => "quit",
         );
-        root.on_action(cx.listener(|this, _: &Escape, window, cx| {
-            if let Some(compose) = this.compose.clone() {
-                compose.update(cx, |compose, cx| compose.close(cx));
-            } else if this.search_open || this.state.read(cx).search.is_some() {
-                this.close_search(window, cx);
-            } else {
-                this.focus_list(window, cx);
-            }
-        }))
-        .on_action(cx.listener(|this, _: &ScrollDown, _, cx| {
-            this.scroll_reader(Scroll::Lines(1), cx);
-        }))
-        .on_action(cx.listener(|this, _: &ScrollUp, _, cx| {
-            this.scroll_reader(Scroll::Lines(-1), cx);
-        }))
-        .on_action(cx.listener(|this, _: &ScrollPageDown, _, cx| {
-            this.scroll_reader(Scroll::Pages(1), cx);
-        }))
-        .on_action(cx.listener(|this, _: &ScrollPageUp, _, cx| {
-            this.scroll_reader(Scroll::Pages(-1), cx);
-        }))
-        .on_action(cx.listener(|this, _: &ScrollToTop, _, cx| {
-            this.scroll_reader(Scroll::Top, cx);
-        }))
-        .on_action(cx.listener(|this, _: &ScrollToBottom, _, cx| {
-            this.scroll_reader(Scroll::Bottom, cx);
-        }))
-        .child(self.render_title_bar(cx))
-        .when(welcome.is_none(), |root| {
-            root.child(self.render_commands(cx))
-        })
-        .child(match welcome {
-            Some(welcome) => div()
-                .flex_1()
-                .overflow_hidden()
-                .child(self.render_welcome(welcome, cx)),
-            None => div().flex_1().overflow_hidden().child(
-                h_resizable("panes")
-                    .child(
-                        resizable_panel()
-                            .size(px(230.))
-                            .size_range(px(160.)..px(420.))
-                            .child(self.render_sidebar(window, cx)),
-                    )
-                    .child(
-                        resizable_panel()
-                            .size(px(380.))
-                            .size_range(px(260.)..px(720.))
-                            .child(self.render_list(cx)),
-                    )
-                    .child(match &self.compose {
-                        Some(compose) => compose.clone().into_any_element(),
-                        None => self.render_reader(cx),
-                    }),
-            ),
-        })
-        .child(self.render_status(cx))
+        let tree = root
+            .on_action(cx.listener(|this, _: &Escape, window, cx| {
+                if let Some(compose) = this.compose.clone() {
+                    compose.update(cx, |compose, cx| compose.close(cx));
+                } else if this.search_open || this.state.read(cx).search.is_some() {
+                    this.close_search(window, cx);
+                } else {
+                    this.focus_list(window, cx);
+                }
+            }))
+            .on_action(cx.listener(|this, _: &ScrollDown, _, cx| {
+                this.scroll_reader(Scroll::Lines(1), cx);
+            }))
+            .on_action(cx.listener(|this, _: &ScrollUp, _, cx| {
+                this.scroll_reader(Scroll::Lines(-1), cx);
+            }))
+            .on_action(cx.listener(|this, _: &ScrollPageDown, _, cx| {
+                this.scroll_reader(Scroll::Pages(1), cx);
+            }))
+            .on_action(cx.listener(|this, _: &ScrollPageUp, _, cx| {
+                this.scroll_reader(Scroll::Pages(-1), cx);
+            }))
+            .on_action(cx.listener(|this, _: &ScrollToTop, _, cx| {
+                this.scroll_reader(Scroll::Top, cx);
+            }))
+            .on_action(cx.listener(|this, _: &ScrollToBottom, _, cx| {
+                this.scroll_reader(Scroll::Bottom, cx);
+            }))
+            .child(self.render_title_bar(cx))
+            .when(welcome.is_none(), |root| {
+                root.child(self.render_commands(cx))
+            })
+            .child(match welcome {
+                Some(welcome) => div()
+                    .flex_1()
+                    .overflow_hidden()
+                    .child(self.render_welcome(welcome, cx)),
+                None => div().flex_1().overflow_hidden().child(
+                    h_resizable("panes")
+                        .child(
+                            resizable_panel()
+                                .size(px(230.))
+                                .size_range(px(160.)..px(420.))
+                                .child(self.render_sidebar(window, cx)),
+                        )
+                        .child(
+                            resizable_panel()
+                                .size(px(380.))
+                                .size_range(px(260.)..px(720.))
+                                .child(self.render_list(cx)),
+                        )
+                        .child(match &self.compose {
+                            Some(compose) => compose.clone().into_any_element(),
+                            None => self.render_reader(cx),
+                        }),
+                ),
+            })
+            .child(self.render_status(cx));
+        // No message for the web view in this frame: it leaves the screen.
+        if !self.web_shown.get()
+            && let Some(view) = &self.mail_view
+        {
+            view.borrow_mut().place(None);
+        }
+        tree
     }
 }

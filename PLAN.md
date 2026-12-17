@@ -263,6 +263,15 @@ travail locales, non versionnées.
     brouillons qu'il vient d'envoyer et les ignore dans la sync de Brouillons pendant trois
     minutes, pour qu'ils ne réapparaissent pas comme non envoyés.
 
+30. **Apparence d'Outlook** : barre bleue avec la recherche en haut, barre de commandes,
+    couleurs Fluent 2 en clair et en sombre, avatars, liseré bleu des non-lus, message sur
+    une carte. Thème dans `rustlook-ui/assets/theme.json`.
+31. **Messages dans la web view de l'OS** (macOS, Windows ; remplace en partie la
+    décision 11) : HTML gardé avec son style par un second sanitizer, page sans script ni
+    réseau (politique de sécurité du contenu), images seulement en `data:` construits par
+    Rustlook, liens vers le navigateur. Rendu natif gardé pour Linux, les tests et
+    `[general] mail_view = "native"`.
+
 ## Problèmes ouverts
 
 - **Windows sans « Rester connecté » ni compte Windows d'entreprise** : avec WebView2,
@@ -277,6 +286,10 @@ travail locales, non versionnées.
 - **Marques et déplacements prouvés sur un brouillon de l'outil**, et la suppression sur
   des messages reçus et envoyés : les mêmes requêtes servent aux autres messages, mais
   l'usage réel dans l'application reste à observer.
+- **Web view à vérifier à l'œil.** Les captures du pilote GPUI ne la montrent pas : son
+  contenu est vérifié par `rustlook-dev render-page` dans un navigateur, sa position par les
+  journaux. Reste à confirmer par l'utilisateur dans l'application, en particulier le
+  clavier après un clic dans un message.
 - **Brouillon écrit ailleurs** : rouvert comme texte brut (mise en forme perdue), et ses
   pièces jointes ne sont pas reprises.
 - **Outlook Web redirige vers `outlook.cloud.microsoft`.** Les trois hôtes

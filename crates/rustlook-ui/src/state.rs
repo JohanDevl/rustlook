@@ -15,7 +15,7 @@ use rustlook_core::attachments::data_url;
 use rustlook_core::compose::{Draft, Original, QuoteLabels};
 use rustlook_core::config::Config;
 use rustlook_core::engine::{EngineError, EngineResult, MailEngine};
-use rustlook_core::html::{Document, ImageSource};
+use rustlook_core::html::{Document, ImageSource, PageOptions, web_page};
 use rustlook_core::source::{Session, SourceError, WriteKind};
 use rustlook_core::store::{
     Account, Attachment, Folder, FolderKind, Message, OutboxEntry, Recipient, SearchHit,
@@ -35,6 +35,8 @@ const SERVER_SEARCH_LIMIT: usize = 50;
 const SERVER_SEARCH_DELAY: Duration = Duration::from_millis(600);
 /// A picture shown in the text of a message is not fetched by itself above this size.
 const INLINE_IMAGE_LIMIT: i64 = 5 * 1024 * 1024;
+/// How many pictures of one message are fetched from the web at once.
+const REMOTE_PICTURES_LIMIT: usize = 60;
 
 /// The async runtime the engine runs on. GPUI has its own executor for the interface.
 pub fn runtime() -> &'static tokio::runtime::Runtime {
@@ -71,6 +73,10 @@ pub enum Body {
         html: String,
         /// Remote pictures that are not shown.
         blocked_images: usize,
+        /// The whole page for the web view, when one draws the message.
+        page: Option<String>,
+        /// The pictures from the web the page does not have, by address.
+        missing_pictures: Vec<String>,
     },
     Failed(String),
 }
@@ -83,6 +89,12 @@ pub struct Opened {
     pub attachments: Vec<Attachment>,
     /// The pictures the text shows from its own attachments, as `data:` URLs by content id.
     pub inline_images: HashMap<String, String>,
+    /// The message as its sender styled it, for the web view.
+    pub rich: Option<String>,
+    /// The pictures fetched from the web for the web view, as `data:` URLs by address.
+    pub remote_pictures: HashMap<String, String>,
+    /// The pictures already asked for, so that one that fails is not asked for again.
+    pictures_asked: HashSet<String>,
 }
 
 /// The results of a search, shown in place of the folder.
@@ -148,6 +160,9 @@ pub struct AppState {
     poll_task: Option<Task<()>>,
     search_task: Option<Task<()>>,
     inline_task: Option<Task<()>>,
+    pictures_task: Option<Task<()>>,
+    /// `Some(dark)` when the window draws messages in a web view.
+    web_view: Option<bool>,
 }
 
 impl EventEmitter<StateEvent> for AppState {}
@@ -205,6 +220,8 @@ impl AppState {
             poll_task: None,
             search_task: None,
             inline_task: None,
+            pictures_task: None,
+            web_view: None,
         }
     }
 
@@ -751,6 +768,7 @@ impl AppState {
         self.open_generation += 1;
         self.body_task = None;
         self.inline_task = None;
+        self.pictures_task = None;
     }
 
     /// Selects a message and opens it in the reading pane.
@@ -799,6 +817,9 @@ impl AppState {
             body: Body::Loading,
             attachments: Vec::new(),
             inline_images: HashMap::new(),
+            rich: None,
+            remote_pictures: HashMap::new(),
+            pictures_asked: HashSet::new(),
         });
         cx.notify();
         let engine = self.engine.clone();
@@ -841,12 +862,6 @@ impl AppState {
         cx: &mut Context<Self>,
     ) {
         let attachments = self.engine.store().attachments(id).unwrap_or_default();
-        let trusted = self.opened.as_ref().is_some_and(|opened| {
-            self.config
-                .is_trusted_sender(&opened.message.sender.address)
-        });
-        let allow_remote = trusted || self.images_allowed.contains(&id);
-        let terms = self.highlight_terms();
         let Some(opened) = self
             .opened
             .as_mut()
@@ -856,12 +871,16 @@ impl AppState {
         };
         opened.attachments = attachments;
         opened.body = match outcome {
-            Some(Ok(body)) => ready_body(
-                Document::from_sanitized_html(&body.html),
-                allow_remote,
-                &terms,
-                &opened.inline_images,
-            ),
+            Some(Ok(body)) => {
+                opened.rich = body.rich;
+                Body::Ready {
+                    document: Document::from_sanitized_html(&body.html),
+                    html: String::new(),
+                    blocked_images: 0,
+                    page: None,
+                    missing_pictures: Vec::new(),
+                }
+            }
             Some(Err(error)) => {
                 if let EngineError::Source(_) = &error {
                     self.activity = activity_for(&error);
@@ -892,13 +911,110 @@ impl AppState {
                     .then(|| (key, file.id, file.mime_type.clone()))
             })
             .collect();
-        cx.notify();
+        self.redraw_body(cx);
         if !inline.is_empty() {
             self.load_inline_images(id, inline, cx);
         }
         // A mailbox that is only read keeps its unread marks.
         if unread && self.engine.may(WriteKind::Marks) {
             self.mark_read(&[id], true, cx);
+        }
+    }
+
+    /// Whether the remote pictures of the open message may show.
+    fn remote_pictures_allowed(&self) -> bool {
+        self.opened.as_ref().is_some_and(|opened| {
+            self.images_allowed.contains(&opened.message.id)
+                || self
+                    .config
+                    .is_trusted_sender(&opened.message.sender.address)
+        })
+    }
+
+    /// Draws the open message again from what is known now: its pictures, the words searched
+    /// for, and the look of the window. Then fetches the pictures from the web it may show
+    /// and does not have yet.
+    fn redraw_body(&mut self, cx: &mut Context<Self>) {
+        let terms = self.highlight_terms();
+        let allow_remote = self.remote_pictures_allowed();
+        let web = self.web_view;
+        let font_size = self.config.general.font_size;
+        let Some(opened) = self.opened.as_mut() else {
+            return;
+        };
+        let Body::Ready { document, .. } = &opened.body else {
+            cx.notify();
+            return;
+        };
+        opened.body = ready_body(
+            document.clone(),
+            &Look {
+                allow_remote,
+                terms: &terms,
+                inline_images: &opened.inline_images,
+                remote_pictures: &opened.remote_pictures,
+                rich: opened.rich.as_deref(),
+                web,
+                font_size,
+            },
+        );
+        let wanted: Vec<String> = match &opened.body {
+            Body::Ready {
+                missing_pictures, ..
+            } if allow_remote => missing_pictures
+                .iter()
+                .filter(|url| !opened.pictures_asked.contains(*url))
+                .take(REMOTE_PICTURES_LIMIT)
+                .cloned()
+                .collect(),
+            _ => Vec::new(),
+        };
+        opened.pictures_asked.extend(wanted.iter().cloned());
+        let message_id = opened.message.id;
+        cx.notify();
+        if !wanted.is_empty() {
+            self.load_remote_pictures(message_id, wanted, cx);
+        }
+    }
+
+    /// Fetches pictures of the open message from the web, for the web view, which never
+    /// fetches anything itself.
+    fn load_remote_pictures(&mut self, message_id: i64, urls: Vec<String>, cx: &mut Context<Self>) {
+        let fetching = runtime().spawn_blocking(move || {
+            urls.into_iter()
+                .filter_map(|url| match crate::pictures::fetch_as_data_url(&url) {
+                    Ok(data) => Some((url, data)),
+                    Err(error) => {
+                        tracing::debug!(%error, "a picture could not be fetched");
+                        None
+                    }
+                })
+                .collect::<Vec<_>>()
+        });
+        self.pictures_task = Some(cx.spawn(async move |this, cx| {
+            let Ok(pictures) = cx.background_spawn(fetching).await else {
+                return;
+            };
+            _ = this.update(cx, |state, cx| {
+                let Some(opened) = state
+                    .opened
+                    .as_mut()
+                    .filter(|opened| opened.message.id == message_id)
+                else {
+                    return;
+                };
+                opened.remote_pictures.extend(pictures);
+                state.redraw_body(cx);
+            });
+        }));
+    }
+
+    /// Tells whether messages are drawn by a web view, and whether the window is dark. The
+    /// window calls this when it has a web view, and when its appearance changes.
+    pub fn set_web_view(&mut self, dark: Option<bool>, cx: &mut Context<Self>) {
+        if self.web_view != dark {
+            self.web_view = dark;
+            self.redraw_body(cx);
         }
     }
 
@@ -925,13 +1041,6 @@ impl AppState {
                 return;
             };
             _ = this.update(cx, |state, cx| {
-                let allow_remote = state.images_allowed.contains(&message_id)
-                    || state.opened.as_ref().is_some_and(|opened| {
-                        state
-                            .config
-                            .is_trusted_sender(&opened.message.sender.address)
-                    });
-                let terms = state.highlight_terms();
                 let Some(opened) = state
                     .opened
                     .as_mut()
@@ -940,15 +1049,7 @@ impl AppState {
                     return;
                 };
                 opened.inline_images = images;
-                if let Body::Ready { document, .. } = &opened.body {
-                    opened.body = ready_body(
-                        document.clone(),
-                        allow_remote,
-                        &terms,
-                        &opened.inline_images,
-                    );
-                    cx.notify();
-                }
+                state.redraw_body(cx);
             });
         }));
     }
@@ -982,15 +1083,11 @@ impl AppState {
 
     /// Shows the remote pictures of the open message.
     pub fn show_images(&mut self, cx: &mut Context<Self>) {
-        let terms = self.highlight_terms();
-        let Some(opened) = &mut self.opened else {
+        let Some(opened) = &self.opened else {
             return;
         };
         self.images_allowed.insert(opened.message.id);
-        if let Body::Ready { document, .. } = &opened.body {
-            opened.body = ready_body(document.clone(), true, &terms, &opened.inline_images);
-            cx.notify();
-        }
+        self.redraw_body(cx);
     }
 
     /// Shows the remote pictures of the open message, and of every message of its sender
@@ -1262,25 +1359,71 @@ fn content_key(id: &str) -> String {
     id.trim().trim_matches(['<', '>']).to_lowercase()
 }
 
-fn ready_body(
-    document: Document,
+/// What decides how the open message is drawn.
+struct Look<'a> {
     allow_remote: bool,
-    terms: &[String],
-    inline_images: &HashMap<String, String>,
-) -> Body {
-    let terms: Vec<&str> = terms.iter().map(String::as_str).collect();
+    terms: &'a [String],
+    /// Pictures of the message itself, as `data:` URLs by content id.
+    inline_images: &'a HashMap<String, String>,
+    /// Pictures from the web that were fetched, as `data:` URLs by address.
+    remote_pictures: &'a HashMap<String, String>,
+    /// The message as its sender styled it, when the cache has it.
+    rich: Option<&'a str>,
+    /// `Some(dark)` when a web view draws the message.
+    web: Option<bool>,
+    font_size: f32,
+}
+
+fn ready_body(document: Document, look: &Look<'_>) -> Body {
+    let terms: Vec<&str> = look.terms.iter().map(String::as_str).collect();
     let attachment = |id: &str| {
-        inline_images
+        look.inline_images
             .get(&content_key(id))
             .map(|url| ImageSource::Embedded(url.clone()))
     };
     let shown = document
-        .for_display(allow_remote, &attachment)
+        .for_display(look.allow_remote, &attachment)
         .highlighted(&terms);
+    // The page for the web view: the styled message when the cache has it, the plain one
+    // otherwise. The view never fetches: every picture is one Rustlook fetched or carries.
+    let page = look.web.map(|dark| {
+        let plain;
+        let rich = match look.rich {
+            Some(rich) => rich,
+            None => {
+                plain = document.to_html();
+                &plain
+            }
+        };
+        web_page(
+            rich,
+            &PageOptions {
+                dark,
+                font_size: look.font_size,
+                picture: &|source| match source.strip_prefix("cid:") {
+                    Some(id) => look.inline_images.get(&content_key(id)).cloned(),
+                    None if look.allow_remote => look.remote_pictures.get(source).cloned(),
+                    None => None,
+                },
+                marks: &terms,
+            },
+        )
+    });
+    let native_blocked = document.remote_image_count() - shown.remote_image_count();
+    let (page, missing_pictures) = match page {
+        Some(page) => (Some(page.html), page.missing_pictures),
+        None => (None, Vec::new()),
+    };
     Body::Ready {
-        blocked_images: document.remote_image_count() - shown.remote_image_count(),
+        blocked_images: match &page {
+            Some(_) if look.allow_remote => 0,
+            Some(_) => missing_pictures.len(),
+            None => native_blocked,
+        },
         html: shown.to_html(),
         document,
+        page,
+        missing_pictures,
     }
 }
 

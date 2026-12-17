@@ -26,6 +26,11 @@ tokio.workspace = true
 tracing.workspace = true
 ureq.workspace = true
 
+# The message itself is drawn by the web view of the OS, so that it looks as its sender made
+# it. Linux has no web view GPUI can host: mail is drawn with native widgets there.
+[target.'cfg(any(target_os = "macos", windows))'.dependencies]
+wry = { version = "0.58", default-features = false, features = ["os-webview"] }
+
 [dev-dependencies]
 gpui-kit = { workspace = true, features = ["test-support"] }
 serde_json.workspace = true

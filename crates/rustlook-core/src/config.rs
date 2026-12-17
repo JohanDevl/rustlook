@@ -44,6 +44,19 @@ pub enum Language {
     Fr,
 }
 
+/// How the body of a message is drawn.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum MailView {
+    /// By the web view of the OS where there is one (macOS, Windows): the message looks as
+    /// its sender made it. Native elsewhere.
+    #[default]
+    Web,
+    /// With Rustlook's own widgets: text, lists, quotes and simple tables, no colours or
+    /// layout of the sender.
+    Native,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct General {
@@ -53,6 +66,7 @@ pub struct General {
     pub font_size: f32,
     /// Whether the message list shows one line per conversation instead of one per message.
     pub conversations: bool,
+    pub mail_view: MailView,
 }
 
 impl Default for General {
@@ -62,6 +76,7 @@ impl Default for General {
             language: Language::default(),
             font_size: 14.0,
             conversations: false,
+            mail_view: MailView::default(),
         }
     }
 }

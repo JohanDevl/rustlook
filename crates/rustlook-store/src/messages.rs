@@ -206,7 +206,7 @@ impl Store {
                         if was_draft && old_key != message.change_key {
                             transaction.execute(
                                 "UPDATE messages SET body_html = NULL, body_text = NULL,
-                                     body_fetched_at = NULL WHERE id = ?1",
+                                     body_rich = NULL, body_fetched_at = NULL WHERE id = ?1",
                                 [id],
                             )?;
                         }
@@ -333,11 +333,23 @@ impl Store {
         let mut connection = self.lock()?;
         let transaction = connection.transaction()?;
         transaction.execute(
-            "UPDATE messages SET body_html = ?2, body_text = ?3, body_fetched_at = ?4 WHERE id = ?1",
+            "UPDATE messages SET body_html = ?2, body_text = ?3, body_rich = NULL,
+                 body_fetched_at = ?4
+             WHERE id = ?1",
             params![id, html, text, now_millis()],
         )?;
         index_message(&transaction, id)?;
         transaction.commit()?;
+        Ok(())
+    }
+
+    /// Stores the body as its sender styled it, beside the plain one [`Store::set_body`]
+    /// stored. Does nothing for a message without body.
+    pub fn set_rich_body(&self, id: i64, rich: &str) -> Result<()> {
+        self.lock()?.execute(
+            "UPDATE messages SET body_rich = ?2 WHERE id = ?1 AND body_html IS NOT NULL",
+            params![id, rich],
+        )?;
         Ok(())
     }
 
@@ -365,7 +377,8 @@ impl Store {
         let body = self
             .lock()?
             .query_row(
-                "SELECT body_html, coalesce(body_text, ''), coalesce(body_fetched_at, 0)
+                "SELECT body_html, coalesce(body_text, ''), coalesce(body_fetched_at, 0),
+                        body_rich
                  FROM messages WHERE id = ?1 AND body_html IS NOT NULL",
                 [id],
                 |row| {
@@ -373,6 +386,7 @@ impl Store {
                         html: row.get(0)?,
                         text: row.get(1)?,
                         fetched_at: row.get(2)?,
+                        rich: row.get(3)?,
                     })
                 },
             )
@@ -493,7 +507,8 @@ impl Store {
             .collect::<rusqlite::Result<_>>()?;
         for id in &ids {
             transaction.execute(
-                "UPDATE messages SET body_html = NULL, body_text = NULL, body_fetched_at = NULL
+                "UPDATE messages SET body_html = NULL, body_text = NULL, body_rich = NULL,
+                     body_fetched_at = NULL
                  WHERE id = ?1",
                 [id],
             )?;

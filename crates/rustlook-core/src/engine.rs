@@ -13,7 +13,7 @@ use std::sync::Arc;
 use rustlook_store::{Account, Folder, FolderKind, MessageBody, NewMessage, Store, StoreError};
 
 use crate::config;
-use crate::html::{Document, sanitize};
+use crate::html::{Document, sanitize, sanitize_rich};
 use crate::source::{BodyContent, MailSource, SourceError, WriteKind, Writes};
 
 #[derive(Debug, thiserror::Error)]
@@ -355,21 +355,35 @@ impl MailEngine {
     }
 
     /// The body of a message: from the cache, else fetched, sanitized and cached.
+    ///
+    /// A body cached before Rustlook kept its styling is fetched once more when the server
+    /// can be reached; offline, the plain one is all there is and it does.
     pub async fn body(&self, message_id: i64) -> EngineResult<MessageBody> {
-        if let Some(body) = self.store.body(message_id)? {
-            return Ok(body);
+        let cached = self.store.body(message_id)?;
+        if let Some(body) = &cached
+            && body.rich.is_some()
+        {
+            return Ok(body.clone());
         }
         let message = self
             .store
             .message(message_id)?
             .ok_or(EngineError::UnknownMessage(message_id))?;
-        let fetched = self.source.body(&message.remote_id).await?;
-        let html = match fetched.content {
-            BodyContent::Html(html) => sanitize(&html),
-            BodyContent::Text(text) => Document::from_plain_text(&text).to_html(),
+        let fetched = match (self.source.body(&message.remote_id).await, cached) {
+            (Ok(fetched), _) => fetched,
+            (Err(_), Some(plain)) => return Ok(plain),
+            (Err(error), None) => return Err(error.into()),
+        };
+        let (html, rich) = match fetched.content {
+            BodyContent::Html(html) => (sanitize(&html), sanitize_rich(&html)),
+            BodyContent::Text(text) => {
+                let html = Document::from_plain_text(&text).to_html();
+                (html.clone(), html)
+            }
         };
         let text = Document::from_sanitized_html(&html).to_text();
         self.store.set_body(message_id, &html, &text)?;
+        self.store.set_rich_body(message_id, &rich)?;
         if let Some(recipients) = &fetched.recipients {
             self.store.set_recipients(
                 message_id,

@@ -25,6 +25,7 @@ pub mod compose;
 pub mod dates;
 pub mod i18n;
 pub mod keymap;
+pub mod mail_view;
 pub mod palette;
 pub mod pictures;
 pub mod state;

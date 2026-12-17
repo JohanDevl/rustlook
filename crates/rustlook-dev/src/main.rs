@@ -127,6 +127,18 @@ enum Command {
         #[arg(long)]
         no_sign_in: bool,
     },
+    /// Writes the page Rustlook's mail view would show for an HTML file: sanitized, with the
+    /// policy that allows no script and no network. Open the result in a browser to look.
+    RenderPage {
+        /// The HTML of a message.
+        input: PathBuf,
+        /// Where to write the page.
+        #[arg(long, short)]
+        output: PathBuf,
+        /// As in a dark window.
+        #[arg(long)]
+        dark: bool,
+    },
     /// Sends read-only calls to Outlook Web and prints the shape of each answer.
     Call {
         #[command(flatten)]
@@ -254,6 +266,32 @@ fn main() -> anyhow::Result<()> {
                 send: send_to_self,
             },
         })),
+        Command::RenderPage {
+            input,
+            output,
+            dark,
+        } => {
+            use rustlook_core::html::{PageOptions, sanitize_rich, web_page};
+            let html = std::fs::read_to_string(&input)
+                .with_context(|| format!("cannot read {}", input.display()))?;
+            let page = web_page(
+                &sanitize_rich(&html),
+                &PageOptions {
+                    dark,
+                    font_size: 14.0,
+                    picture: &|_| None,
+                    marks: &[],
+                },
+            );
+            std::fs::write(&output, &page.html)
+                .with_context(|| format!("cannot write {}", output.display()))?;
+            println!(
+                "{} written; {} picture(s) from the web left out",
+                output.display(),
+                page.missing_pictures.len()
+            );
+            Ok(())
+        }
         Command::Call {
             session,
             script,

@@ -178,6 +178,44 @@ fn fetch(
     anyhow::bail!("too many redirects")
 }
 
+/// The kind of picture `bytes` are, from how they start. What a server says about its own
+/// answer is not trusted: only real bitmaps are ever put in a page.
+fn picture_type(bytes: &[u8]) -> Option<&'static str> {
+    if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
+        Some("image/png")
+    } else if bytes.starts_with(b"\xff\xd8\xff") {
+        Some("image/jpeg")
+    } else if bytes.starts_with(b"GIF87a") || bytes.starts_with(b"GIF89a") {
+        Some("image/gif")
+    } else if bytes.len() > 12 && bytes.starts_with(b"RIFF") && &bytes[8..12] == b"WEBP" {
+        Some("image/webp")
+    } else if bytes.starts_with(b"BM") {
+        Some("image/bmp")
+    } else {
+        None
+    }
+}
+
+/// Fetches a picture of a message from the web, under the rules of this module, and gives
+/// it back as a `data:` URL. Blocks: call it off the UI thread.
+pub fn fetch_as_data_url(url: &str) -> anyhow::Result<String> {
+    use gpui_kit::http_client::Inner;
+    static AGENT: std::sync::OnceLock<ureq::Agent> = std::sync::OnceLock::new();
+    let agent = AGENT.get_or_init(|| PictureClient::new().agent);
+    let response = fetch(agent, url, &outside_only)?;
+    anyhow::ensure!(
+        response.status().is_success(),
+        "the server answered {}",
+        response.status()
+    );
+    let Inner::Bytes(bytes) = response.into_body().0 else {
+        anyhow::bail!("no content");
+    };
+    let bytes = bytes.into_inner();
+    let kind = picture_type(&bytes).ok_or_else(|| anyhow::anyhow!("not a picture"))?;
+    Ok(rustlook_core::attachments::data_url(kind, &bytes))
+}
+
 impl HttpClient for PictureClient {
     fn user_agent(&self) -> Option<&HeaderValue> {
         Some(&self.user_agent)
@@ -389,6 +427,30 @@ mod tests {
         assert!(!resolves_locally(
             &Url::parse("http://93.184.216.34/x").unwrap()
         ));
+    }
+
+    #[test]
+    fn only_real_bitmaps_count_as_pictures() {
+        assert_eq!(picture_type(b"\x89PNG\r\n\x1a\n...."), Some("image/png"));
+        assert_eq!(picture_type(b"\xff\xd8\xff\xe0...."), Some("image/jpeg"));
+        assert_eq!(picture_type(b"GIF89a...."), Some("image/gif"));
+        assert_eq!(
+            picture_type(b"RIFF\x00\x00\x00\x00WEBPVP8 "),
+            Some("image/webp")
+        );
+        assert_eq!(picture_type(b"BM...."), Some("image/bmp"));
+        for other in [
+            &b"<svg onload=alert(1)>"[..],
+            b"<html>",
+            b"",
+            b"%PDF-1.7",
+            b"RIFF....WAVE",
+        ] {
+            assert_eq!(picture_type(other), None);
+        }
+        // A local address is refused before anything is asked.
+        let error = fetch_as_data_url("http://127.0.0.1:9/a.png").unwrap_err();
+        assert!(error.to_string().contains("local network"), "{error}");
     }
 
     #[test]

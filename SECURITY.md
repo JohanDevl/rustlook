@@ -39,6 +39,12 @@ referrer goes with the request, only `GET` over `http` or `https` is made, and a
 your computer or of your local network are refused. The sender still learns your IP address
 and that the mail was opened: that is what the button is for.
 
+**A message is shown in a locked-down web view (macOS, Windows).** To look as its sender
+made it, a message is drawn by the web view of the OS. Before that, everything that runs,
+submits or frames is removed from it, and the page it is put in allows no script and no
+network access at all: its pictures are only ever data Rustlook fetched or the message
+carried, and its links open in your browser. The view keeps nothing on disk.
+
 **The session is kept by the browser, not by Rustlook.** So that you do not sign in at every
 start, Rustlook tells its Chromium profile to restore the last session, the way "Continue
 where you left off" does in a browser. Rustlook itself reads and writes no cookie. On Windows

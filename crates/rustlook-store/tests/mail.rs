@@ -326,6 +326,46 @@ fn the_recipients_of_an_opened_message_survive_the_next_sync() {
 }
 
 #[test]
+fn the_styled_body_is_kept_beside_the_plain_one_and_goes_with_it() {
+    let mailbox = mailbox();
+    mailbox
+        .store
+        .upsert_messages(mailbox.inbox, &[message("m1", "Newsletter", DECEMBER)])
+        .unwrap();
+    let id = mailbox
+        .store
+        .messages_in_folder(mailbox.inbox, 1, 0)
+        .unwrap()[0]
+        .id;
+    // Nothing to style before there is a body.
+    mailbox
+        .store
+        .set_rich_body(id, "<p style=\"color:red\">x</p>")
+        .unwrap();
+    assert!(mailbox.store.body(id).unwrap().is_none());
+
+    mailbox.store.set_body(id, "<p>Hello</p>", "Hello").unwrap();
+    assert_eq!(mailbox.store.body(id).unwrap().unwrap().rich, None);
+    mailbox
+        .store
+        .set_rich_body(id, "<p style=\"color:red\">Hello</p>")
+        .unwrap();
+    let body = mailbox.store.body(id).unwrap().unwrap();
+    assert_eq!(body.html, "<p>Hello</p>");
+    assert_eq!(
+        body.rich.as_deref(),
+        Some("<p style=\"color:red\">Hello</p>")
+    );
+
+    // A new plain body makes the styled one stale: it goes.
+    mailbox
+        .store
+        .set_body(id, "<p>Changed</p>", "Changed")
+        .unwrap();
+    assert_eq!(mailbox.store.body(id).unwrap().unwrap().rich, None);
+}
+
+#[test]
 fn an_edited_draft_loses_its_stale_body() {
     let mailbox = mailbox();
     let mut draft = message("d1", "Draft", DECEMBER);

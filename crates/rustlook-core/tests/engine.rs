@@ -1427,3 +1427,69 @@ async fn a_draft_just_sent_does_not_come_back_while_the_server_still_lists_it() 
         world.folder(FolderKind::Sent).id
     );
 }
+
+#[tokio::test]
+async fn the_styling_of_a_message_is_kept_for_a_view_that_can_draw_it() {
+    let world = World::synced().await;
+    world.source.add_message(
+        "inbox",
+        NewMessage {
+            remote_id: "styled".into(),
+            subject: "Sale".into(),
+            sender: Recipient::new("Shop", "shop@example.com"),
+            received_at: Some(NOW),
+            ..NewMessage::default()
+        },
+        BodyContent::Html(
+            r##"<table bgcolor="#0f6cbd"><tr><td style="color:#fff;font-size:22px">Sale <script>alert(1)</script></td></tr></table>"##
+                .into(),
+        ),
+    );
+    world.engine.sync(world.account).await.unwrap();
+    let id = world.id("styled");
+    let body = world.engine.body(id).await.unwrap();
+    // The plain body, for the native rendering, the search and the quotes, has no colours.
+    assert!(
+        !body.html.contains("bgcolor") && !body.html.contains("color:#fff"),
+        "{}",
+        body.html
+    );
+    assert_eq!(body.text.trim(), "Sale");
+    // The styled one keeps them, and still nothing that runs.
+    let rich = body.rich.expect("the styling is kept");
+    assert!(
+        rich.contains(r##"bgcolor="#0f6cbd""##) && rich.contains("color:#fff"),
+        "{rich}"
+    );
+    assert!(
+        !rich.contains("script") && !rich.contains("alert"),
+        "{rich}"
+    );
+}
+
+#[tokio::test]
+async fn a_body_cached_without_its_styling_is_fetched_again_when_possible() {
+    let world = World::synced().await;
+    let id = world.id("demo-01");
+    // As a cache written by an earlier version: a plain body only.
+    world
+        .store
+        .set_body(id, "<p>Old plain body</p>", "Old plain body")
+        .unwrap();
+    world.source.set_offline(true);
+    let offline = world.engine.body(id).await.unwrap();
+    assert_eq!(
+        offline.html, "<p>Old plain body</p>",
+        "offline, the plain body does"
+    );
+    assert_eq!(offline.rich, None);
+
+    world.source.set_offline(false);
+    world.source.clear_calls();
+    let upgraded = world.engine.body(id).await.unwrap();
+    assert!(upgraded.rich.is_some());
+    assert!(upgraded.html.contains("release plan"), "{}", upgraded.html);
+    // Once it has its styling, the cache answers alone.
+    world.engine.body(id).await.unwrap();
+    assert_eq!(world.source.calls(), ["body demo-01"]);
+}
