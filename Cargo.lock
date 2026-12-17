@@ -6993,7 +6993,7 @@ dependencies = [
 name = "rustlook-bridge"
 version = "0.2.0"
 dependencies = [
- "base64 0.22.1",
+ "base64 0.23.1",
  "futures-util",
  "jiff 1.1.1",
  "regex",
@@ -7015,7 +7015,7 @@ name = "rustlook-core"
 version = "0.2.0"
 dependencies = [
  "ammonia",
- "base64 0.22.1",
+ "base64 0.23.1",
  "directories",
  "html5ever 0.40.1",
  "markup5ever_rcdom 0.40.1+unofficial",
