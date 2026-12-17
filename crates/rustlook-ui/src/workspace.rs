@@ -69,6 +69,13 @@ fn now_millis() -> i64 {
     jiff::Timestamp::now().as_millisecond()
 }
 
+/// `text` on one line: line breaks, tabs and runs of spaces become one space. A line of
+/// the list has room for one line of each text; a preview such as "Hello,\n\nHere is…"
+/// would otherwise spill over the next message.
+fn one_line(text: &str) -> String {
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
 impl Row {
     fn new(
         message: &Message,
@@ -85,21 +92,22 @@ impl Row {
                 .iter()
                 .map(|recipient| recipient.label())
                 .collect();
-            format!("{}: {}", t(Text::To), names.join(", "))
+            one_line(&format!("{}: {}", t(Text::To), names.join(", ")))
         } else {
-            message.sender.label().to_owned()
+            one_line(message.sender.label())
         };
         let subject = if message.subject.trim().is_empty() {
             t(Text::NoSubject).to_owned()
         } else {
-            message.subject.clone()
+            one_line(&message.subject)
         };
         // In search results, the line under the subject is the excerpt around the match.
-        let preview = found
-            .and_then(|found| found.excerpts.get(&message.id))
-            .filter(|excerpt| !excerpt.is_empty())
-            .cloned()
-            .unwrap_or_else(|| message.preview.clone());
+        let preview = one_line(
+            found
+                .and_then(|found| found.excerpts.get(&message.id))
+                .filter(|excerpt| !excerpt.is_empty())
+                .unwrap_or(&message.preview),
+        );
         let marks = |text: &str| match found {
             Some(found) => find_matches(text, &found.terms),
             None => Vec::new(),
@@ -120,6 +128,22 @@ impl Row {
             draft: message.is_draft,
             count: conversation.map_or(1, |(count, _)| count),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_line_of_the_list_is_one_line_whatever_the_message_says() {
+        assert_eq!(
+            one_line("Bonjour,\r\n\r\nChers collaborateurs,\n\tvoici"),
+            "Bonjour, Chers collaborateurs, voici"
+        );
+        assert_eq!(one_line("  Ho Ho Ho !  \n"), "Ho Ho Ho !");
+        assert_eq!(one_line("RE:\u{a0}Plan"), "RE: Plan");
+        assert_eq!(one_line(""), "");
     }
 }
 
@@ -228,6 +252,8 @@ impl ListDelegate for MessageListDelegate {
                     h_flex()
                         .size_full()
                         .items_start()
+                        // Nothing of a line ever spills over the next one.
+                        .overflow_hidden()
                         // The selected mail is plainly blue, as in Outlook.
                         .when(selected, |line| line.bg(cx.theme().list_active))
                         // Unread mail has a blue edge, as in Outlook.
