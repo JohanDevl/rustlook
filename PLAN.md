@@ -276,10 +276,12 @@ travail locales, non versionnées.
     `photos`, migration 4), absences comprises, une semaine avant de redemander. Les
     initiales restent pour qui n'a pas de photo.
 33. **Images des collègues** : un expéditeur que le serveur dit interne (`MailboxType` =
-    `Mailbox` dans la liste, colonne `sender_internal`, migration 5) montre ses images
-    distantes sans demander, comme dans Outlook (logos des signatures) ; jamais dans le
-    courrier indésirable ; `[images] trust_organization = false` l'arrête. Les autres
-    restent bloquées par défaut.
+    `Mailbox`) montre ses images distantes sans demander, comme dans Outlook (logos des
+    signatures) ; jamais dans le courrier indésirable ; `[images] trust_organization =
+    false` l'arrête. Les autres restent bloquées par défaut. La liste d'Outlook Web dit
+    `OneOff` pour tous (25 sur 25 vérifiés) : seul `GetItem` le dit (12 `Mailbox` sur 25),
+    donc c'est lu avec le corps (colonnes `sender_internal` et `sender_checked_at`,
+    migrations 5 et 6) ; les corps déjà en cache sont redemandés une fois à l'ouverture.
 
 ## Problèmes ouverts
 

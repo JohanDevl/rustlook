@@ -163,6 +163,7 @@ pub fn fetched_body(details: MessageDetails) -> FetchedBody {
             cc: people(details.cc),
             bcc: people(details.bcc),
         }),
+        sender_internal: details.from_internal,
     }
 }
 

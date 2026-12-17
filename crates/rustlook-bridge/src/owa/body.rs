@@ -6,7 +6,7 @@ use serde_json::{Value, json};
 use crate::bridge::Bridge;
 use crate::error::BridgeError;
 use crate::owa::ews::{envelope, item_id, property, response_message};
-use crate::owa::items::{Person, RawMailbox};
+use crate::owa::items::{Person, RawMailbox, RawPerson};
 use crate::owa::service_request;
 use crate::request::Request;
 
@@ -56,6 +56,8 @@ struct RawItem {
     bcc_recipients: Vec<RawMailbox>,
     #[serde(default)]
     attachments: Vec<RawAttachment>,
+    #[serde(default)]
+    from: Option<RawPerson>,
 }
 
 /// A file attached to a message.
@@ -85,6 +87,10 @@ pub struct MessageDetails {
     pub cc: Vec<Person>,
     pub bcc: Vec<Person>,
     pub attachments: Vec<AttachmentInfo>,
+    /// Whether the sender is a mailbox of the organization's own directory. Only the
+    /// message says it: its line in the list calls every sender an outside address.
+    /// `None` when the answer has no sender.
+    pub from_internal: Option<bool>,
 }
 
 /// Asks for the body of a message as HTML, with recipients and attachments.
@@ -95,6 +101,7 @@ pub fn get_item_request(id: &str) -> Request {
         "CcRecipients",
         "BccRecipients",
         "Attachments",
+        "From",
     ];
     let body = json!({
         "ItemShape": {
@@ -124,6 +131,7 @@ pub fn parse_item(answer: &Value) -> Result<MessageDetails, BridgeError> {
     };
     let people = |mailboxes: Vec<RawMailbox>| mailboxes.into_iter().map(Person::from).collect();
     Ok(MessageDetails {
+        from_internal: raw.from.map(|from| from.mailbox.is_internal()),
         body,
         to: people(raw.to_recipients),
         cc: people(raw.cc_recipients),
@@ -163,7 +171,13 @@ mod tests {
         assert_eq!(body["ItemIds"][0]["Id"], "ITEM");
         assert_eq!(body["ItemShape"]["BodyType"], "HTML");
         let asked = body["ItemShape"]["AdditionalProperties"].to_string();
-        for property in ["Body", "ToRecipients", "CcRecipients", "Attachments"] {
+        for property in [
+            "Body",
+            "ToRecipients",
+            "CcRecipients",
+            "Attachments",
+            "From",
+        ] {
             assert!(asked.contains(property), "{property}");
         }
     }
@@ -174,6 +188,7 @@ mod tests {
         assert!(
             matches!(&details.body, BodyText::Html(html) if html.contains("<p>Bonjour Ada,</p>"))
         );
+        assert_eq!(details.from_internal, Some(true), "a colleague");
         assert_eq!(details.to.len(), 2);
         assert_eq!(details.to[0].name, "Ada Lovelace");
         assert_eq!(details.to[0].address, "ada.lovelace@example.com");
@@ -215,6 +230,26 @@ mod tests {
         assert!(
             matches!(&error, BridgeError::Service { code, .. } if code == "ErrorItemNotFound"),
             "{error}"
+        );
+    }
+
+    #[test]
+    fn an_outside_sender_or_none_at_all_is_told_apart() {
+        let answer = |from: Value| {
+            json!({"Body": {"ResponseMessages": {"Items": [{
+                "ResponseClass": "Success",
+                "Items": [{"Body": {"BodyType": "HTML", "Value": "<p>x</p>"}, "From": from}]
+            }]}}})
+        };
+        let outside =
+            json!({"Mailbox": {"EmailAddress": "news@example.net", "MailboxType": "OneOff"}});
+        assert_eq!(
+            parse_item(&answer(outside)).unwrap().from_internal,
+            Some(false)
+        );
+        assert_eq!(
+            parse_item(&answer(Value::Null)).unwrap().from_internal,
+            None
         );
     }
 }

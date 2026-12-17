@@ -174,7 +174,8 @@ impl Store {
                      subject = ?10, preview = ?11, received_at = ?12, sent_at = ?13,
                      is_read = ?14, is_flagged = ?15, is_draft = ?16, importance = ?17,
                      categories_json = ?18, has_attachments = ?19, size = ?20, change_key = ?21,
-                     sender_internal = ?22
+                     sender_internal = CASE WHEN sender_checked_at IS NULL THEN ?22
+                                            ELSE sender_internal END
                  WHERE account_id = ?1 AND remote_id = ?3",
             )?;
             for message in messages {
@@ -312,6 +313,16 @@ impl Store {
         Ok(keys)
     }
 
+    /// Records what the message itself says of its sender: a colleague or not. A sync of
+    /// the list does not change it afterwards.
+    pub fn set_sender_internal(&self, id: i64, internal: bool) -> Result<()> {
+        self.lock()?.execute(
+            "UPDATE messages SET sender_internal = ?2, sender_checked_at = ?3 WHERE id = ?1",
+            params![id, internal, now_millis()],
+        )?;
+        Ok(())
+    }
+
     /// The server ids of the cached messages of the folder received at or after `since`.
     /// Without `since`, all of them, including the messages that have no date.
     pub fn remote_ids_since(&self, folder_id: i64, since: Option<i64>) -> Result<Vec<String>> {
@@ -385,7 +396,7 @@ impl Store {
             .lock()?
             .query_row(
                 "SELECT body_html, coalesce(body_text, ''), coalesce(body_fetched_at, 0),
-                        body_rich
+                        body_rich, sender_checked_at IS NOT NULL
                  FROM messages WHERE id = ?1 AND body_html IS NOT NULL",
                 [id],
                 |row| {
@@ -394,6 +405,7 @@ impl Store {
                         text: row.get(1)?,
                         fetched_at: row.get(2)?,
                         rich: row.get(3)?,
+                        sender_checked: row.get(4)?,
                     })
                 },
             )

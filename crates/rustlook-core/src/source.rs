@@ -70,6 +70,8 @@ pub struct FetchedBody {
     /// The full recipients, when the server gives them with the body. The message list
     /// often only has display names.
     pub recipients: Option<Recipients>,
+    /// Whether the sender is a colleague, when the server says it with the body.
+    pub sender_internal: Option<bool>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]

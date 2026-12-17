@@ -38,9 +38,9 @@ impl RawMailbox {
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "PascalCase")]
-struct RawPerson {
+pub(crate) struct RawPerson {
     #[serde(default)]
-    mailbox: RawMailbox,
+    pub(crate) mailbox: RawMailbox,
 }
 
 #[derive(Debug, Deserialize)]

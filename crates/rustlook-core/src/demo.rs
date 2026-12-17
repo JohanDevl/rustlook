@@ -50,7 +50,6 @@ struct State {
 }
 
 impl State {
-    /// What every call starts with: the log, then the failures the test asked for.
     /// Records a change asked of the "server": it fails like a read, and is refused when a
     /// refusal is staged.
     fn enter_change(&mut self, call: String) -> SourceResult<()> {
@@ -165,6 +164,15 @@ impl DemoSource {
     }
 
     /// Changes a message as another device would.
+    /// Says whether the sender of a message is a colleague, without a new version of the
+    /// message. Only its body tells, as in Outlook Web.
+    pub fn set_sender_internal(&self, remote_id: &str, internal: bool) {
+        let mut state = self.lock();
+        if let Some(index) = state.position(remote_id) {
+            state.messages[index].header.sender_internal = internal;
+        }
+    }
+
     pub fn edit_message(&self, remote_id: &str, edit: impl FnOnce(&mut NewMessage)) {
         let mut state = self.lock();
         if let Some(index) = state.position(remote_id) {
@@ -341,7 +349,12 @@ impl MailSource for DemoSource {
                     .into_iter()
                     .skip(offset)
                     .take(limit)
-                    .cloned()
+                    // As in Outlook Web, the list calls every sender an outside address: only
+                    // the message, with its body, says who is a colleague.
+                    .map(|header| NewMessage {
+                        sender_internal: false,
+                        ..header.clone()
+                    })
                     .collect(),
             })
         })
@@ -358,6 +371,7 @@ impl MailSource for DemoSource {
                 content: state.messages[index].body.clone(),
                 attachments: state.messages[index].attachments.clone(),
                 recipients: None,
+                sender_internal: Some(state.messages[index].header.sender_internal),
             })
         })
     }

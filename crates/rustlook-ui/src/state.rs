@@ -1010,6 +1010,9 @@ impl AppState {
         cx: &mut Context<Self>,
     ) {
         let attachments = self.engine.store().attachments(id).unwrap_or_default();
+        // The message itself says more than its line in the list: its recipients, and
+        // whether its sender is a colleague, whose pictures then show.
+        let header = self.engine.store().message(id).ok().flatten();
         let Some(opened) = self
             .opened
             .as_mut()
@@ -1018,6 +1021,9 @@ impl AppState {
             return;
         };
         opened.attachments = attachments;
+        if let Some(header) = header {
+            opened.message = header;
+        }
         opened.body = match outcome {
             Some(Ok(body)) => {
                 opened.rich = body.rich;

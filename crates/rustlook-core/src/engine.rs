@@ -363,8 +363,11 @@ impl MailEngine {
     /// can be reached; offline, the plain one is all there is and it does.
     pub async fn body(&self, message_id: i64) -> EngineResult<MessageBody> {
         let cached = self.store.body(message_id)?;
+        // A body cached before Rustlook kept its styled version, or before the message said
+        // whether its sender is a colleague, is fetched once more.
         if let Some(body) = &cached
             && body.rich.is_some()
+            && body.sender_checked
         {
             return Ok(body.clone());
         }
@@ -397,6 +400,9 @@ impl MailEngine {
         }
         self.store
             .replace_attachments(message_id, &fetched.attachments)?;
+        if let Some(internal) = fetched.sender_internal {
+            self.store.set_sender_internal(message_id, internal)?;
+        }
         self.store
             .body(message_id)?
             .ok_or(EngineError::UnknownMessage(message_id))

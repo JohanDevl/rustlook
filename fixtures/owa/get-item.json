@@ -77,7 +77,15 @@
                   "IsInline": true,
                   "ContentId": "logo@example"
                 }
-              ]
+              ],
+              "From": {
+                "Mailbox": {
+                  "Name": "Grace Hopper",
+                  "EmailAddress": "grace.hopper@example.com",
+                  "RoutingType": "SMTP",
+                  "MailboxType": "Mailbox"
+                }
+              }
             }
           ]
         }

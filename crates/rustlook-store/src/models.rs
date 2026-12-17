@@ -200,6 +200,9 @@ pub struct MessageBody {
     /// The body as its sender styled it, for a view that can draw HTML. `None` for a body
     /// cached before Rustlook kept it.
     pub rich: Option<String>,
+    /// Whether the message itself said if its sender is a colleague (see
+    /// [`Message::sender_internal`]).
+    pub sender_checked: bool,
 }
 
 /// A file attached to a message, as the server describes it.

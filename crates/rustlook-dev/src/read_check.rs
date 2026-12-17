@@ -84,10 +84,107 @@ pub async fn run(options: Options) -> anyhow::Result<()> {
     }
 }
 
+/// Counts the `MailboxType` of the senders, as the list gives them and as the message
+/// itself gives them. Returns whether both calls went through.
+async fn sender_kinds(
+    bridge: &dyn rustlook_bridge::bridge::Bridge,
+    inbox: &str,
+    page: &rustlook_core::source::MessagePage,
+) -> bool {
+    use rustlook_bridge::owa::{self, ews};
+    use serde_json::{Value, json};
+
+    fn tally(kinds: &mut std::collections::BTreeMap<String, usize>, item: &Value) {
+        let kind = item
+            .pointer("/From/Mailbox/MailboxType")
+            .or_else(|| item.pointer("/Sender/Mailbox/MailboxType"))
+            .and_then(Value::as_str)
+            .unwrap_or("none");
+        *kinds.entry(kind.to_owned()).or_default() += 1;
+    }
+    let shown = |kinds: &std::collections::BTreeMap<String, usize>| {
+        kinds
+            .iter()
+            .map(|(kind, count)| format!("{kind} {count}"))
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
+
+    let mut ok = true;
+    let mut in_list = std::collections::BTreeMap::new();
+    match bridge
+        .send(owa::items::find_items_request(inbox, 0, 25))
+        .await
+    {
+        Ok(answer) => {
+            let items = ews::response_message(&answer.body)
+                .ok()
+                .and_then(|message| message.pointer("/RootFolder/Items"))
+                .and_then(Value::as_array)
+                .cloned()
+                .unwrap_or_default();
+            items.iter().for_each(|item| tally(&mut in_list, item));
+        }
+        Err(error) => {
+            println!("  FAIL  senders in the list: {error}");
+            ok = false;
+        }
+    }
+    let ids: Vec<Value> = page
+        .messages
+        .iter()
+        .take(25)
+        .map(|message| ews::item_id(&message.remote_id))
+        .collect();
+    let mut in_items = std::collections::BTreeMap::new();
+    let body = json!({
+        "ItemShape": {
+            "__type": "ItemResponseShape:#Exchange",
+            "BaseShape": "IdOnly",
+            "AdditionalProperties": [ews::property("From"), ews::property("Sender")],
+        },
+        "ItemIds": ids,
+    });
+    match bridge
+        .send(owa::service_request(
+            "GetItem",
+            ews::envelope("GetItem", body),
+            true,
+        ))
+        .await
+    {
+        Ok(answer) => match ews::response_messages(&answer.body) {
+            Ok(messages) => {
+                for message in messages {
+                    if let Some(items) = message.get("Items").and_then(Value::as_array) {
+                        items.iter().for_each(|item| tally(&mut in_items, item));
+                    }
+                }
+            }
+            Err(error) => {
+                println!("  FAIL  senders of the messages: {error}");
+                ok = false;
+            }
+        },
+        Err(error) => {
+            println!("  FAIL  senders of the messages: {error}");
+            ok = false;
+        }
+    }
+    if ok {
+        println!(
+            "  ok    kinds of sender: in the list {}; in the messages {}",
+            shown(&in_list),
+            shown(&in_items)
+        );
+    }
+    ok
+}
+
 async fn checks(bridge: Arc<LiveBridge>, messages: usize) -> anyhow::Result<usize> {
     println!("read check on the signed-in mailbox (numbers only, nothing is changed)");
     let mut failures = 0;
-    let source = Arc::new(OwaSource::new(bridge));
+    let source = Arc::new(OwaSource::new(bridge.clone()));
 
     // Each call of the source on its own first, so that a failure names the call.
     let mailbox = source.mailbox().await;
@@ -157,6 +254,12 @@ async fn checks(bridge: Arc<LiveBridge>, messages: usize) -> anyhow::Result<usiz
         )
     });
     failures += usize::from(page.is_err());
+
+    // What the server says of senders: a mailbox of the organization's directory or an
+    // outside address. Pictures of colleagues' signatures load on that. Counts only.
+    if let Ok(page) = &page {
+        failures += usize::from(!sender_kinds(&*bridge, &inbox, page).await);
+    }
 
     if let Ok(page) = &page {
         // The newest message, and the newest one with a file if there is one.
@@ -369,6 +472,43 @@ async fn checks(bridge: Arc<LiveBridge>, messages: usize) -> anyhow::Result<usiz
         format!("{} folders and {cached} messages cached", folders.len())
     });
     failures += usize::from(synced.is_err());
+
+    // Opening the messages, as the app does: the message says whether its sender is a
+    // colleague, whose remote pictures (a signature's logo) then show. Counts only.
+    if let Ok((account, _)) = &synced {
+        let inbox = store
+            .folders(*account)
+            .unwrap_or_default()
+            .into_iter()
+            .find(|folder| folder.kind == FolderKind::Inbox);
+        let listed = inbox
+            .and_then(|inbox| store.messages_in_folder(inbox.id, 25, 0).ok())
+            .unwrap_or_default();
+        let mut opened = 0;
+        let mut failed = None;
+        for message in &listed {
+            match engine.body(message.id).await {
+                Ok(_) => opened += 1,
+                Err(error) => {
+                    failed = Some(error);
+                    break;
+                }
+            }
+        }
+        let outcome = match failed {
+            Some(error) => Err(error),
+            None => Ok(opened),
+        };
+        report("opened messages", &outcome, |opened| {
+            let colleagues = listed
+                .iter()
+                .filter_map(|message| store.message(message.id).ok().flatten())
+                .filter(|message| message.sender_internal)
+                .count();
+            format!("{opened} opened, {colleagues} from a colleague")
+        });
+        failures += usize::from(outcome.is_err());
+    }
 
     // Photos, as the list asks for them: the senders of the inbox. Only counts are told.
     if let Ok((account, _)) = &synced {

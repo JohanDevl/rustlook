@@ -183,6 +183,34 @@ async fn new_changed_and_deleted_messages_are_picked_up() {
 }
 
 #[tokio::test]
+async fn opening_a_message_learns_whether_its_sender_is_a_colleague_and_a_sync_keeps_it() {
+    let world = World::synced().await;
+    let id = world.id("demo-02");
+    world.source.set_sender_internal("demo-02", true);
+    world.engine.body(id).await.unwrap();
+    assert!(world.message("demo-02").sender_internal);
+
+    // Outlook Web's list calls every sender an outside address: that does not undo what the
+    // message said.
+    world.source.set_sender_internal("demo-02", false);
+    world
+        .source
+        .edit_message("demo-02", |message| message.is_read = true);
+    world.engine.sync_inbox(world.account).await.unwrap();
+    assert!(world.message("demo-02").is_read, "the sync went through");
+    assert!(world.message("demo-02").sender_internal);
+
+    // The body is cached with what it said: opening it again asks nothing.
+    world.source.clear_calls();
+    world.engine.body(id).await.unwrap();
+    assert!(
+        world.source.calls().is_empty(),
+        "{:?}",
+        world.source.calls()
+    );
+}
+
+#[tokio::test]
 async fn an_incremental_sync_pages_until_nothing_is_new() {
     let world = World::new(40, options(50, 50, 10)).await;
     world.engine.sync(world.account).await.unwrap();
