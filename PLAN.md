@@ -147,8 +147,8 @@ teste et vérifie les moteurs sur les trois OS à chaque commit.
     marché, en nombres seulement, sans rien modifier ; `--no-sign-in` renonce au lieu
     d'ouvrir la fenêtre de connexion.
 - CI GitHub Actions : format, clippy, build, tests et `engine-check`. Matrice Linux, Windows
-  et macOS sur `main` et sur les PR, Linux seul sur les autres branches. Build release sur
-  les tags.
+  et macOS à chaque push et sur chaque PR (dépôt public : runners gratuits). Build release
+  sur les tags. Circuit : branche → PR vers `develop` → PR de `develop` vers `main`.
 
 ## Décisions
 
