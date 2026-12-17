@@ -614,6 +614,12 @@ impl ComposeView {
             return;
         }
         let invalid = self.read_fields(cx);
+        if !self.draft.attachments.is_empty() && !self.state.read(cx).may(WriteKind::Attachments) {
+            // Files may not go through this mailbox yet: the message is not sent without them.
+            self.notice = Some(t(Text::FilesNotYetNotice).to_owned());
+            cx.notify();
+            return;
+        }
         let problems = self.draft.problems();
         let mut blocking: Vec<String> = invalid
             .iter()

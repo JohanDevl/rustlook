@@ -83,6 +83,9 @@ impl MailEngine {
     /// This is the only way mail leaves Rustlook. The caller asks the user first.
     pub async fn send_draft(&self, account_id: i64, draft: &mut Draft) -> EngineResult<()> {
         self.check_writable(WriteKind::Send)?;
+        if !draft.attachments.is_empty() {
+            self.check_writable(WriteKind::Attachments)?;
+        }
         let blocking: Vec<Problem> = draft
             .problems()
             .into_iter()

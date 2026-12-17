@@ -176,7 +176,13 @@ pub use crate::source::Writes;
 /// 2026-12-16, macOS, `rustlook-dev write-check` run by the owner of the mailbox: drafts
 /// (create, edit, discard), marks (read, unread, flag, unflag), moves (to the archive and
 /// back, delete to the deleted items) and sending to oneself (received, copy kept).
-pub const PROVEN: Writes = Writes::ALL;
+///
+/// Attaching files (`CreateAttachment`) is written but not tried yet: it waits for
+/// `rustlook-dev write-check --attachments`.
+pub const PROVEN: Writes = Writes {
+    attachments: false,
+    ..Writes::ALL
+};
 
 /// `wanted`, limited to what is [`PROVEN`].
 pub fn proven(wanted: Writes) -> Writes {
@@ -185,6 +191,7 @@ pub fn proven(wanted: Writes) -> Writes {
         moves: wanted.moves && PROVEN.moves,
         drafts: wanted.drafts && PROVEN.drafts,
         send: wanted.send && PROVEN.send,
+        attachments: wanted.attachments && PROVEN.attachments,
     }
 }
 
@@ -374,11 +381,8 @@ impl MailSource for OwaSource {
             if !self.writes.drafts {
                 return not_enabled();
             }
-            if !message.attachments.is_empty() {
-                return Err(SourceError::Refused(
-                    "files cannot be attached through Outlook Web yet".into(),
-                ));
-            }
+            // Files go to the draft when it is sent (see `attach_files`): saving it, every
+            // few seconds while it is written, only writes its text.
             let content = outgoing(message);
             let request = match &message.remote_id {
                 Some(remote_id) => write::update_draft_request(
@@ -409,6 +413,62 @@ impl MailSource for OwaSource {
         })
     }
 
+    fn attach_files<'a>(
+        &'a self,
+        message: &'a OutgoingMessage,
+    ) -> BoxFuture<'a, SourceResult<Option<String>>> {
+        Box::pin(async move {
+            if message.attachments.is_empty() {
+                return Ok(message.change_key.clone());
+            }
+            if !self.writes.attachments {
+                return Err(SourceError::Refused(
+                    "sending files through Outlook Web is not enabled yet".into(),
+                ));
+            }
+            let Some(remote_id) = &message.remote_id else {
+                return Err(SourceError::Refused("the draft was never saved".into()));
+            };
+            // What the draft already has, by name: a send that failed half-way, or a draft
+            // reopened, must not get its files twice.
+            let details = owa::body::details(&*self.bridge, remote_id).await?;
+            let mut on_server: Vec<String> = details
+                .attachments
+                .into_iter()
+                .filter(|file| !file.is_inline)
+                .map(|file| file.name)
+                .collect();
+            let mut change_key = message.change_key.clone();
+            for file in &message.attachments {
+                if let Some(position) = on_server.iter().position(|name| *name == file.name) {
+                    on_server.remove(position);
+                    continue;
+                }
+                // At most the limit of a message (25 MB), read once, at the send.
+                let content = std::fs::read(&file.path).map_err(|error| {
+                    SourceError::Refused(format!("{} cannot be read: {error}", file.name))
+                })?;
+                let draft = ItemRef {
+                    id: remote_id.clone(),
+                    change_key: change_key.clone(),
+                };
+                let request = write::create_attachment_request(
+                    &draft,
+                    &write::FileToAttach {
+                        name: &file.name,
+                        content_type: &file.mime_type,
+                        content: &content,
+                    },
+                );
+                let answer = self.write(true, request).await?;
+                if let Some(written) = write::parse_created_attachment(&answer)? {
+                    change_key = written.change_key;
+                }
+            }
+            Ok(change_key)
+        })
+    }
+
     fn send_draft<'a>(&'a self, message: &'a OutgoingMessage) -> BoxFuture<'a, SourceResult<()>> {
         Box::pin(async move {
             if !self.writes.send {
@@ -417,9 +477,10 @@ impl MailSource for OwaSource {
             let Some(remote_id) = &message.remote_id else {
                 return Err(SourceError::Refused("the draft was never saved".into()));
             };
+            let change_key = self.attach_files(message).await?;
             let draft = ItemRef {
                 id: remote_id.clone(),
-                change_key: message.change_key.clone(),
+                change_key,
             };
             let request = write::send_draft_request(&draft, &outgoing(message));
             let answer = self.write(true, request).await?;

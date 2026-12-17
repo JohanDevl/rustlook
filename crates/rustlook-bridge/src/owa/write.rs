@@ -129,6 +129,55 @@ pub fn send_draft_request(draft: &ItemRef, message: &Outgoing) -> Request {
     update_item_request(draft, message_updates(message), "SendAndSaveCopy")
 }
 
+/// A file to add to a draft.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct FileToAttach<'a> {
+    pub name: &'a str,
+    pub content_type: &'a str,
+    pub content: &'a [u8],
+}
+
+/// How long adding a file may take: the content goes up in the request itself.
+const ATTACH_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(180);
+
+/// Adds one file to a draft (`CreateAttachment`). The content travels in base64 inside the
+/// request, as `GetAttachment` brings it back. Never sends anything.
+pub fn create_attachment_request(draft: &ItemRef, file: &FileToAttach<'_>) -> Request {
+    use base64::Engine as _;
+    let body = json!({
+        "ParentItemId": versioned_item_id(draft),
+        "Attachments": [{
+            "__type": "FileAttachment:#Exchange",
+            "Name": file.name,
+            "ContentType": file.content_type,
+            "IsInline": false,
+            "Content": base64::engine::general_purpose::STANDARD.encode(file.content),
+        }],
+        "RequireImageType": false,
+        "IncludeContentIdInResponse": false,
+    });
+    service_request(
+        "CreateAttachment",
+        envelope("CreateAttachment", body),
+        false,
+    )
+    .timeout(ATTACH_TIMEOUT)
+}
+
+/// The draft a `CreateAttachment` added to, in its new version. `None` when the answer does
+/// not say.
+pub fn parse_created_attachment(answer: &Value) -> Result<Option<ItemRef>, BridgeError> {
+    let message = response_message(answer)?;
+    let Some(id) = message.pointer("/Attachments/0/AttachmentId") else {
+        return Ok(None);
+    };
+    let text = |key: &str| id.get(key).and_then(Value::as_str).map(str::to_owned);
+    Ok(text("RootItemId").map(|root| ItemRef {
+        id: root,
+        change_key: text("RootItemChangeKey"),
+    }))
+}
+
 /// Marks one message as read or unread.
 pub fn set_read_request(item: &ItemRef, read: bool) -> Request {
     update_item_request(item, vec![set_field("IsRead", json!(read))], "SaveOnly")
@@ -402,5 +451,60 @@ mod tests {
             parse_moved_items(&answer, 3).unwrap(),
             [Some("NEW-A".to_owned()), None, None]
         );
+    }
+
+    #[test]
+    fn a_file_is_added_to_the_draft_in_its_version_and_never_retried() {
+        let request = create_attachment_request(
+            &draft(),
+            &FileToAttach {
+                name: "plan.pdf",
+                content_type: "application/pdf",
+                content: b"%PDF-1.7",
+            },
+        );
+        assert_eq!(request.headers["Action"], "CreateAttachment");
+        assert!(
+            !request.idempotent,
+            "a file must never be added twice by a retry"
+        );
+        assert!(request.timeout >= std::time::Duration::from_secs(60));
+        let body = body_of(&request);
+        assert_eq!(body["__type"], "CreateAttachmentRequest:#Exchange");
+        assert_eq!(body["ParentItemId"]["Id"], draft().id);
+        assert_eq!(body["ParentItemId"]["ChangeKey"], "CK1");
+        let file = &body["Attachments"][0];
+        assert_eq!(file["__type"], "FileAttachment:#Exchange");
+        assert_eq!(file["Name"], "plan.pdf");
+        assert_eq!(file["ContentType"], "application/pdf");
+        assert_eq!(file["IsInline"], false);
+        assert_eq!(file["Content"], "JVBERi0xLjc=");
+        assert!(
+            !request.body.as_ref().unwrap().to_string().contains("Send"),
+            "adding a file sends nothing"
+        );
+    }
+
+    #[test]
+    fn the_answer_of_an_added_file_gives_the_new_version_of_the_draft() {
+        let answer = json!({"Body": {"ResponseMessages": {"Items": [
+            {"ResponseClass": "Success", "ResponseCode": "NoError", "Attachments": [
+                {"__type": "FileAttachment:#Exchange", "AttachmentId": {"Id": "ATT", "RootItemId": "DRAFT", "RootItemChangeKey": "CK2"}, "Name": "plan.pdf"}
+            ]}
+        ]}}});
+        assert_eq!(
+            parse_created_attachment(&answer).unwrap(),
+            Some(ItemRef {
+                id: "DRAFT".into(),
+                change_key: Some("CK2".into())
+            })
+        );
+        let refused = json!({"Body": {"ResponseMessages": {"Items": [
+            {"ResponseClass": "Error", "ResponseCode": "ErrorAttachmentSizeLimitExceeded", "MessageText": "too large"}
+        ]}}});
+        assert!(matches!(
+            parse_created_attachment(&refused).unwrap_err(),
+            BridgeError::Service { code, .. } if code == "ErrorAttachmentSizeLimitExceeded"
+        ));
     }
 }

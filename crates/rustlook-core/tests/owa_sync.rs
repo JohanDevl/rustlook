@@ -415,10 +415,8 @@ async fn each_kind_of_write_is_opened_on_its_own() {
 async fn with_every_write_open_a_message_is_saved_sent_moved_and_deleted() {
     let bridge = Arc::new(writable_outlook_web());
     let source = OwaSource::new(bridge.clone()).allowing(Writes {
-        marks: true,
-        moves: true,
-        drafts: true,
-        send: true,
+        attachments: false,
+        ..Writes::ALL
     });
     let saved = source.save_draft(&outgoing(None)).await.unwrap();
     source
@@ -444,21 +442,99 @@ async fn with_every_write_open_a_message_is_saved_sent_moved_and_deleted() {
         assert!(!request.idempotent, "{}", request.label);
     }
 
-    // Files are not carried yet: such a draft is refused rather than sent without them.
-    let mut with_file = outgoing(None);
-    with_file
-        .attachments
-        .push(rustlook_core::compose::DraftAttachment {
-            path: "report.pdf".into(),
-            name: "report.pdf".into(),
-            size: 10,
-            mime_type: "application/pdf".into(),
-        });
-    let error = source.save_draft(&with_file).await.unwrap_err();
-    assert!(
-        error.to_string().contains("files cannot be attached"),
-        "{error}"
+    // Without the right to send files, a draft with files is saved (its text), but never
+    // sent without them.
+    let mut with_file = outgoing(Some(&saved.remote_id));
+    with_file.attachments.push(file("report.pdf", "report.pdf"));
+    source.save_draft(&with_file).await.unwrap();
+    let error = source.send_draft(&with_file).await.unwrap_err();
+    assert!(error.to_string().contains("sending files"), "{error}");
+    assert_eq!(
+        actions(&bridge).last().map(String::as_str),
+        Some("UpdateItem SaveOnly"),
+        "nothing was sent"
     );
+}
+
+fn file(
+    path: impl Into<std::path::PathBuf>,
+    name: &str,
+) -> rustlook_core::compose::DraftAttachment {
+    rustlook_core::compose::DraftAttachment {
+        path: path.into(),
+        name: name.into(),
+        size: 10,
+        mime_type: "application/pdf".into(),
+    }
+}
+
+#[tokio::test]
+async fn files_go_to_the_draft_before_it_is_sent_each_once() {
+    let folder = tempfile::tempdir().unwrap();
+    let report = folder.path().join("report.pdf");
+    std::fs::write(&report, b"%PDF-1.7 report").unwrap();
+    let bridge = Arc::new(MockBridge::new(|request: &Request| {
+        let body = &request.body.as_ref().unwrap()["Body"];
+        let answer = match request.headers["Action"].as_str() {
+            // The draft already has one of the files: a send that failed half-way.
+            "GetItem" => json!({"Body": {"ResponseMessages": {"Items": [
+                {"ResponseClass": "Success", "Items": [{
+                    "Body": {"BodyType": "HTML", "Value": "<p>Bonjour</p>"},
+                    "Attachments": [{"AttachmentId": {"Id": "A1"}, "Name": "agenda.pdf", "IsInline": false, "Size": 10}]
+                }]}
+            ]}}}),
+            "CreateAttachment" => {
+                assert_eq!(body["ParentItemId"]["ChangeKey"], "CK-saved");
+                json!({"Body": {"ResponseMessages": {"Items": [
+                    {"ResponseClass": "Success", "Attachments": [{"AttachmentId": {"Id": "A2", "RootItemId": "DRAFT", "RootItemChangeKey": "CK-with-files"}}]}
+                ]}}})
+            }
+            "UpdateItem" => {
+                assert_eq!(
+                    body["ItemChanges"][0]["ItemId"]["ChangeKey"], "CK-with-files",
+                    "the draft is sent in the version that has its files"
+                );
+                json!({"Body": {"ResponseMessages": {"Items": [
+                    {"ResponseClass": "Success", "ResponseCode": "NoError", "Items": null}
+                ]}}})
+            }
+            other => panic!("unexpected call to {other}"),
+        };
+        Ok(Response::ok(answer))
+    }));
+    let source = OwaSource::new(bridge.clone()).allowing(Writes::ALL);
+    let mut message = outgoing(Some("DRAFT"));
+    message.change_key = Some("CK-saved".into());
+    message.attachments = vec![
+        file("agenda.pdf", "agenda.pdf"),
+        file(&report, "report.pdf"),
+    ];
+    source.send_draft(&message).await.unwrap();
+    assert_eq!(
+        actions(&bridge),
+        ["GetItem", "CreateAttachment", "UpdateItem SendAndSaveCopy"]
+    );
+    let requests = bridge.requests();
+    let sent_file = &requests[1].body.as_ref().unwrap()["Body"]["Attachments"][0];
+    assert_eq!(sent_file["Name"], "report.pdf");
+    assert_eq!(sent_file["Content"], "JVBERi0xLjcgcmVwb3J0");
+
+    // A file that cannot be read stops the send: nothing leaves without it.
+    let bridge = Arc::new(MockBridge::new(|request: &Request| {
+        match request.headers["Action"].as_str() {
+            "GetItem" => Ok(Response::ok(
+                json!({"Body": {"ResponseMessages": {"Items": [
+                    {"ResponseClass": "Success", "Items": [{"Body": {"BodyType": "HTML", "Value": ""}}]}
+                ]}}}),
+            )),
+            other => panic!("unexpected call to {other}"),
+        }
+    }));
+    let source = OwaSource::new(bridge.clone()).allowing(Writes::ALL);
+    message.attachments = vec![file(folder.path().join("gone.pdf"), "gone.pdf")];
+    let error = source.send_draft(&message).await.unwrap_err();
+    assert!(error.to_string().contains("gone.pdf"), "{error}");
+    assert_eq!(actions(&bridge), ["GetItem"]);
 }
 
 #[tokio::test]
@@ -494,8 +570,15 @@ fn the_app_only_writes_what_was_proven_on_a_real_mailbox() {
     // Whatever the settings ask for, nothing goes beyond what is proven.
     assert_eq!(proven(Writes::ALL), PROVEN);
     assert_eq!(proven(Writes::NONE), Writes::NONE);
-    // Every kind was tried on a real mailbox with its owner (see PLAN.md).
-    assert_eq!(PROVEN, Writes::ALL);
+    // Every kind but files was tried on a real mailbox with its owner (see PLAN.md); files
+    // wait for `write-check --attachments`.
+    assert_eq!(
+        PROVEN,
+        Writes {
+            attachments: false,
+            ..Writes::ALL
+        }
+    );
 }
 
 #[tokio::test]

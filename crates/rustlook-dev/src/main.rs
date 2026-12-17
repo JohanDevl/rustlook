@@ -116,6 +116,10 @@ enum Command {
         /// Sends that draft, to yourself only.
         #[arg(long)]
         send_to_self: bool,
+        /// Adds a small text file the check writes to that draft, twice (the second time
+        /// must add nothing); with --send-to-self it goes with the message.
+        #[arg(long)]
+        attachments: bool,
         /// Only counts what earlier checks left in the mailbox. Changes nothing.
         #[arg(long)]
         leftovers: bool,
@@ -248,6 +252,7 @@ fn main() -> anyhow::Result<()> {
             marks,
             moves,
             send_to_self,
+            attachments,
             leftovers,
             clean,
             no_sign_in,
@@ -264,6 +269,7 @@ fn main() -> anyhow::Result<()> {
                 moves,
                 drafts,
                 send: send_to_self,
+                attachments,
             },
         })),
         Command::RenderPage {

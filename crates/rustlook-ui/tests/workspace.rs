@@ -1165,6 +1165,39 @@ fn files_are_attached_weighed_and_sent_with_the_message(cx: &mut TestAppContext)
 }
 
 #[gpui_kit::test]
+fn files_are_never_left_behind_where_they_may_not_be_sent(cx: &mut TestAppContext) {
+    let mailbox = Mailbox {
+        writes: Some(Writes {
+            attachments: false,
+            ..Writes::ALL
+        }),
+        ..Mailbox::default()
+    };
+    let app = App::start_on(cx, Config::default(), mailbox);
+    let folder = tempfile::tempdir().unwrap();
+    let report = folder.path().join("report.pdf");
+    std::fs::write(&report, vec![0u8; 512]).unwrap();
+    app.press(cx, &["c"]);
+    app.type_text(cx, "ada.lovelace@example.com");
+    app.compose(cx, |compose, cx| {
+        compose.add_files(vec![report.clone()], cx)
+    });
+    app.press(cx, &["secondary-enter", "enter"]);
+    assert!(
+        app.written("sent").is_empty(),
+        "nothing left without its file"
+    );
+    assert!(app.composing(cx), "the message stays on screen");
+    let notice = app.compose(cx, |compose, _| compose.notice().map(str::to_owned));
+    assert!(
+        notice
+            .as_deref()
+            .is_some_and(|notice| notice.contains("files")),
+        "{notice:?}"
+    );
+}
+
+#[gpui_kit::test]
 fn a_send_that_fails_keeps_the_message_on_screen(cx: &mut TestAppContext) {
     let app = App::start(cx);
     app.press(cx, &["c"]);

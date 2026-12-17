@@ -198,6 +198,7 @@ texts! {
     FocusReader: "Focus the reading pane", "Aller au panneau de lecture";
     ToggleTheme: "Switch between light and dark", "Basculer entre clair et sombre";
     Settings: "Settings", "Réglages";
+    FilesNotYetNotice: "Rustlook cannot send files through Outlook Web on this mailbox yet: remove them to send the message, or keep it as a draft. See [mailbox] writes in the settings.", "Rustlook ne peut pas encore envoyer de fichiers par Outlook Web sur cette boîte : retirez-les pour envoyer le message, ou gardez-le en brouillon. Voir [mailbox] writes dans les réglages.";
     SettingsSaved: "Saved in config.toml, applied at once.", "Enregistré dans config.toml, appliqué tout de suite.";
     RemotePicturesTitle: "Pictures from the web", "Images du web";
     RemotePicturesHelp: "Loading a picture from the web tells its sender that you opened the mail, and from where. Pictures sent inside the mail always show; junk mail never loads any by itself.", "Charger une image du web dit à son expéditeur que vous avez ouvert le mail, et d'où. Les images envoyées dans le mail s'affichent toujours ; le courrier indésirable n'en charge jamais de lui-même.";

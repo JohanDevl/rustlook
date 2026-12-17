@@ -113,6 +113,8 @@ pub enum Write {
     Drafts,
     /// Sending mail, after a confirmation each time.
     Send,
+    /// Sending files with a message.
+    Attachments,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -138,6 +140,7 @@ impl Mailbox {
                 Write::Moves => WriteKind::Moves,
                 Write::Drafts => WriteKind::Drafts,
                 Write::Send => WriteKind::Send,
+                Write::Attachments => WriteKind::Attachments,
             })
         })
     }
@@ -449,7 +452,9 @@ mod tests {
                 ..Writes::NONE
             }
         );
-        let all = Config::parse("[mailbox]\nwrites = [\"marks\", \"moves\", \"drafts\", \"send\"]");
+        let all = Config::parse(
+            "[mailbox]\nwrites = [\"marks\", \"moves\", \"drafts\", \"send\", \"attachments\"]",
+        );
         assert_eq!(all.unwrap().mailbox.permissions(), Writes::ALL);
         // A word that is not a kind of write is an error, not a silent permission.
         assert!(Config::parse("[mailbox]\nwrites = [\"everything\"]").is_err());

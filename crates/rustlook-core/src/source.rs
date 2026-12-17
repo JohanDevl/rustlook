@@ -104,6 +104,8 @@ pub enum WriteKind {
     Drafts,
     /// Sending a draft.
     Send,
+    /// Adding files to a draft, before it is sent.
+    Attachments,
 }
 
 /// Which changes of the mailbox are allowed. On a real mailbox each kind is opened on its
@@ -114,6 +116,7 @@ pub struct Writes {
     pub moves: bool,
     pub drafts: bool,
     pub send: bool,
+    pub attachments: bool,
 }
 
 impl Writes {
@@ -122,12 +125,14 @@ impl Writes {
         moves: false,
         drafts: false,
         send: false,
+        attachments: false,
     };
     pub const ALL: Writes = Writes {
         marks: true,
         moves: true,
         drafts: true,
         send: true,
+        attachments: true,
     };
 
     pub fn allows(self, kind: WriteKind) -> bool {
@@ -136,6 +141,7 @@ impl Writes {
             WriteKind::Moves => self.moves,
             WriteKind::Drafts => self.drafts,
             WriteKind::Send => self.send,
+            WriteKind::Attachments => self.attachments,
         }
     }
 
@@ -146,6 +152,7 @@ impl Writes {
             WriteKind::Moves => self.moves = true,
             WriteKind::Drafts => self.drafts = true,
             WriteKind::Send => self.send = true,
+            WriteKind::Attachments => self.attachments = true,
         }
         self
     }
@@ -248,8 +255,19 @@ pub trait MailSource: Send + Sync {
         message: &'a OutgoingMessage,
     ) -> BoxFuture<'a, SourceResult<SavedDraft>>;
 
-    /// Sends a saved draft, as it is written in `message` (which names the draft). This is
-    /// the one call that mail leaves with.
+    /// Gives the saved draft that `message` names the files of `message` it does not have
+    /// yet, and returns the version of the draft that has them all. Asking twice adds
+    /// nothing. Sends nothing.
+    fn attach_files<'a>(
+        &'a self,
+        message: &'a OutgoingMessage,
+    ) -> BoxFuture<'a, SourceResult<Option<String>>> {
+        // A source whose drafts keep their files when they are saved has nothing to add.
+        Box::pin(async move { Ok(message.change_key.clone()) })
+    }
+
+    /// Sends a saved draft, as it is written in `message` (which names the draft), with its
+    /// files. This is the one call that mail leaves with.
     fn send_draft<'a>(&'a self, message: &'a OutgoingMessage) -> BoxFuture<'a, SourceResult<()>>;
 
     /// Searches the whole mailbox on the server, newest first. This complements the search

@@ -112,6 +112,7 @@ Rustlook can be kept from changing the mailbox, entirely or in part:
 [mailbox]
 writes = []                    # only read: no mark, no move, no draft, nothing sent
 # writes = ["marks", "moves"]  # read and file, but never write or send
+# kinds: "marks", "moves", "drafts", "send", "attachments"
 ```
 
 Left out, the default, Rustlook does what a mail client does. Sending always asks first.
@@ -128,7 +129,11 @@ Left out, the default, Rustlook does what a mail client does. Sending always ask
   the web view of the OS, the way Outlook shows it; `[general] mail_view = "native"` in
   `config.toml` asks for the native drawing there too.
 - **Messages are written in Markdown.** There is no rich-text editor, and a draft written in
-  another client opens as plain text. Attachments are not sent through Outlook on the web yet.
+  another client opens as plain text.
+- **Files go with the message once that request is proven on your mailbox.** Rustlook adds
+  them to the draft when it is sent (up to 25 MB in all). Until `rustlook-dev write-check
+  --drafts --attachments` has passed on a real mailbox, a message with files is kept as a
+  draft rather than sent without them.
 - **One account, mail only.** No calendar, no contacts, no shared mailboxes, no rules.
 - **No push.** New mail is checked for every 30 seconds while the window is in front, every
   5 minutes otherwise (`[sync]` in `config.toml`).

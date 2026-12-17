@@ -10,7 +10,9 @@
 //! - `--marks`: marks that draft unread and read, flags and unflags it;
 //! - `--moves`: moves that draft to the archive and back, and deletes what the check left
 //!   (to the deleted items, never for good);
-//! - `--send-to-self`: sends that draft, to the owner of the mailbox only.
+//! - `--send-to-self`: sends that draft, to the owner of the mailbox only;
+//! - `--attachments`: adds a small text file the check writes to that draft, twice (the
+//!   second time must add nothing); with `--send-to-self` it goes with the message.
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -19,7 +21,7 @@ use std::time::Duration;
 use anyhow::{Context, ensure};
 use rustlook_bridge::engine::{self, EngineConfig, EngineKind};
 use rustlook_bridge::{LiveBridge, LiveOptions, SessionState};
-use rustlook_core::compose::Draft;
+use rustlook_core::compose::{Draft, DraftAttachment};
 use rustlook_core::owa_source::{OwaSource, Writes};
 use rustlook_core::source::MailSource;
 use rustlook_core::store::{FolderKind, NewFolder, NewMessage, Recipient};
@@ -40,6 +42,9 @@ pub struct Options {
 
 /// What every message of a check starts its subject with.
 const SUBJECT_PREFIX: &str = "Rustlook write check";
+
+/// The name of the file the check attaches.
+const ATTACHMENT_NAME: &str = "rustlook-write-check.txt";
 
 /// How long a message sent to oneself gets to arrive.
 const DELIVERY_TIMEOUT: Duration = Duration::from_secs(120);
@@ -230,6 +235,7 @@ async fn checks(bridge: Arc<LiveBridge>, writes: Writes) -> anyhow::Result<()> {
         (writes.marks, "marks"),
         (writes.moves, "moves"),
         (writes.send, "sending to yourself"),
+        (writes.attachments, "files"),
     ]
     .iter()
     .filter_map(|(allowed, name)| allowed.then_some(*name))
@@ -285,6 +291,48 @@ async fn checks(bridge: Arc<LiveBridge>, writes: Writes) -> anyhow::Result<()> {
             message.subject == subject
         })
         .await?;
+
+    // Files: a small text file the check writes, added to the draft twice.
+    let files = tempfile::tempdir().context("no temporary folder for the file")?;
+    if writes.attachments {
+        let path = files.path().join(ATTACHMENT_NAME);
+        std::fs::write(
+            &path,
+            "This file was attached by rustlook-dev write-check. It can be deleted.\n",
+        )
+        .context("writing the test file")?;
+        draft.attachments =
+            vec![DraftAttachment::from_path(&path).context("describing the test file")?];
+        draft.change_key = source
+            .attach_files(&draft.outgoing(0))
+            .await
+            .context("adding the file to the draft")?;
+        let count = |details: &rustlook_core::source::FetchedBody| {
+            details
+                .attachments
+                .iter()
+                .filter(|file| !file.is_inline && file.name == ATTACHMENT_NAME && file.size > 0)
+                .count()
+        };
+        let details = source.body(&id).await.context("reading the draft back")?;
+        ensure!(
+            count(&details) == 1,
+            "the draft does not have the file once: {} found",
+            count(&details)
+        );
+        step("a file is added to the draft");
+        draft.change_key = source
+            .attach_files(&draft.outgoing(0))
+            .await
+            .context("adding the file again")?;
+        let details = source.body(&id).await.context("reading the draft back")?;
+        ensure!(
+            count(&details) == 1,
+            "adding the file again changed the draft: {} found",
+            count(&details)
+        );
+        step("adding it again adds nothing");
+    }
 
     if writes.marks {
         let ids = [id.clone()];
@@ -418,6 +466,20 @@ async fn checks(bridge: Arc<LiveBridge>, writes: Writes) -> anyhow::Result<()> {
             "the message that arrived is still a draft"
         );
         step("it arrives in the inbox, from yourself");
+        if writes.attachments {
+            let arrived = source
+                .body(&received.remote_id)
+                .await
+                .context("reading the message that arrived")?;
+            ensure!(
+                arrived
+                    .attachments
+                    .iter()
+                    .any(|file| file.name == ATTACHMENT_NAME && !file.is_inline),
+                "the message arrived without its file"
+            );
+            step("it arrives with its file");
+        }
         step("a copy is kept in the sent items");
 
         if writes.moves {
@@ -478,6 +540,7 @@ async fn checks(bridge: Arc<LiveBridge>, writes: Writes) -> anyhow::Result<()> {
         (writes.marks, "marks"),
         (writes.moves, "moves"),
         (writes.send, "sending"),
+        (writes.attachments, "files"),
     ]
     .iter()
     .filter_map(|(tried, name)| (!tried).then_some(*name))
