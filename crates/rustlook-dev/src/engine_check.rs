@@ -268,11 +268,12 @@ pub async fn run(options: Options) -> anyhow::Result<()> {
     );
     step("engine stopped");
 
-    // A second run on the same profile, as when the app is started again.
+    // A second run on the same profile, as when the app is started again with a session:
+    // nothing on screen.
     let before = profile_report(profile.path());
     let engine = engine::create(config);
     engine
-        .start()
+        .start_hidden()
         .await
         .context("the engine did not start again")?;
     let outcome = restart_checks(&*engine, &site).await;
@@ -345,11 +346,26 @@ async fn open_site_page(engine: &dyn engine::Engine, site: &TestSite) -> anyhow:
     }
 }
 
+/// Whether the session cookie is still there after `what`, on the engines that keep it.
+async fn session_kept(engine: &dyn engine::Engine, page: &Page, what: &str) -> anyhow::Result<()> {
+    let response = page.fetch(&Request::get("/has-session")).await?;
+    let kept = response.body == json!({"session": true});
+    if engine.keeps_session_cookies() || kept {
+        ensure!(
+            kept,
+            "the session cookie did not survive {what}: {}",
+            response.body
+        );
+        step(&format!("the session survives {what}"));
+    }
+    Ok(())
+}
+
 /// The sign-in of many organizations lives in session cookies: they must survive a restart,
 /// on the engines that can keep them.
 async fn restart_checks(engine: &dyn engine::Engine, site: &TestSite) -> anyhow::Result<()> {
     let page = open_site_page(engine, site).await?;
-    step("the engine starts again on the same profile");
+    step("the engine starts again on the same profile, hidden");
     let response = page.fetch(&Request::get("/has-session")).await?;
     let kept = response.body == json!({"session": true});
     if engine.keeps_session_cookies() {
@@ -461,8 +477,12 @@ async fn checks(
         response.body
     );
 
+    // Hiding may start the engine again without window (Chromium runs headless): the page
+    // is then a new one, and the session must have come along.
+    drop(page);
     engine.hide().await.context("hide")?;
     tokio::time::sleep(Duration::from_millis(800)).await;
+    let page = open_site_page(engine, site).await?;
     let response = page.fetch(&Request::get("/json")).await?;
     ensure!(
         response.status == 200,
@@ -470,9 +490,18 @@ async fn checks(
         response.status
     );
     step("the hidden page keeps answering");
+    session_kept(engine, &page, "hiding the window").await?;
+    let agent = page.channel().evaluate("navigator.userAgent").await?;
+    ensure!(
+        !agent.to_string().contains("Headless"),
+        "the hidden engine calls itself headless: {agent}"
+    );
+    step("the hidden engine says it is a normal browser");
 
+    drop(page);
     engine.show().await.context("show")?;
     tokio::time::sleep(Duration::from_millis(500)).await;
+    let page = open_site_page(engine, site).await?;
     let response = page.fetch(&Request::get("/json")).await?;
     ensure!(
         response.status == 200,
@@ -480,6 +509,7 @@ async fn checks(
         response.status
     );
     step("the window comes back");
+    session_kept(engine, &page, "showing the window").await?;
 
     if !linger.is_zero() {
         println!("  ..  window stays open for {linger:?}");

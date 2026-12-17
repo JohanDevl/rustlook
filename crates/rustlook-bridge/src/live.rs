@@ -140,18 +140,12 @@ impl LiveBridge {
     /// Starts the engine and works out the session state. With an expected session the window
     /// is hidden right away; it comes back if a sign-in turns out to be needed.
     pub async fn start(&self) -> Result<SessionState, BridgeError> {
-        self.engine.start().await?;
-        if self.options.expect_session
-            && let Err(error) = self.engine.hide().await
-        {
-            tracing::debug!(%error, "could not hide the window");
+        if self.options.expect_session {
+            self.engine.start_hidden().await?;
+        } else {
+            self.engine.start().await?;
         }
-        // The engine starts on a blank page, so that the script is in place before Outlook
-        // Web runs: it has to see the page's first calls.
-        let page = self.queue.fetcher().page().await?;
-        if page.snapshot().await?.location() == PageLocation::Other {
-            page.navigate(&self.options.home_url).await?;
-        }
+        self.go_home().await?;
         let deadline = tokio::time::Instant::now() + FIRST_PAGE_WAIT;
         loop {
             let (state, location) = self.observe().await?;
@@ -161,6 +155,23 @@ impl LiveBridge {
             }
             tokio::time::sleep(SIGN_IN_POLL).await;
         }
+    }
+
+    /// Takes the page of the engine as it is now, and sends it to Outlook Web when it is on
+    /// the start page. The engine starts on a blank page, so that the script is in place
+    /// before Outlook Web runs: it has to see the page's first calls.
+    async fn go_home(&self) -> Result<(), BridgeError> {
+        let page = self.queue.fetcher().page().await?;
+        if page.snapshot().await?.location() == PageLocation::Other {
+            page.navigate(&self.options.home_url).await?;
+        }
+        Ok(())
+    }
+
+    /// After the engine showed or hid its window: it may have started again, with a new page.
+    async fn after_switch(&self) -> Result<(), BridgeError> {
+        self.queue.fetcher().forget().await;
+        self.go_home().await
     }
 
     /// Looks at the page and updates the session state.
@@ -223,6 +234,7 @@ impl LiveBridge {
         }
         self.set_state(SessionState::SigningIn);
         self.engine.show().await?;
+        self.after_switch().await?;
         let deadline = tokio::time::Instant::now() + timeout;
         loop {
             match self.refresh().await {
@@ -237,8 +249,20 @@ impl LiveBridge {
             }
             tokio::time::sleep(SIGN_IN_POLL).await;
         }
-        if let Err(error) = self.engine.hide().await {
-            tracing::debug!(%error, "could not hide the window");
+        match self.engine.hide().await {
+            Ok(()) => {
+                self.after_switch().await?;
+                // The page that answers now may be a new one: wait until Outlook Web made
+                // its first authenticated call there, so that Rustlook's calls have a
+                // session to borrow.
+                let deadline = tokio::time::Instant::now() + FIRST_PAGE_WAIT;
+                while !self.page_session_ready().await.unwrap_or(false)
+                    && tokio::time::Instant::now() < deadline
+                {
+                    tokio::time::sleep(SIGN_IN_POLL).await;
+                }
+            }
+            Err(error) => tracing::debug!(%error, "could not hide the window"),
         }
         Ok(())
     }

@@ -59,8 +59,9 @@ rustlook --demo    # an invented mailbox in memory: no account, no network
 ```
 
 On the first start Rustlook says that it needs a session. Press Enter: a browser window opens
-on the Microsoft sign-in page. Sign in as you always do; the window hides itself once Outlook
-on the web has loaded, and Rustlook fills its cache. The session stays in Rustlook's own
+on the Microsoft sign-in page. Sign in as you always do; the window closes once Outlook on
+the web has loaded, and Rustlook fills its cache. From then on the browser runs without any
+window or Dock icon (Chromium headless; on Windows, WebView2 in a hidden window). The session stays in Rustlook's own
 browser profile, so the next start goes straight to your mail. If the session expires, the
 status bar offers to sign in again and the cache stays readable in the meantime.
 

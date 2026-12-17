@@ -40,7 +40,7 @@ locale et les tests.
   - client CDP minimal (`cdp`) sur WebSocket local, ou servi par le moteur lui-même ;
   - moteur Chromium (`engine::chromium`) : détection Chrome, Edge, Chromium, Brave, profil
     isolé, `--remote-debugging-port=0` lu dans `DevToolsActivePort`, fenêtre visible pour la
-    connexion puis minimisée, arrêt propre, reprise d'un navigateur laissé par un run planté ;
+    connexion puis relancée sans fenêtre (headless), arrêt propre, reprise d'un navigateur laissé par un run planté ;
   - moteur WebView2 (`engine::webview2`, Windows) : fenêtre native sur un thread dédié, CDP
     par l'API native `CallDevToolsProtocolMethod`, aucun port ouvert ;
   - script injecté versionné (`script/rustlook.js`) : `__rustlook.call` fait le `fetch` dans
@@ -164,10 +164,15 @@ travail locales, non versionnées.
 7. **Client CDP maison** sur `tokio-tungstenite` (environ 250 lignes), comme rusty-teams,
    plutôt que `chromiumoxide` : il suffit d'envoyer des commandes et de recevoir des
    événements, et le même canal sert à WebView2 qui n'a pas de WebSocket.
-8. **Fenêtre cachée = fenêtre minimisée** (Linux, macOS), via `Browser.setWindowBounds`.
-   Testé sur macOS : la page reste réactive avec les options anti-throttling. Le hors écran
-   ne marche pas (macOS ramène la fenêtre sur un écran) et le headless est exclu pour la
-   connexion. Sous Windows, la fenêtre hôte de WebView2 est simplement masquée.
+8. **Navigateur caché = Chromium headless** (Linux, macOS ; comme rusty-teams). Visible
+   seulement pour la connexion (`--app`), puis relancé en `--headless=new` avec le
+   user-agent d'un Chrome normal ; démarrage direct en headless quand une session est
+   attendue. Chaque relance garde la session par la marque « crash » (décision sur
+   `session_restore`), vérifié par `engine-check` (fenêtre → headless → fenêtre → nouveau
+   démarrage headless) et par `read-check` sur la vraie boîte (headless, tout passe).
+   macOS le range en « BackgroundOnly » : ni fenêtre ni icône dans le Dock. Le hors écran
+   ne marche pas (macOS ramène la fenêtre sur un écran). Sous Windows, la fenêtre hôte de
+   WebView2 est simplement masquée.
 9. **Emprunt de session dans la page.** Outlook Web authentifie ses appels par un en-tête
    `Authorization` (jeton MSAL), sans cookie « canary ». Le script injecté observe les
    appels que la page fait elle-même à `/owa/service.svc`, garde huit en-têtes de session
@@ -315,8 +320,6 @@ travail locales, non versionnées.
 - **Tests réels sur Windows et Linux.** Le développement se fait sur macOS. La CI lance le
   vrai moteur de chaque OS sur une page locale (`engine-check`), mais les critères qui
   demandent une vraie session (`whoami`) devront être vérifiés à la main sur Windows et Linux.
-- **Icône Chrome dans le Dock (macOS)** pendant que Rustlook tourne, avec la fenêtre
-  minimisée. Amélioration possible plus tard : relancer sans fenêtre une fois connecté.
 - **Toolchains anciennes sur macOS récent.** Sur la machine de développement, Rust 1.96 et
   antérieur ne chargent plus les proc-macros (éditeur de liens du système trop récent).
   D'où la toolchain épinglée.

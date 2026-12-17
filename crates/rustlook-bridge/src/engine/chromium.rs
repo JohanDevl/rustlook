@@ -2,11 +2,15 @@
 //!
 //! The browser runs with Rustlook's own profile and `--remote-debugging-port=0`: Chromium
 //! picks a free port on `127.0.0.1` and writes it to `DevToolsActivePort` in the profile.
-//! The window is a normal, visible one, so every sign-in flow works; it is minimized once the
-//! session is there.
+//! The browser runs headless, without window or Dock icon, whenever a session is there. For
+//! a sign-in it is started again with a normal, visible window, so that every sign-in flow
+//! works, and headless again once the session is there. Each restart keeps the session (see
+//! `session_restore`).
 
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
+use std::sync::OnceLock;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use serde_json::{Value, json};
@@ -54,13 +58,49 @@ impl ChromiumConfig {
     }
 }
 
+/// How the browser runs.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Mode {
+    /// A normal window, for the sign-in.
+    Visible,
+    /// No window and no Dock icon. The browser says it is the Chrome it is, with this user
+    /// agent: headless Chromium otherwise calls itself `HeadlessChrome`.
+    Headless { user_agent: String },
+}
+
+/// The user agent of a normal Chrome of this major version on this OS.
+pub fn user_agent(major: u32) -> String {
+    let system = if cfg!(target_os = "macos") {
+        "Macintosh; Intel Mac OS X 10_15_7"
+    } else if cfg!(windows) {
+        "Windows NT 10.0; Win64; x64"
+    } else {
+        "X11; Linux x86_64"
+    };
+    format!(
+        "Mozilla/5.0 ({system}) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/{major}.0.0.0 Safari/537.36"
+    )
+}
+
+/// The highest major version in the output of `--version`, e.g. `Google Chrome 143.0.7499.40`.
+/// Forks print their own version first, as in "Helium 0.21.3.1 (Chromium 143.0.7499.40)".
+pub fn major_version(output: &str) -> Option<u32> {
+    output
+        .split(|character: char| character.is_whitespace() || character == '(' || character == ')')
+        .filter(|word| word.contains('.'))
+        .filter_map(|word| word.split('.').next()?.parse::<u32>().ok())
+        .max()
+}
+
+/// When `--version` says nothing: a recent major, so the user agent still looks current.
+const FALLBACK_MAJOR: u32 = 143;
+
 /// The command line of the browser.
-pub fn arguments(config: &ChromiumConfig) -> Vec<String> {
+pub fn arguments(config: &ChromiumConfig, mode: &Mode) -> Vec<String> {
     let mut arguments = vec![
         // Port 0: Chromium picks a free port, bound to 127.0.0.1 only.
         "--remote-debugging-port=0".to_owned(),
         format!("--user-data-dir={}", config.profile_dir.display()),
-        format!("--app={}", config.start_url),
         "--no-first-run".to_owned(),
         "--no-default-browser-check".to_owned(),
         format!(
@@ -75,6 +115,14 @@ pub fn arguments(config: &ChromiumConfig) -> Vec<String> {
         // `session_restore`); Chromium must not offer to restore pages because of it.
         "--hide-crash-restore-bubble".to_owned(),
     ];
+    match mode {
+        Mode::Visible => arguments.push(format!("--app={}", config.start_url)),
+        Mode::Headless { user_agent } => arguments.extend([
+            "--headless=new".to_owned(),
+            format!("--user-agent={user_agent}"),
+            config.start_url.clone(),
+        ]),
+    }
     arguments.extend(config.extra_arguments.iter().cloned());
     arguments
 }
@@ -133,6 +181,10 @@ struct Running {
 pub struct ChromiumEngine {
     config: ChromiumConfig,
     running: Mutex<Option<Running>>,
+    /// Whether the next start, and the browser running now, are headless.
+    headless: AtomicBool,
+    /// The user agent of the installed browser, worked out once.
+    user_agent: OnceLock<String>,
 }
 
 impl ChromiumEngine {
@@ -140,7 +192,41 @@ impl ChromiumEngine {
         ChromiumEngine {
             config,
             running: Mutex::new(None),
+            headless: AtomicBool::new(false),
+            user_agent: OnceLock::new(),
         }
+    }
+
+    fn mode(&self, executable: &Path) -> Mode {
+        if !self.headless.load(Ordering::SeqCst) {
+            return Mode::Visible;
+        }
+        let user_agent = self.user_agent.get_or_init(|| {
+            let major = std::process::Command::new(executable)
+                .arg("--version")
+                .stdin(Stdio::null())
+                .stderr(Stdio::null())
+                .output()
+                .ok()
+                .and_then(|output| major_version(&String::from_utf8_lossy(&output.stdout)))
+                .unwrap_or(FALLBACK_MAJOR);
+            user_agent(major)
+        });
+        Mode::Headless {
+            user_agent: user_agent.clone(),
+        }
+    }
+
+    /// Starts the browser again in the other mode, when it runs in the wrong one. A clean
+    /// quit writes the session to the profile, and the next start reads it back.
+    async fn switch_mode(&self, headless: bool) -> Result<(), BridgeError> {
+        let was = self.headless.swap(headless, Ordering::SeqCst);
+        if was == headless || !self.is_running().await {
+            return Ok(());
+        }
+        tracing::info!(headless, "starting the browser again");
+        self.stop().await?;
+        self.start().await
     }
 
     pub fn config(&self) -> &ChromiumConfig {
@@ -199,8 +285,9 @@ impl ChromiumEngine {
             tracing::warn!(%error, "the session may not survive this restart");
         }
         let executable = find_installed_browser(self.config.executable.as_deref())?;
+        let mode = self.mode(&executable);
         let mut child = Command::new(&executable)
-            .args(arguments(&self.config))
+            .args(arguments(&self.config, &mode))
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null())
@@ -214,6 +301,7 @@ impl ChromiumEngine {
         tracing::info!(
             browser = %executable.display(),
             port = endpoint.port,
+            headless = matches!(mode, Mode::Headless { .. }),
             "browser started"
         );
         *slot = Some(Running {
@@ -374,12 +462,22 @@ impl Engine for ChromiumEngine {
         })
     }
 
+    fn start_hidden(&self) -> BoxFuture<'_, Result<(), BridgeError>> {
+        Box::pin(async move {
+            self.headless.store(true, Ordering::SeqCst);
+            self.start().await
+        })
+    }
+
     fn show(&self) -> BoxFuture<'_, Result<(), BridgeError>> {
-        Box::pin(self.set_window_state("normal"))
+        Box::pin(async move {
+            self.switch_mode(false).await?;
+            self.set_window_state("normal").await
+        })
     }
 
     fn hide(&self) -> BoxFuture<'_, Result<(), BridgeError>> {
-        Box::pin(self.set_window_state("minimized"))
+        Box::pin(self.switch_mode(true))
     }
 
     fn is_running(&self) -> BoxFuture<'_, bool> {
@@ -435,39 +533,83 @@ mod tests {
         )
     }
 
+    fn headless() -> Mode {
+        Mode::Headless {
+            user_agent: user_agent(143),
+        }
+    }
+
     #[test]
     fn the_command_line_isolates_the_profile_and_opens_a_local_random_port() {
-        let arguments = arguments(&config());
+        let arguments = arguments(&config(), &Mode::Visible);
         assert_eq!(
-            &arguments[..5],
+            &arguments[..4],
             [
                 "--remote-debugging-port=0",
                 "--user-data-dir=/data/Rustlook/browser-profile",
-                "--app=https://outlook.office.com/mail/",
                 "--no-first-run",
                 "--no-default-browser-check",
             ]
         );
+        assert!(arguments.contains(&"--app=https://outlook.office.com/mail/".to_owned()));
     }
 
     #[test]
     fn the_sign_in_is_never_headless_and_the_port_never_leaves_the_machine() {
-        let arguments = arguments(&config());
-        for argument in &arguments {
-            assert!(!argument.contains("headless"), "{argument}");
-            assert!(!argument.contains("remote-debugging-address"), "{argument}");
-            assert!(!argument.contains("remote-allow-origins"), "{argument}");
+        for mode in [Mode::Visible, headless()] {
+            let arguments = arguments(&config(), &mode);
+            for argument in &arguments {
+                if mode == Mode::Visible {
+                    assert!(!argument.contains("headless"), "{argument}");
+                    assert!(!argument.contains("user-agent"), "{argument}");
+                }
+                assert!(!argument.contains("remote-debugging-address"), "{argument}");
+                assert!(!argument.contains("remote-allow-origins"), "{argument}");
+            }
         }
+    }
+
+    #[test]
+    fn headless_says_it_is_a_normal_chrome_and_opens_the_start_page() {
+        let arguments = arguments(&config(), &headless());
+        assert!(arguments.contains(&"--headless=new".to_owned()));
+        let agent = arguments
+            .iter()
+            .find_map(|argument| argument.strip_prefix("--user-agent="))
+            .unwrap();
+        assert!(
+            agent.contains("Chrome/143.0.0.0") && !agent.contains("Headless"),
+            "{agent}"
+        );
+        assert!(arguments.contains(&"https://outlook.office.com/mail/".to_owned()));
+        assert!(
+            !arguments
+                .iter()
+                .any(|argument| argument.starts_with("--app="))
+        );
+    }
+
+    #[test]
+    fn the_major_version_is_read_from_any_browser() {
+        assert_eq!(major_version("Google Chrome 143.0.7499.40 \n"), Some(143));
+        assert_eq!(
+            major_version("Helium 0.21.3.1 (Chromium 157.0.8103.78)"),
+            Some(157)
+        );
+        assert_eq!(major_version("Microsoft Edge 142.0.3595.53"), Some(142));
+        assert_eq!(major_version("nothing here"), None);
     }
 
     #[test]
     fn extra_arguments_come_last() {
         let mut config = config();
         config.extra_arguments = vec!["--lang=fr".to_owned()];
-        assert_eq!(
-            arguments(&config).last().map(String::as_str),
-            Some("--lang=fr")
-        );
+        for mode in [Mode::Visible, headless()] {
+            assert_eq!(
+                arguments(&config, &mode).last().map(String::as_str),
+                Some("--lang=fr")
+            );
+        }
     }
 
     #[test]

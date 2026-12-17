@@ -83,10 +83,21 @@ pub trait Engine: Send + Sync {
     /// A channel to the page that holds Outlook Web (or its sign-in page).
     fn open_page(&self, with_events: bool) -> BoxFuture<'_, Result<OpenedPage, BridgeError>>;
 
-    /// Shows the window, for the user to sign in.
+    /// Starts the engine with nothing on screen, for a session that is expected to be
+    /// there.
+    fn start_hidden(&self) -> BoxFuture<'_, Result<(), BridgeError>> {
+        Box::pin(async move {
+            self.start().await?;
+            self.hide().await
+        })
+    }
+
+    /// Shows the window, for the user to sign in. An engine may start again to do so: the
+    /// page is then a new one, on the start page.
     fn show(&self) -> BoxFuture<'_, Result<(), BridgeError>>;
 
-    /// Hides the window. The page keeps running and answering.
+    /// Hides the window. The page keeps running and answering, or, for an engine that
+    /// starts again without window, a new page runs on the start page.
     fn hide(&self) -> BoxFuture<'_, Result<(), BridgeError>>;
 
     /// Whether the engine process is alive and answers.
