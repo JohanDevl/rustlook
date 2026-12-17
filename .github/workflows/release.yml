@@ -1,7 +1,15 @@
-name: Release build
+name: Release
 
-# Builds the release binaries on a version tag and keeps them as workflow artifacts.
-# Installers (.msi, .dmg, .AppImage, .deb) come with the packaging milestone.
+# On a version tag (v0.2.0, or v0.2.0-rc.1 for a pre-release), builds and packages Rustlook
+# for the three OS and publishes a GitHub release with the files:
+#
+# - macOS (Apple Silicon): Rustlook.app in a .dmg and a .zip
+# - Windows (x64): rustlook.exe
+# - Linux (x64): an AppImage, a .deb and a .tar.gz
+# - each OS: rustlook-dev, the tool of the read and write checks
+#
+# Started by hand (workflow_dispatch), it builds the same files as workflow artifacts and
+# publishes nothing.
 on:
   push:
     tags: ["v*"]
@@ -10,52 +18,156 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 env:
   CARGO_TERM_COLOR: always
   CARGO_INCREMENTAL: 0
 
 jobs:
-  build:
-    name: ${{ matrix.os }}
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 90
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - os: ubuntu-latest
-            binary: rustlook
-          - os: windows-latest
-            binary: rustlook.exe
-          - os: macos-latest
-            binary: rustlook
-    defaults:
-      run:
-        shell: bash
+  version:
+    name: Version
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
     steps:
       - uses: actions/checkout@v6
+      # A tag names the version of Cargo.toml, with an optional pre-release suffix; a build
+      # by hand gets the version of Cargo.toml and the number of the run.
+      - id: version
+        run: |
+          cargo_version="$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)"
+          if [ "$GITHUB_REF_TYPE" = tag ]; then
+            version="${GITHUB_REF_NAME#v}"
+            if [ "${version%%-*}" != "$cargo_version" ]; then
+              echo "the tag $GITHUB_REF_NAME does not match the version $cargo_version of Cargo.toml" >&2
+              exit 1
+            fi
+          else
+            version="$cargo_version-dev.$GITHUB_RUN_NUMBER"
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
 
-      - name: Install the Linux build dependencies of GPUI
-        if: runner.os == 'Linux'
+  linux:
+    name: Linux
+    needs: version
+    # The oldest supported Ubuntu LTS: the binaries need the glibc they are built against.
+    runs-on: ubuntu-22.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v6
+      - name: Install the build dependencies of GPUI
         run: |
           sudo apt-get update
           sudo apt-get install --no-install-recommends -y \
             build-essential pkg-config libfontconfig-dev libwayland-dev \
             libxkbcommon-dev libxkbcommon-x11-dev libx11-dev libx11-xcb-dev libxcb1-dev
-
       # The version comes from rust-toolchain.toml.
       - name: Install the Rust toolchain
         run: rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: release-ubuntu-22.04
+      - name: Build and package
+        run: scripts/package/linux.sh "${{ needs.version.outputs.version }}"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: rustlook-linux
+          path: dist/*
+          if-no-files-found: error
 
+  windows:
+    name: Windows
+    needs: version
+    runs-on: windows-latest
+    timeout-minutes: 90
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v6
+      - name: Install the Rust toolchain
+        run: rustup toolchain install
       - uses: Swatinem/rust-cache@v2
         with:
           key: release
-
+      # rustlook.exe carries the logo as its icon (crates/rustlook-ui/build.rs).
       - name: Build
-        run: cargo build --release --locked -p rustlook-ui
-
+        run: cargo build --release --locked -p rustlook-ui -p rustlook-dev
+      - name: Package
+        run: |
+          version="${{ needs.version.outputs.version }}"
+          mkdir dist
+          cp target/release/rustlook.exe "dist/rustlook-$version-windows-x64.exe"
+          7z a -tzip "dist/rustlook-dev-$version-windows-x64.zip" ./target/release/rustlook-dev.exe >/dev/null
+          ls -la dist
       - uses: actions/upload-artifact@v4
         with:
-          name: rustlook-${{ github.ref_name }}-${{ runner.os }}-${{ runner.arch }}
-          path: target/release/${{ matrix.binary }}
+          name: rustlook-windows
+          path: dist/*
           if-no-files-found: error
+
+  macos:
+    name: macOS
+    needs: version
+    runs-on: macos-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v6
+      - name: Install the Rust toolchain
+        run: rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: release
+      - name: Build and package
+        run: scripts/package/macos.sh "${{ needs.version.outputs.version }}"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: rustlook-macos
+          path: dist/*
+          if-no-files-found: error
+
+  release:
+    name: Publish
+    needs: [version, linux, windows, macos]
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Checksums
+        run: cd dist && sha256sum * > SHA256SUMS.txt && cat SHA256SUMS.txt
+      - name: Release notes
+        run: |
+          previous="$(git describe --tags --abbrev=0 "$GITHUB_REF_NAME^" 2>/dev/null || true)"
+          range="${previous:+$previous..}$GITHUB_REF_NAME"
+          {
+            echo "## Download"
+            echo
+            echo "| OS | File |"
+            echo "|---|---|"
+            echo "| macOS (Apple Silicon) | \`.dmg\`: open it and drag Rustlook to Applications. The first time, right click the app and choose Open: it is not signed by Apple. |"
+            echo "| Windows (x64) | \`-windows-x64.exe\`: run it. SmartScreen may warn that it is not signed: More info, Run anyway. |"
+            echo "| Linux (x64) | \`.AppImage\` (make it executable and run it), or the \`.deb\`. A Chromium browser (Chrome, Chromium, Edge, Brave) must be installed. |"
+            echo
+            echo "\`rustlook-dev\` is the tool of the read and write checks, for trying Rustlook on a new machine. \`SHA256SUMS.txt\` lists the checksum of every file."
+            echo
+            echo "## Changes"
+            echo
+            git log --no-merges --pretty='- %s' "$range"
+          } > "$RUNNER_TEMP/notes.md"
+          cat "$RUNNER_TEMP/notes.md"
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: dist/*
+          body_path: ${{ runner.temp }}/notes.md
+          prerelease: ${{ contains(github.ref_name, '-') }}

@@ -16,7 +16,7 @@ Suivi des jalons, des décisions et des problèmes ouverts. Mis à jour à chaqu
 | M6 | Temps réel et notifications (bonus) | À faire |
 | M7 | Calendrier en lecture seule (bonus) | À faire |
 | M8 | Serveur MCP (bonus) | À faire |
-| M9 | Packaging et finitions (bonus) | À faire |
+| M9 | Packaging et finitions (bonus) | **En cours** : releases automatiques sur tag `v*` (`.github/workflows/release.yml`) : `.dmg`/`.zip` de `Rustlook.app` (macOS arm64), `.exe` (Windows x64), AppImage, `.deb`, `.tar.gz` (Linux x64, Ubuntu 22.04), `rustlook-dev` pour chaque OS, sommes SHA-256, notes générées. Paquet macOS vérifié en local (signature ad hoc, icône, bundle) |
 
 **Essais sur la vraie boîte (macOS, 2026-12-16).** Lecture : `read-check` passe (propriétaire,
 22 dossiers, liste, corps, image intégrée, recherche serveur, annuaire, sync). Écritures :

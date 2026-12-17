@@ -1,5 +1,6 @@
 # Build Rust
 /target/
+/dist/
 **/*.rs.bk
 
 # Documentation de travail : locale uniquement, jamais versionnée

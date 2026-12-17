@@ -32,6 +32,26 @@ Tokens, cookies and passwords never leave that page. Rustlook does not read, log
 The approach comes from [rusty-teams](https://github.com/danieldaeschle/rusty-teams), which does
 the same for Microsoft Teams.
 
+## Download
+
+Each [release](https://github.com/JohanDevl/rustlook/releases) has ready-made files:
+
+| OS | File |
+|---|---|
+| macOS (Apple Silicon) | `rustlook-<version>-macos-arm64.dmg`: open it and drag Rustlook to Applications |
+| Windows (x64) | `rustlook-<version>-windows-x64.exe`: a single program, nothing to install |
+| Linux (x64) | `rustlook-<version>-linux-x86_64.AppImage` (make it executable, run it), or `rustlook_<version>_amd64.deb` |
+
+They are not signed by Apple or Microsoft: macOS asks to confirm the first opening (right
+click the app, Open), and Windows SmartScreen may warn (More info, Run anyway).
+`SHA256SUMS.txt` gives the checksum of each file. `rustlook-dev`, also in each release, runs
+the read and write checks that try Rustlook on a new machine.
+
+A release is made by pushing a tag that names the version of `Cargo.toml`
+(`git tag v0.1.0 && git push origin v0.1.0`; `v0.1.0-rc.1` for a pre-release). The
+workflow `.github/workflows/release.yml` builds and packages for the three OS
+(`scripts/package/`) and publishes the release.
+
 ## Requirements
 
 | OS | Web engine |

@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Rustlook
+GenericName=Mail client
+Comment=A native, keyboard-first client for Outlook (Microsoft 365)
+Exec=rustlook %U
+Icon=rustlook
+Terminal=false
+Categories=Network;Email;Office;
+Keywords=mail;email;outlook;microsoft;365;
+StartupWMClass=rustlook
