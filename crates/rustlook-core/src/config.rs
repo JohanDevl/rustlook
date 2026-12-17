@@ -194,6 +194,10 @@ pub struct Images {
     /// Senders whose remote pictures load without asking: full addresses, or `@domain` for
     /// everybody at a domain.
     pub trusted_senders: Vec<String>,
+    /// Whether the remote pictures of every message load without asking, as in Outlook.
+    /// Never in the junk folder. With `false`, they load only for trusted senders and
+    /// colleagues, or when asked.
+    pub show_remote: bool,
     /// Whether the remote pictures of mail from colleagues (mailboxes of the organization's
     /// own directory, as the server says) load without asking, as in Outlook: the pictures
     /// of their signatures, for instance. Never in the junk folder.
@@ -204,6 +208,7 @@ impl Default for Images {
     fn default() -> Self {
         Images {
             trusted_senders: Vec::new(),
+            show_remote: true,
             trust_organization: true,
         }
     }
@@ -404,8 +409,14 @@ mod tests {
         assert!(!config.notifications.enabled && config.notifications.do_not_disturb);
         assert!(config.mcp.enabled);
         assert!(
-            config.images.trust_organization,
-            "colleagues' pictures load unless the settings say otherwise"
+            config.images.trust_organization && config.images.show_remote,
+            "pictures load unless the settings say otherwise"
+        );
+        assert!(
+            !Config::parse("[images]\nshow_remote = false")
+                .unwrap()
+                .images
+                .show_remote
         );
         assert!(
             !Config::parse("[images]\ntrust_organization = false")

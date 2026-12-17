@@ -427,9 +427,63 @@ fn v_moves_the_selected_message_to_the_folder_picked(cx: &mut TestAppContext) {
     assert_eq!(app.selected(cx).as_deref(), Some("demo-03"));
 }
 
+/// Settings where remote pictures wait to be asked for, as before Rustlook showed them all.
+fn asking_for_pictures() -> Config {
+    let mut config = Config::default();
+    config.images.show_remote = false;
+    config
+}
+
+#[gpui_kit::test]
+fn every_message_shows_its_pictures_as_in_outlook_except_junk(cx: &mut TestAppContext) {
+    let app = App::start(cx);
+    app.press(cx, &["j", "j", "j"]);
+    assert_eq!(app.selected(cx).as_deref(), Some("demo-03"));
+    let shown = |state: &AppState| match &state.opened.as_ref().unwrap().body {
+        Body::Ready {
+            blocked_images,
+            html,
+            ..
+        } => (*blocked_images, html.contains("cdn.example.net/hero.jpg")),
+        other => panic!("the body is {other:?}"),
+    };
+    assert_eq!(app.read(cx, shown), (0, true));
+
+    // In the junk folder, pictures wait to be asked for.
+    app.source.add_message(
+        "junk",
+        NewMessage {
+            remote_id: "junk-pictures".into(),
+            subject: "Offre exceptionnelle".into(),
+            sender: rustlook_core::store::Recipient::new("Promo", "promo@example.net"),
+            received_at: Some(NOW + 60_000),
+            ..NewMessage::default()
+        },
+        BodyContent::Html("<p>Promo</p><img src=\"https://promo.example.net/banner.png\">".into()),
+    );
+    app.press(cx, &["secondary-r"]);
+    cx.run_until_parked();
+    app.state.update(cx, |state, cx| {
+        state.open_folder_of_kind(FolderKind::Junk, cx)
+    });
+    cx.run_until_parked();
+    app.press(cx, &["j"]);
+    assert_eq!(app.selected(cx).as_deref(), Some("junk-pictures"));
+    let (blocked, html) = app.read(cx, |state| match &state.opened.as_ref().unwrap().body {
+        Body::Ready {
+            blocked_images,
+            html,
+            ..
+        } => (*blocked_images, html.clone()),
+        other => panic!("the body is {other:?}"),
+    });
+    assert_eq!(blocked, 1);
+    assert!(!html.contains("promo.example.net"), "{html}");
+}
+
 #[gpui_kit::test]
 fn remote_pictures_stay_blocked_until_asked_for(cx: &mut TestAppContext) {
-    let app = App::start(cx);
+    let app = App::start_with(cx, asking_for_pictures());
     app.press(cx, &["j", "j", "j"]);
     assert_eq!(app.selected(cx).as_deref(), Some("demo-03"));
     let blocked = |state: &AppState| match &state.opened.as_ref().unwrap().body {
@@ -447,7 +501,7 @@ fn remote_pictures_stay_blocked_until_asked_for(cx: &mut TestAppContext) {
 
 #[gpui_kit::test]
 fn a_trusted_sender_shows_its_pictures_at_once(cx: &mut TestAppContext) {
-    let mut config = Config::default();
+    let mut config = asking_for_pictures();
     config.trust_sender("example.weekly@example.com");
     let app = App::start_with(cx, config);
     app.press(cx, &["j", "j", "j"]);
@@ -481,7 +535,7 @@ fn a_colleague_s_signature_shows_its_pictures_unless_the_settings_say_otherwise(
     cx: &mut TestAppContext,
 ) {
     for trust_organization in [true, false] {
-        let mut config = Config::default();
+        let mut config = asking_for_pictures();
         config.images.trust_organization = trust_organization;
         let app = App::start_with(cx, config);
         colleague_signature(&app);
@@ -514,7 +568,7 @@ fn shift_i_trusts_the_sender_for_good(cx: &mut TestAppContext) {
         config_path: Some(path.clone()),
         ..Mailbox::default()
     };
-    let app = App::start_on(cx, Config::default(), mailbox);
+    let app = App::start_on(cx, asking_for_pictures(), mailbox);
     app.press(cx, &["j", "j", "j"]);
     let shown = |state: &AppState| match &state.opened.as_ref().unwrap().body {
         Body::Ready { blocked_images, .. } => *blocked_images == 0,

@@ -282,6 +282,11 @@ travail locales, non versionnées.
     `OneOff` pour tous (25 sur 25 vérifiés) : seul `GetItem` le dit (12 `Mailbox` sur 25),
     donc c'est lu avec le corps (colonnes `sender_internal` et `sender_checked_at`,
     migrations 5 et 6) ; les corps déjà en cache sont redemandés une fois à l'ouverture.
+34. **Images distantes affichées par défaut**, comme dans Outlook (demande de
+    l'utilisateur), sauf dans le courrier indésirable ; Rustlook les télécharge lui-même
+    (décision 11 : sans cookie ni référent, adresses locales refusées). `[images]
+    show_remote = false` revient au blocage par défaut (avec les collègues et les
+    expéditeurs de confiance en exception).
 
 ## Problèmes ouverts
 

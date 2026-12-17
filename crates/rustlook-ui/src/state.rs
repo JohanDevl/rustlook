@@ -1084,6 +1084,8 @@ impl AppState {
                 .iter()
                 .any(|folder| folder.id == message.folder_id && folder.kind == FolderKind::Junk);
             self.images_allowed.contains(&message.id)
+                // As in Outlook: every message shows its pictures, unless it is junk.
+                || (self.config.images.show_remote && !in_junk)
                 || self.config.is_trusted_sender(&message.sender.address)
                 // A colleague's signature shows its pictures, as in Outlook.
                 || (self.config.images.trust_organization && message.sender_internal && !in_junk)
