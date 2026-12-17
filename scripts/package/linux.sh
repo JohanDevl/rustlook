@@ -11,6 +11,8 @@ set -euo pipefail
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 version="${1:-$(sed -n 's/^version = "\(.*\)"/\1/p' "$root/Cargo.toml" | head -1)}"
 version="${version#v}"
+# Debian orders 0.2.0~rc.1 before 0.2.0, as a pre-release should be.
+deb_version="$(printf '%s' "$version" | tr '-' '~')"
 target_dir="${CARGO_TARGET_DIR:-$root/target}"
 dist="$root/dist"
 mkdir -p "$dist"
@@ -46,7 +48,7 @@ mkdir -p "$deb/DEBIAN"
 size_kb="$(du -sk "$deb/usr" | cut -f1)"
 cat > "$deb/DEBIAN/control" <<CONTROL
 Package: rustlook
-Version: ${version/-/~}
+Version: $deb_version
 Architecture: amd64
 Maintainer: Rustlook <https://github.com/JohanDevl/rustlook>
 Installed-Size: $size_kb
@@ -59,7 +61,7 @@ Description: Native, keyboard-first client for Outlook (Microsoft 365)
  Rustlook reads, searches and writes mail through Outlook on the web, in a
  Chromium browser of its own, without any app registration in the tenant.
 CONTROL
-dpkg-deb --root-owner-group --build "$deb" "$dist/rustlook_${version/-/~}_amd64.deb" >/dev/null
+dpkg-deb --root-owner-group --build "$deb" "$dist/rustlook_${deb_version}_amd64.deb" >/dev/null
 
 # AppImage
 curl -fsSL -o "$work/appimagetool" "$APPIMAGETOOL_URL"
@@ -87,4 +89,4 @@ install_tree "$tree"
 install -Dm755 "$built/rustlook-dev" "$tree/bin/rustlook-dev"
 tar -czf "$dist/rustlook-$version-linux-x86_64.tar.gz" -C "$work" "rustlook-$version"
 
-ls -la "$dist"/*rustlook*"${version/-/~}"* "$dist"/*"$version"-linux* 2>/dev/null || ls -la "$dist"
+ls -la "$dist"/*rustlook*"${deb_version}"* "$dist"/*"$version"-linux* 2>/dev/null || ls -la "$dist"
