@@ -30,24 +30,46 @@ pub fn tile() -> Arc<Image> {
     .clone()
 }
 
-/// Shows the logo in the Dock. A packaged app gets it from its bundle; run from Cargo, the
-/// Dock would otherwise show the icon of a plain executable.
+/// Shows the logo where macOS shows the app. A packaged app gets it from its bundle. Run
+/// from Cargo, the app is a plain executable: the Dock is given the logo while the app
+/// runs, and the executable gets it as its own icon, which is what the window overview and
+/// the app switcher show.
 #[cfg(target_os = "macos")]
 pub fn show_in_dock() {
     use objc2::{AnyThread as _, MainThreadMarker};
-    use objc2_app_kit::{NSApplication, NSImage};
-    use objc2_foundation::NSData;
+    use objc2_app_kit::{NSApplication, NSImage, NSWorkspace, NSWorkspaceIconCreationOptions};
+    use objc2_foundation::{NSBundle, NSData, NSString};
 
     let Some(main_thread) = MainThreadMarker::new() else {
         return;
     };
     let data = NSData::with_bytes(include_bytes!("../../../assets/logo/rustlook-512.png"));
-    if let Some(image) = NSImage::initWithData(NSImage::alloc(), &data) {
-        // Safety: called on the main thread, with an image that lives as long as the app
-        // holds it.
-        unsafe {
-            NSApplication::sharedApplication(main_thread).setApplicationIconImage(Some(&image));
-        }
+    let Some(image) = NSImage::initWithData(NSImage::alloc(), &data) else {
+        return;
+    };
+    // Safety: called on the main thread, with an image that lives as long as the app
+    // holds it.
+    unsafe {
+        NSApplication::sharedApplication(main_thread).setApplicationIconImage(Some(&image));
+    }
+    let bundled = NSBundle::mainBundle()
+        .bundlePath()
+        .to_string()
+        .ends_with(".app");
+    if bundled {
+        return;
+    }
+    let Ok(executable) = std::env::current_exe() else {
+        return;
+    };
+    let path = NSString::from_str(&executable.to_string_lossy());
+    let done = NSWorkspace::sharedWorkspace().setIcon_forFile_options(
+        Some(&image),
+        &path,
+        NSWorkspaceIconCreationOptions(0),
+    );
+    if !done {
+        tracing::debug!("the executable could not be given the logo as its icon");
     }
 }
 
