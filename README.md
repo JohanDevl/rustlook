@@ -194,6 +194,12 @@ sudo apt install build-essential pkg-config libfontconfig-dev libwayland-dev \
 
 Dependencies point one way: `ui -> core -> (bridge, store)` and `mcp -> core`.
 
+## Contributing
+
+`develop` is the default branch. Every pull request targets `develop`; `main` only receives
+pull requests from `develop`, and releases are tagged on `main`. A merge into `main` needs CI
+to pass on Linux, Windows and macOS.
+
 ## Security
 
 See [SECURITY.md](SECURITY.md) for the threat model and how to report a vulnerability.
