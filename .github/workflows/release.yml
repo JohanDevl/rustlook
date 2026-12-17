@@ -33,7 +33,9 @@ jobs:
     outputs:
       version: ${{ steps.version.outputs.version }}
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
       # A tag names the version of Cargo.toml, with an optional pre-release suffix; a build
       # by hand gets the version of Cargo.toml and the number of the run.
       - id: version
@@ -57,7 +59,9 @@ jobs:
     runs-on: ubuntu-22.04
     timeout-minutes: 90
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
       - name: Install the build dependencies of GPUI
         run: |
           sudo apt-get update
@@ -67,12 +71,14 @@ jobs:
       # The version comes from rust-toolchain.toml.
       - name: Install the Rust toolchain
         run: rustup toolchain install
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           key: release-ubuntu-22.04
       - name: Build and package
-        run: scripts/package/linux.sh "${{ needs.version.outputs.version }}"
-      - uses: actions/upload-artifact@v4
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+        run: scripts/package/linux.sh "$VERSION"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: rustlook-linux
           path: dist/*
@@ -87,23 +93,27 @@ jobs:
       run:
         shell: bash
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
       - name: Install the Rust toolchain
         run: rustup toolchain install
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           key: release
       # rustlook.exe carries the logo as its icon (crates/rustlook-ui/build.rs).
       - name: Build
         run: cargo build --release --locked -p rustlook-ui -p rustlook-dev
       - name: Package
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
         run: |
-          version="${{ needs.version.outputs.version }}"
+          version="$VERSION"
           mkdir dist
           cp target/release/rustlook.exe "dist/rustlook-$version-windows-x64.exe"
           7z a -tzip "dist/rustlook-dev-$version-windows-x64.zip" ./target/release/rustlook-dev.exe >/dev/null
           ls -la dist
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: rustlook-windows
           path: dist/*
@@ -115,15 +125,19 @@ jobs:
     runs-on: macos-latest
     timeout-minutes: 90
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
       - name: Install the Rust toolchain
         run: rustup toolchain install
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           key: release
       - name: Build and package
-        run: scripts/package/macos.sh "${{ needs.version.outputs.version }}"
-      - uses: actions/upload-artifact@v4
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+        run: scripts/package/macos.sh "$VERSION"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: rustlook-macos
           path: dist/*
@@ -137,10 +151,11 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           fetch-depth: 0
-      - uses: actions/download-artifact@v4
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           path: dist
           merge-multiple: true
@@ -166,7 +181,7 @@ jobs:
             git log --no-merges --pretty='- %s' "$range"
           } > "$RUNNER_TEMP/notes.md"
           cat "$RUNNER_TEMP/notes.md"
-      - uses: softprops/action-gh-release@v2
+      - uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2.6.2
         with:
           files: dist/*
           body_path: ${{ runner.temp }}/notes.md

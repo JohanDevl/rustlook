@@ -1,8 +1,7 @@
 name: CI
 
-# The repository is private, so Actions minutes are limited and macOS and Windows runners cost
-# far more than Linux. The full matrix runs on `main` and on pull requests; a push to any
-# other branch builds on Linux only.
+# macOS and Windows runners are much slower than Linux. The full matrix runs on `main` and on
+# pull requests; a push to any other branch builds on Linux only.
 on:
   push:
     branches: ["**"]
@@ -47,7 +46,9 @@ jobs:
       run:
         shell: bash
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
 
       - name: Install the Linux build dependencies of GPUI
         if: runner.os == 'Linux'
@@ -65,7 +66,7 @@ jobs:
           rustc --version
           cargo --version
 
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           save-if: ${{ github.ref == 'refs/heads/main' }}
 
@@ -97,7 +98,12 @@ jobs:
       # package and compile half the workspace again.
       - name: Engine check
         if: runner.os != 'Linux'
-        run: target/debug/rustlook-dev engine-check ${{ inputs.engine_check_arguments }}
+        env:
+          ENGINE_CHECK_ARGUMENTS: ${{ inputs.engine_check_arguments }}
+        # Split into words on purpose: the input holds several arguments.
+        run: |
+          # shellcheck disable=SC2086
+          target/debug/rustlook-dev engine-check $ENGINE_CHECK_ARGUMENTS
 
       # WebView2 is the engine on Windows; an installed Chromium browser is the alternative
       # the settings offer there, and the only one that keeps a session-cookie sign-in.
@@ -107,4 +113,8 @@ jobs:
 
       - name: Engine check (Linux, virtual display)
         if: runner.os == 'Linux'
-        run: xvfb-run -a target/debug/rustlook-dev engine-check ${{ inputs.engine_check_arguments }}
+        env:
+          ENGINE_CHECK_ARGUMENTS: ${{ inputs.engine_check_arguments }}
+        run: |
+          # shellcheck disable=SC2086
+          xvfb-run -a target/debug/rustlook-dev engine-check $ENGINE_CHECK_ARGUMENTS

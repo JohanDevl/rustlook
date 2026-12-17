@@ -1,0 +1,24 @@
+version: 2
+updates:
+  # The actions of the workflows are pinned to a commit: Dependabot moves the pins.
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      actions:
+        patterns: ["*"]
+    commit-message:
+      prefix: ci
+
+  - package-ecosystem: cargo
+    directory: /
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 5
+    groups:
+      # Patch and minor updates in one pull request; a major update gets its own.
+      cargo:
+        update-types: [minor, patch]
+    commit-message:
+      prefix: chore(deps)
