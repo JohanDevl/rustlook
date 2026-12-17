@@ -1,0 +1,52 @@
+name: Bug report
+description: Something does not work as it should.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **Never paste tokens, cookies, `Authorization` headers or real mail** (addresses,
+        subjects, bodies) in an issue: it is public. Replace them with `example.com` and
+        made-up text. Rustlook's logs are redacted, but read them before you paste them.
+  - type: input
+    id: version
+    attributes:
+      label: Rustlook version
+      placeholder: v0.1.0
+    validations:
+      required: true
+  - type: dropdown
+    id: os
+    attributes:
+      label: OS
+      options: [macOS, Windows, Linux]
+    validations:
+      required: true
+  - type: input
+    id: engine
+    attributes:
+      label: Web engine
+      description: WebView2, or the Chromium browser and its version.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, and what you expected
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs
+      description: Redacted log lines, if any. Check them for personal data first.
+      render: text
+  - type: checkboxes
+    id: privacy
+    attributes:
+      label: Privacy
+      options:
+        - label: This issue contains no token, cookie, credential or real mail.
+          required: true

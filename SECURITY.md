@@ -69,6 +69,10 @@ create drafts. They never send, delete or move mail.
 - A compromised machine or browser.
 - Changes on Microsoft's side. Rustlook relies on internal APIs of Outlook on the web.
 
+## Supported versions
+
+Only the latest release gets security fixes. Fixes are not backported.
+
 ## Reporting a vulnerability
 
 Please do not open a public issue. Use GitHub's private vulnerability reporting on this
