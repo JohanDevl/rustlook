@@ -46,9 +46,16 @@ click the app, Open), and Windows SmartScreen may warn (More info, Run anyway).
 `SHA256SUMS.txt` gives the checksum of each file. `rustlook-dev`, also in each release, runs
 the read and write checks that try Rustlook on a new machine.
 
-A release is made by pushing a tag that names the version of `Cargo.toml`
-(`git tag v0.1.0 && git push origin v0.1.0`; `v0.1.0-rc.1` for a pre-release). The
-workflow `.github/workflows/release.yml` builds and packages for the three OS
+A release goes like this:
+
+1. On `develop`, raise the version of `Cargo.toml` (`[workspace.package]`) and update
+   `Cargo.lock` (`cargo check`).
+2. Open a pull request from `develop` to `main` and merge it once CI passes on the three OS.
+3. Tag the merge commit on `main` with that version and push the tag
+   (`git tag v0.2.0 origin/main && git push origin v0.2.0`; `v0.2.0-rc.1` for a
+   pre-release). The tag must name the version of `Cargo.toml`, or the release stops.
+
+The workflow `.github/workflows/release.yml` then builds and packages for the three OS
 (`scripts/package/`) and publishes the release.
 
 ## Requirements
