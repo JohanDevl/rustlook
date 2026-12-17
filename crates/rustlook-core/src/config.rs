@@ -188,30 +188,29 @@ impl Default for Notifications {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+/// Which messages load their pictures from the web without asking. Loading one tells its
+/// server that the mail was opened, and from where. Pictures the message carries itself
+/// always show, and mail in the junk folder never loads any without asking.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum RemotePictures {
+    /// Every message, as Outlook does.
+    Always,
+    /// Mail from colleagues (mailboxes of the organization's own directory, as the server
+    /// says): their signatures, for instance. Others wait to be asked.
+    #[default]
+    Organization,
+    /// None until asked, except from trusted senders.
+    Ask,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Images {
     /// Senders whose remote pictures load without asking: full addresses, or `@domain` for
     /// everybody at a domain.
     pub trusted_senders: Vec<String>,
-    /// Whether the remote pictures of every message load without asking, as in Outlook.
-    /// Never in the junk folder. With `false`, they load only for trusted senders and
-    /// colleagues, or when asked.
-    pub show_remote: bool,
-    /// Whether the remote pictures of mail from colleagues (mailboxes of the organization's
-    /// own directory, as the server says) load without asking, as in Outlook: the pictures
-    /// of their signatures, for instance. Never in the junk folder.
-    pub trust_organization: bool,
-}
-
-impl Default for Images {
-    fn default() -> Self {
-        Images {
-            trusted_senders: Vec::new(),
-            show_remote: true,
-            trust_organization: true,
-        }
-    }
+    pub remote: RemotePictures,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -408,22 +407,20 @@ mod tests {
         );
         assert!(!config.notifications.enabled && config.notifications.do_not_disturb);
         assert!(config.mcp.enabled);
-        assert!(
-            config.images.trust_organization && config.images.show_remote,
-            "pictures load unless the settings say otherwise"
+        assert_eq!(
+            config.images.remote,
+            RemotePictures::Organization,
+            "safe by default: only colleagues' pictures load without asking"
         );
-        assert!(
-            !Config::parse("[images]\nshow_remote = false")
-                .unwrap()
-                .images
-                .show_remote
-        );
-        assert!(
-            !Config::parse("[images]\ntrust_organization = false")
-                .unwrap()
-                .images
-                .trust_organization
-        );
+        for (written, policy) in [
+            ("always", RemotePictures::Always),
+            ("organization", RemotePictures::Organization),
+            ("ask", RemotePictures::Ask),
+        ] {
+            let config = Config::parse(&format!("[images]\nremote = \"{written}\"")).unwrap();
+            assert_eq!(config.images.remote, policy);
+        }
+        assert!(Config::parse("[images]\nremote = \"sometimes\"").is_err());
         assert_eq!(config.keys["archive"], "y");
         assert_eq!(config.body_retention_cutoff(1_000_000), None);
     }

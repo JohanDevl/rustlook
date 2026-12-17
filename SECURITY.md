@@ -32,19 +32,18 @@ mode `0700`. The cache is not encrypted by Rustlook: use full-disk encryption.
 and only through the page you signed in to. There is one exception, which you trigger
 yourself: the remote pictures of a message.
 
-**Remote pictures load, as in Outlook, except in the junk folder.** Loading a picture tells
-its server that you opened the mail and gives it your IP address: newsletters use that to
-track their readers. Outlook loads them all the same, and so does Rustlook by default, so
-that signatures and newsletters look as their senders made them. Rustlook fetches those
-pictures itself, outside the signed-in page: no cookie, no credential and no referrer goes
-with the request, only `GET` over `http` or `https` is made, and addresses of your computer
-or of your local network are refused. Mail in the junk folder never loads its pictures
-unless you ask ("Show pictures").
+**Pictures from the web load only from colleagues, by default.** Loading a picture tells its
+server that you opened the mail and gives it your IP address: newsletters use that to track
+their readers. By default, only mail from colleagues (a sender the server reports as a
+mailbox of your own organization's directory) loads its pictures without asking; other mail
+shows none until you ask ("Show pictures", `i`) or trust its sender (`Shift+I`). Settings
+(`Cmd+,` or `Ctrl+,`, or `[images] remote` in `config.toml`) offer "always", as Outlook
+does, and "ask each time". Mail in the junk folder never loads its pictures by itself, and
+pictures sent inside the mail always show: they reveal nothing.
 
-`[images] show_remote = false` in `config.toml` blocks them instead: a message then shows
-none until you ask or trust its sender (`Shift+I`), except mail from colleagues (a sender
-the server reports as a mailbox of your own organization's directory), which
-`[images] trust_organization = false` blocks too.
+Rustlook fetches those pictures itself, outside the signed-in page: no cookie, no credential
+and no referrer goes with the request, only `GET` over `http` or `https` is made, and
+addresses of your computer or of your local network are refused.
 
 **A message is shown in a locked-down web view (macOS, Windows).** To look as its sender
 made it, a message is drawn by the web view of the OS. Before that, everything that runs,

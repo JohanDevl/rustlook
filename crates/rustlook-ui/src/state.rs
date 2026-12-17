@@ -13,7 +13,7 @@ use std::time::Duration;
 use gpui_kit::{AppContext as _, Context, EventEmitter, Image, ImageFormat, Task};
 use rustlook_core::attachments::data_url;
 use rustlook_core::compose::{Draft, Original, QuoteLabels};
-use rustlook_core::config::Config;
+use rustlook_core::config::{self, Config, RemotePictures};
 use rustlook_core::engine::{EngineError, EngineResult, MailEngine};
 use rustlook_core::html::{Document, ImageSource, PageOptions, web_page};
 use rustlook_core::source::{Session, SourceError, WriteKind};
@@ -384,11 +384,7 @@ impl AppState {
     pub fn toggle_conversations(&mut self, cx: &mut Context<Self>) {
         self.by_conversation = !self.by_conversation;
         self.config.general.conversations = self.by_conversation;
-        if let Some(path) = &self.config_path
-            && let Err(error) = self.config.save(path)
-        {
-            tracing::warn!(%error, "the settings could not be saved");
-        }
+        self.save_config();
         // The line of the open message may be gone: its conversation takes its place.
         if let Some(opened) = self.opened.as_ref().map(|opened| opened.message.id) {
             self.selected = self.head_of(opened).or(Some(opened));
@@ -1094,13 +1090,47 @@ impl AppState {
                 .folders
                 .iter()
                 .any(|folder| folder.id == message.folder_id && folder.kind == FolderKind::Junk);
-            self.images_allowed.contains(&message.id)
-                // As in Outlook: every message shows its pictures, unless it is junk.
-                || (self.config.images.show_remote && !in_junk)
+            let by_policy = !in_junk
+                && match self.config.images.remote {
+                    RemotePictures::Always => true,
+                    RemotePictures::Organization => message.sender_internal,
+                    RemotePictures::Ask => false,
+                };
+            by_policy
+                || self.images_allowed.contains(&message.id)
                 || self.config.is_trusted_sender(&message.sender.address)
-                // A colleague's signature shows its pictures, as in Outlook.
-                || (self.config.images.trust_organization && message.sender_internal && !in_junk)
         })
+    }
+
+    /// Writes the settings to their file, when the app has one.
+    fn save_config(&self) {
+        if let Some(path) = &self.config_path
+            && let Err(error) = self.config.save(path)
+        {
+            // The change holds until the app closes all the same.
+            tracing::warn!(%error, "the settings could not be saved");
+        }
+    }
+
+    /// Which messages load their pictures from the web without asking. The open message is
+    /// drawn again at once.
+    pub fn set_remote_pictures(&mut self, policy: RemotePictures, cx: &mut Context<Self>) {
+        if self.config.images.remote == policy {
+            return;
+        }
+        self.config.images.remote = policy;
+        self.save_config();
+        self.redraw_body(cx);
+        cx.notify();
+    }
+
+    /// The theme the settings ask for. The window applies it.
+    pub fn set_theme(&mut self, theme: config::Theme, cx: &mut Context<Self>) {
+        if self.config.general.theme != theme {
+            self.config.general.theme = theme;
+            self.save_config();
+            cx.notify();
+        }
     }
 
     /// Draws the open message again from what is known now: its pictures, the words searched
@@ -1272,12 +1302,8 @@ impl AppState {
         else {
             return;
         };
-        if self.config.trust_sender(&address)
-            && let Some(path) = &self.config_path
-            && let Err(error) = self.config.save(path)
-        {
-            // The sender is trusted until the app closes all the same.
-            tracing::warn!(%error, "the settings could not be saved");
+        if self.config.trust_sender(&address) {
+            self.save_config();
         }
         self.show_images(cx);
     }

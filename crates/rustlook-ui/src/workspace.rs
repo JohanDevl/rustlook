@@ -19,8 +19,8 @@ use gpui_kit::component::status_bar::StatusBar;
 use gpui_kit::component::text::TextView;
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{
-    ActiveTheme as _, Icon, IndexPath, Sizable as _, Theme, ThemeMode, WindowExt as _,
-    button::Button, button::ButtonVariants as _, h_flex, v_flex,
+    ActiveTheme as _, Icon, IndexPath, Sizable as _, Theme, WindowExt as _, button::Button,
+    button::ButtonVariants as _, h_flex, v_flex,
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
@@ -843,14 +843,17 @@ impl Workspace {
             "focus_reader" => window.focus(&self.reader_focus, cx),
             "open_in_outlook" => cx.open_url(rustlook_core::bridge::OWA_START_URL),
             "toggle_theme" => {
-                let mode = if cx.theme().is_dark() {
-                    ThemeMode::Light
+                let theme = if cx.theme().is_dark() {
+                    rustlook_core::config::Theme::Light
                 } else {
-                    ThemeMode::Dark
+                    rustlook_core::config::Theme::Dark
                 };
-                Theme::change(mode, Some(window), cx);
+                self.state
+                    .update(cx, |state, cx| state.set_theme(theme, cx));
+                crate::settings::apply_theme(theme, window, cx);
                 self.tell_appearance(cx);
             }
+            "settings" => crate::settings::open(self, window, cx),
             "quit" => cx.quit(),
             "compose" | "reply" | "reply_all" | "forward" => self.write(command, window, cx),
             "send" | "attach" | "remove_attachment" | "discard_draft" => {
@@ -907,7 +910,7 @@ impl Workspace {
     }
 
     /// Tells the state whether the window is dark, for the pages of the web view.
-    fn tell_appearance(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn tell_appearance(&mut self, cx: &mut Context<Self>) {
         if self.mail_view.is_some() {
             let dark = cx.theme().is_dark();
             self.state
@@ -1182,17 +1185,34 @@ impl Workspace {
                                 ),
                         ),
                     )
-                    .child(h_flex().flex_none().w(px(150.)).justify_end().when_some(
-                        owner,
-                        |slot, owner| {
-                            slot.child(
-                                Avatar::new()
-                                    .name(owner)
-                                    .when_some(owner_photo, |avatar, photo| avatar.src(photo))
-                                    .xsmall(),
+                    .child(
+                        h_flex()
+                            .flex_none()
+                            .w(px(150.))
+                            .gap_2()
+                            .justify_end()
+                            .child(
+                                Button::new("open-settings")
+                                    .ghost()
+                                    .xsmall()
+                                    .icon(
+                                        Icon::new(gpui_kit::assets::IconName::Settings)
+                                            .text_color(on_bar),
+                                    )
+                                    .tooltip(t(Text::Settings))
+                                    .on_click(cx.listener(|this, _, window, cx| {
+                                        this.perform("settings", window, cx);
+                                    })),
                             )
-                        },
-                    )),
+                            .when_some(owner, |slot, owner| {
+                                slot.child(
+                                    Avatar::new()
+                                        .name(owner)
+                                        .when_some(owner_photo, |avatar, photo| avatar.src(photo))
+                                        .xsmall(),
+                                )
+                            }),
+                    ),
             )
     }
 
@@ -2047,6 +2067,7 @@ impl Render for Workspace {
             OpenAttachment => "open_attachment",
             OpenInOutlook => "open_in_outlook",
             ToggleTheme => "toggle_theme",
+            OpenSettings => "settings",
             Quit => "quit",
         );
         let tree = root

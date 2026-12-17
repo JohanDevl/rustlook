@@ -29,6 +29,7 @@ pub mod logo;
 pub mod mail_view;
 pub mod palette;
 pub mod pictures;
+pub mod settings;
 pub mod state;
 pub mod theme;
 pub mod workspace;

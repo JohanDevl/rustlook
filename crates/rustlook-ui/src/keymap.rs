@@ -41,6 +41,7 @@ actions!(
         FocusReader,
         ShowImages,
         TrustSender,
+        OpenSettings,
         OpenAttachment,
         ToggleConversations,
         OlderInConversation,
@@ -202,6 +203,13 @@ pub const COMMANDS: &[Command] = &[
     ),
     command!("open_in_outlook", OpenInOutlook, OpenInOutlook, ["o"]),
     command!("toggle_theme", ToggleTheme, ToggleTheme, []),
+    command!(
+        "settings",
+        Settings,
+        OpenSettings,
+        ["secondary-,"],
+        everywhere
+    ),
     command!("quit", Quit, Quit, ["secondary-q"], everywhere),
 ];
 

@@ -77,7 +77,8 @@ Everything is reachable from the keyboard. `Ctrl` is `Cmd` on macOS.
 | `g i`, `g s`, `g d` | Go to Inbox, Sent Items, Drafts |
 | `Ctrl+K` | Command palette: every command and every folder |
 | `Ctrl+1` / `2` / `3` | Focus the folders, the list, the reading pane |
-| `i` / `Shift+I` | Show the remote pictures of the open message (shown by default, except in junk; see `[images] show_remote`) / always for this sender |
+| `i` / `Shift+I` | Show the remote pictures of the open message / always for this sender (by default only colleagues' load by themselves; see Settings) |
+| `Cmd+,` / `Ctrl+,` | Settings: pictures from the web, theme, conversations |
 | `p` | Open an attachment with the app your OS has for it; programs and scripts are only shown in their folder |
 | `o` | Open Outlook on the web in your browser |
 | `Ctrl+R` | Check for new mail now |

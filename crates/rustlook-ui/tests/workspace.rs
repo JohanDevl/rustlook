@@ -14,6 +14,7 @@ use gpui_kit::test::TestWindowExt;
 use gpui_kit::{AppContext as _, Entity, TestAppContext, Window, WindowHandle, px, size};
 use rustlook_core::compose::Draft;
 use rustlook_core::config::Config;
+use rustlook_core::config::RemotePictures;
 use rustlook_core::demo::DemoSource;
 use rustlook_core::engine::{MailEngine, SyncOptions};
 use rustlook_core::source::{BodyContent, Writes};
@@ -427,16 +428,33 @@ fn v_moves_the_selected_message_to_the_folder_picked(cx: &mut TestAppContext) {
     assert_eq!(app.selected(cx).as_deref(), Some("demo-03"));
 }
 
-/// Settings where remote pictures wait to be asked for, as before Rustlook showed them all.
+/// Settings where remote pictures wait to be asked for.
 fn asking_for_pictures() -> Config {
+    pictures(RemotePictures::Ask)
+}
+
+fn pictures(policy: RemotePictures) -> Config {
     let mut config = Config::default();
-    config.images.show_remote = false;
+    config.images.remote = policy;
     config
 }
 
 #[gpui_kit::test]
-fn every_message_shows_its_pictures_as_in_outlook_except_junk(cx: &mut TestAppContext) {
+fn by_default_only_colleagues_show_their_pictures_without_asking(cx: &mut TestAppContext) {
     let app = App::start(cx);
+    // A newsletter, from outside.
+    app.press(cx, &["j", "j", "j"]);
+    assert_eq!(app.selected(cx).as_deref(), Some("demo-03"));
+    let blocked = app.read(cx, |state| match &state.opened.as_ref().unwrap().body {
+        Body::Ready { blocked_images, .. } => *blocked_images,
+        other => panic!("the body is {other:?}"),
+    });
+    assert_eq!(blocked, 1, "safe by default");
+}
+
+#[gpui_kit::test]
+fn always_shows_every_message_s_pictures_as_outlook_does_except_junk(cx: &mut TestAppContext) {
+    let app = App::start_with(cx, pictures(RemotePictures::Always));
     app.press(cx, &["j", "j", "j"]);
     assert_eq!(app.selected(cx).as_deref(), Some("demo-03"));
     let shown = |state: &AppState| match &state.opened.as_ref().unwrap().body {
@@ -590,10 +608,13 @@ fn colleague_signature(app: &App) {
 fn a_colleague_s_signature_shows_its_pictures_unless_the_settings_say_otherwise(
     cx: &mut TestAppContext,
 ) {
-    for trust_organization in [true, false] {
-        let mut config = asking_for_pictures();
-        config.images.trust_organization = trust_organization;
-        let app = App::start_with(cx, config);
+    for (policy, shown) in [
+        (RemotePictures::Organization, true),
+        (RemotePictures::Always, true),
+        (RemotePictures::Ask, false),
+    ] {
+        let trust_organization = shown;
+        let app = App::start_with(cx, pictures(policy));
         colleague_signature(&app);
         app.press(cx, &["secondary-r"]);
         cx.run_until_parked();
@@ -614,6 +635,47 @@ fn a_colleague_s_signature_shows_its_pictures_unless_the_settings_say_otherwise(
         );
         assert_eq!(blocked, usize::from(!trust_organization));
     }
+}
+
+#[gpui_kit::test]
+fn the_settings_change_the_pictures_at_once_and_are_saved(cx: &mut TestAppContext) {
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("config.toml");
+    let mailbox = Mailbox {
+        config_path: Some(path.clone()),
+        ..Mailbox::default()
+    };
+    let app = App::start_on(cx, Config::default(), mailbox);
+
+    // The settings open from the keyboard, over the window.
+    app.press(cx, &["secondary-,"]);
+    let mut open = false;
+    app.in_window(cx, |window, cx| {
+        use gpui_kit::component::WindowExt as _;
+        open = window.has_active_dialog(cx);
+    });
+    assert!(open, "the settings are open");
+    app.press(cx, &["escape"]);
+
+    app.press(cx, &["j", "j", "j"]);
+    let blocked = |state: &AppState| match &state.opened.as_ref().unwrap().body {
+        Body::Ready { blocked_images, .. } => *blocked_images,
+        other => panic!("the body is {other:?}"),
+    };
+    assert_eq!(app.read(cx, blocked), 1);
+    app.state.update(cx, |state, cx| {
+        state.set_remote_pictures(RemotePictures::Always, cx)
+    });
+    cx.run_until_parked();
+    assert_eq!(
+        app.read(cx, blocked),
+        0,
+        "the open message shows them at once"
+    );
+    assert_eq!(
+        Config::load(&path).unwrap().images.remote,
+        RemotePictures::Always
+    );
 }
 
 #[gpui_kit::test]
