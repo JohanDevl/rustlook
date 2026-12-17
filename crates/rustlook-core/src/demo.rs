@@ -51,6 +51,19 @@ struct State {
 
 impl State {
     /// What every call starts with: the log, then the failures the test asked for.
+    /// Records a change asked of the "server": it fails like a read, and is refused when a
+    /// refusal is staged.
+    fn enter_change(&mut self, call: String) -> SourceResult<()> {
+        self.enter(call)?;
+        match self.refusal.take() {
+            Some(reason) => Err(SourceError::Refused(reason)),
+            None => Ok(()),
+        }
+    }
+
+    /// Records a read: it fails when the "server" is away or the session expired. A staged
+    /// refusal is left for the next change: reads also run on their own in the background
+    /// (bodies read ahead, photos), and would otherwise take it at random.
     fn enter(&mut self, call: String) -> SourceResult<()> {
         self.calls.push(call);
         if self.signed_out {
@@ -59,10 +72,7 @@ impl State {
         if self.offline {
             return Err(SourceError::Unavailable("offline".into()));
         }
-        match self.refusal.take() {
-            Some(reason) => Err(SourceError::Refused(reason)),
-            None => Ok(()),
-        }
+        Ok(())
     }
 
     fn touch(&mut self, index: usize) {
@@ -197,7 +207,7 @@ impl DemoSource {
         self.lock().signed_out = signed_out;
     }
 
-    /// The next call is refused by the "server" with `reason`.
+    /// The next change (not a read) is refused by the "server" with `reason`.
     pub fn refuse_next(&self, reason: &str) {
         self.lock().refusal = Some(reason.to_owned());
     }
@@ -386,7 +396,7 @@ impl MailSource for DemoSource {
     ) -> BoxFuture<'a, SourceResult<()>> {
         Box::pin(async move {
             let mut state = self.lock();
-            state.enter(format!("set_read {} {read}", remote_ids.join(",")))?;
+            state.enter_change(format!("set_read {} {read}", remote_ids.join(",")))?;
             for remote_id in remote_ids {
                 if let Some(index) = state.position(remote_id) {
                     state.messages[index].header.is_read = read;
@@ -404,7 +414,7 @@ impl MailSource for DemoSource {
     ) -> BoxFuture<'a, SourceResult<()>> {
         Box::pin(async move {
             let mut state = self.lock();
-            state.enter(format!("set_flagged {} {flagged}", remote_ids.join(",")))?;
+            state.enter_change(format!("set_flagged {} {flagged}", remote_ids.join(",")))?;
             for remote_id in remote_ids {
                 if let Some(index) = state.position(remote_id) {
                     state.messages[index].header.is_flagged = flagged;
@@ -422,7 +432,7 @@ impl MailSource for DemoSource {
     ) -> BoxFuture<'a, SourceResult<Vec<Option<String>>>> {
         Box::pin(async move {
             let mut state = self.lock();
-            state.enter(format!(
+            state.enter_change(format!(
                 "move {} {to_folder_remote_id}",
                 remote_ids.join(",")
             ))?;
@@ -458,7 +468,7 @@ impl MailSource for DemoSource {
     fn delete_messages<'a>(&'a self, remote_ids: &'a [String]) -> BoxFuture<'a, SourceResult<()>> {
         Box::pin(async move {
             let mut state = self.lock();
-            state.enter(format!("delete {}", remote_ids.join(",")))?;
+            state.enter_change(format!("delete {}", remote_ids.join(",")))?;
             state
                 .messages
                 .retain(|message| !remote_ids.contains(&message.header.remote_id));
@@ -476,7 +486,7 @@ impl MailSource for DemoSource {
                 .remote_id
                 .as_deref()
                 .and_then(|remote_id| state.position(remote_id));
-            state.enter(format!(
+            state.enter_change(format!(
                 "save_draft {}",
                 message.remote_id.as_deref().unwrap_or("new")
             ))?;
@@ -546,7 +556,7 @@ impl MailSource for DemoSource {
         Box::pin(async move {
             let remote_id = message.remote_id.as_deref().unwrap_or_default();
             let mut state = self.lock();
-            state.enter(format!("send_draft {remote_id}"))?;
+            state.enter_change(format!("send_draft {remote_id}"))?;
             let index = state
                 .position(remote_id)
                 .filter(|index| state.messages[*index].header.is_draft)
@@ -1053,13 +1063,15 @@ mod tests {
         assert_eq!(run(source.mailbox()), Err(SourceError::SignInRequired));
         source.set_signed_out(false);
         source.refuse_next("quota");
+        assert!(run(source.folders()).is_ok(), "a read leaves the refusal");
+        let ids = vec!["demo-01".to_owned()];
         assert_eq!(
-            run(source.folders()).unwrap_err(),
+            run(source.set_read(&ids, true)).unwrap_err(),
             SourceError::Refused("quota".into())
         );
         assert!(
-            run(source.folders()).is_ok(),
-            "only the next call is refused"
+            run(source.set_read(&ids, true)).is_ok(),
+            "only the next change is refused"
         );
     }
 

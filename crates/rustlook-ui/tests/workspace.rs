@@ -493,6 +493,8 @@ fn shift_i_trusts_the_sender_for_good(cx: &mut TestAppContext) {
 fn a_refused_action_comes_back_and_is_reported(cx: &mut TestAppContext) {
     let app = App::start(cx);
     app.press(cx, &["j"]);
+    // The refusal is for the archive: what opening the message reads ahead goes first.
+    cx.run_until_parked();
     app.source.refuse_next("the archive is full");
     app.press(cx, &["e"]);
     assert_eq!(app.source.server_message("demo-01").unwrap().0, "inbox");
