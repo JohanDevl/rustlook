@@ -271,6 +271,10 @@ travail locales, non versionnées.
     réseau (politique de sécurité du contenu), images seulement en `data:` construits par
     Rustlook, liens vers le navigateur. Rendu natif gardé pour Linux, les tests et
     `[general] mail_view = "native"`.
+32. **Photos des gens** : `GetPersonaPhoto` d'Outlook Web, lu en binaire par le script de
+    la page (version 4, option `binary`, 2 Mo au plus). Gardées dans le cache (table
+    `photos`, migration 4), absences comprises, une semaine avant de redemander. Les
+    initiales restent pour qui n'a pas de photo.
 
 ## Problèmes ouverts
 

@@ -1100,3 +1100,37 @@ fn people_without_address_are_left_out() {
         .unwrap();
     assert_eq!(people(&mailbox, ""), ["ada@example.com"]);
 }
+
+#[test]
+fn a_photo_and_the_lack_of_one_are_remembered_by_address() {
+    let mailbox = mailbox();
+    let store = &mailbox.store;
+    assert_eq!(
+        store.photo(mailbox.account, "ada@example.com").unwrap(),
+        None
+    );
+    store
+        .set_photo(mailbox.account, "Ada@Example.com ", Some(&[1, 2, 3]), 100)
+        .unwrap();
+    store
+        .set_photo(mailbox.account, "alan@example.com", None, 100)
+        .unwrap();
+    let ada = store
+        .photo(mailbox.account, "ada@example.com")
+        .unwrap()
+        .unwrap();
+    assert_eq!((ada.data, ada.fetched_at), (Some(vec![1, 2, 3]), 100));
+    let alan = store
+        .photo(mailbox.account, "ALAN@example.com")
+        .unwrap()
+        .unwrap();
+    assert_eq!(alan.data, None, "known to have none");
+    store
+        .set_photo(mailbox.account, "alan@example.com", Some(&[9]), 200)
+        .unwrap();
+    let alan = store
+        .photo(mailbox.account, "alan@example.com")
+        .unwrap()
+        .unwrap();
+    assert_eq!((alan.data, alan.fetched_at), (Some(vec![9]), 200));
+}

@@ -12,6 +12,7 @@ mod migrations;
 mod models;
 mod outbox;
 mod people;
+mod photos;
 mod search;
 mod store;
 
@@ -22,5 +23,6 @@ pub use models::{
     NewFolder, NewMessage, OutboxEntry, OutboxState, Recipient, UpsertStats,
 };
 pub use people::{fold, fold_char};
+pub use photos::CachedPhoto;
 pub use search::{Field, HIGHLIGHT_END, HIGHLIGHT_START, SearchHit, SearchQuery};
 pub use store::Store;

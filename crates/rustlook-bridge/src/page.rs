@@ -14,7 +14,7 @@ use crate::session::{PageLocation, classify_url};
 
 /// The script injected into the page. Its version is in its first line and in `VERSION`.
 pub const SCRIPT: &str = include_str!("script/rustlook.js");
-pub const SCRIPT_VERSION: u32 = 3;
+pub const SCRIPT_VERSION: u32 = 4;
 
 /// What the evaluate call gets beyond the fetch timeout, for the round trip.
 const EVALUATE_MARGIN: Duration = Duration::from_secs(5);
@@ -142,6 +142,7 @@ impl Page {
             "body": request.body,
             "timeoutMs": request.timeout.as_millis() as u64,
             "session": request.with_session,
+            "binary": request.binary,
         });
         let expression = format!("window.__rustlook.call({argument})");
         self.channel
@@ -178,6 +179,7 @@ fn answer_to_response(answer: PageAnswer, timeout: Duration) -> Result<Response,
             Some("foreign-origin") => Err(BridgeError::protocol(
                 "refused to send the session to another origin",
             )),
+            Some("too-large") => Err(BridgeError::protocol("the answer is too large")),
             reason => Err(BridgeError::Network(crate::redact::redact(
                 reason.unwrap_or("the request did not go out"),
             ))),
@@ -363,7 +365,7 @@ mod tests {
             match counter.fetch_add(1, std::sync::atomic::Ordering::SeqCst) {
                 0 => Ok(json!({"result": {}, "exceptionDetails": {"text": "Uncaught", "exception": {"description": "TypeError: Cannot read properties of undefined (reading 'call')\n    at window.__rustlook.call"}}})),
                 1 => {
-                    assert!(expression.contains("const VERSION = 3;"), "the script is injected");
+                    assert!(expression.contains("const VERSION = 4;"), "the script is injected");
                     Ok(json!({"result": {}}))
                 }
                 _ => Ok(json!({"result": {"value": {"status": 204, "headers": {}, "json": null}}})),

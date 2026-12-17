@@ -650,11 +650,37 @@ impl MailSource for DemoSource {
                 .collect())
         })
     }
+
+    fn photo<'a>(&'a self, address: &'a str) -> BoxFuture<'a, SourceResult<Option<Vec<u8>>>> {
+        Box::pin(async move {
+            self.lock().enter(format!("photo {address}"))?;
+            Ok(DEMO_PHOTOS
+                .iter()
+                .find(|(name, _)| person(name).address.eq_ignore_ascii_case(address))
+                .map(|(_, photo)| photo.to_vec()))
+        })
+    }
 }
 
 // ---------------------------------------------------------------------------------------
 // Invented mail for `--demo`
 // ---------------------------------------------------------------------------------------
+
+/// Drawn portraits for some of the demo people; the others show their initials.
+const DEMO_PHOTOS: [(&str, &[u8]); 3] = [
+    (
+        "Grace Hopper",
+        include_bytes!("../assets/demo/grace-hopper.png"),
+    ),
+    (
+        "Alan Turing",
+        include_bytes!("../assets/demo/alan-turing.png"),
+    ),
+    (
+        "Ada Lovelace",
+        include_bytes!("../assets/demo/ada-lovelace.png"),
+    ),
+];
 
 fn person(name: &str) -> Recipient {
     let address = format!("{}@example.com", name.to_lowercase().replace(' ', "."));

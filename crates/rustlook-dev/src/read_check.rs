@@ -368,6 +368,51 @@ async fn checks(bridge: Arc<LiveBridge>, messages: usize) -> anyhow::Result<usiz
         format!("{} folders and {cached} messages cached", folders.len())
     });
     failures += usize::from(synced.is_err());
+
+    // Photos, as the list asks for them: the senders of the inbox. Only counts are told.
+    if let Ok((account, _)) = &synced {
+        let inbox = store
+            .folders(*account)
+            .unwrap_or_default()
+            .into_iter()
+            .find(|folder| folder.kind == FolderKind::Inbox);
+        let mut senders: Vec<String> = inbox
+            .and_then(|inbox| store.messages_in_folder(inbox.id, 200, 0).ok())
+            .unwrap_or_default()
+            .into_iter()
+            .map(|message| message.sender.address.to_lowercase())
+            .filter(|address| address.contains('@'))
+            .collect();
+        senders.sort();
+        senders.dedup();
+        senders.truncate(12);
+        let mut photos = Vec::new();
+        let mut failed = None;
+        for address in &senders {
+            match engine.photo(*account, address).await {
+                Ok(photo) => photos.push(photo),
+                Err(error) => {
+                    failed = Some(error);
+                    break;
+                }
+            }
+        }
+        let outcome = match failed {
+            Some(error) => Err(error),
+            None => Ok(photos),
+        };
+        report("photos", &outcome, |photos| {
+            let found: Vec<&Vec<u8>> = photos.iter().flatten().collect();
+            let largest = found.iter().map(|photo| photo.len()).max().unwrap_or(0);
+            format!(
+                "{} people asked, {} with a photo, the largest {}",
+                photos.len(),
+                found.len(),
+                roughly(largest)
+            )
+        });
+        failures += usize::from(outcome.is_err());
+    }
     Ok(failures)
 }
 

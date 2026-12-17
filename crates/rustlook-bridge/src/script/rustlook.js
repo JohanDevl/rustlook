@@ -1,7 +1,8 @@
-// The script Rustlook injects into the Outlook Web page. Version 3.
+// The script Rustlook injects into the Outlook Web page. Version 4.
 //
 // It adds `__rustlook.call(request)`, which runs a `fetch` from inside the page and returns
-// `{status, headers, json}`.
+// `{status, headers, json}`. For a request marked `binary: true` (a picture), a successful
+// answer comes back as `json: {type, base64}`, up to MAX_BINARY bytes.
 //
 // Outlook Web authenticates its calls with headers it builds itself. For a request marked
 // `session: true`, the script puts the same headers on Rustlook's call. To know them, it
@@ -14,7 +15,7 @@
 // fields of an answer whose name says they are a credential (some answers of Outlook Web
 // carry download tokens) are blanked before the answer leaves the page.
 (() => {
-  const VERSION = 3;
+  const VERSION = 4;
   if (window.__rustlook && window.__rustlook.version === VERSION) return;
 
   const USEFUL_HEADERS = ['content-type', 'retry-after', 'x-owa-error', 'x-calculatedbetarget'];
@@ -46,6 +47,17 @@
     }
   };
   const MAX_TEXT = 4000;
+  const MAX_BINARY = 2 * 1024 * 1024;
+
+  // Bytes as base64, in slices: one call to fromCharCode per slice keeps the stack small.
+  const toBase64 = (buffer) => {
+    const bytes = new Uint8Array(buffer);
+    let text = '';
+    for (let start = 0; start < bytes.length; start += 0x8000) {
+      text += String.fromCharCode.apply(null, bytes.subarray(start, start + 0x8000));
+    }
+    return btoa(text);
+  };
 
   // Installed before the page's own scripts when the document was still loading.
   const early = document.readyState === 'loading';
@@ -70,7 +82,7 @@
     return nativeFetch.apply(this, arguments);
   };
 
-  const call = async ({method, url, headers, body, timeoutMs, session: withSession}) => {
+  const call = async ({method, url, headers, body, timeoutMs, session: withSession, binary}) => {
     const target = new URL(url, location.origin);
     let sent = headers || {};
     if (withSession) {
@@ -89,17 +101,23 @@
         credentials: 'include',
         signal: controller.signal,
       });
+      const picked = {};
+      for (const name of USEFUL_HEADERS) {
+        const value = response.headers.get(name);
+        if (value !== null) picked[name] = value;
+      }
+      if (binary && response.ok) {
+        const buffer = await response.arrayBuffer();
+        if (buffer.byteLength > MAX_BINARY) return {status: 0, headers: {}, json: null, error: 'too-large'};
+        const type = response.headers.get('content-type') || '';
+        return {status: response.status, headers: picked, json: {type, base64: toBase64(buffer)}};
+      }
       const text = await response.text();
       let json = null;
       let parsed = false;
       try {
         if (text) { json = JSON.parse(text); parsed = true; scrub(json, 0); }
       } catch (error) {}
-      const picked = {};
-      for (const name of USEFUL_HEADERS) {
-        const value = response.headers.get(name);
-        if (value !== null) picked[name] = value;
-      }
       const answer = {status: response.status, headers: picked, json};
       if (!parsed && text) answer.text = text.slice(0, MAX_TEXT);
       return answer;

@@ -21,6 +21,7 @@ pub mod ews;
 pub mod folders;
 pub mod items;
 pub mod people;
+pub mod photos;
 pub mod search;
 pub mod write;
 

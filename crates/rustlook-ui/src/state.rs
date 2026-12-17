@@ -4,13 +4,13 @@
 //! the UI never waits for the network, and asks the [`MailEngine`] for the rest in the
 //! background.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::future::Future;
 use std::path::PathBuf;
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
-use gpui_kit::{AppContext as _, Context, EventEmitter, Task};
+use gpui_kit::{AppContext as _, Context, EventEmitter, Image, ImageFormat, Task};
 use rustlook_core::attachments::data_url;
 use rustlook_core::compose::{Draft, Original, QuoteLabels};
 use rustlook_core::config::Config;
@@ -125,6 +125,42 @@ pub enum StateEvent {
     SelectionChanged,
 }
 
+/// How many people of the list have their photo asked for, from the top: the others are
+/// far down and are asked for when the list brings them up.
+const PHOTOS_PER_LIST: usize = 120;
+
+/// The person whose face stands for a message: who wrote it, or in the sent items and the
+/// drafts, whom it goes to.
+pub fn face_of(message: &Message, sent_folder: bool) -> Option<&str> {
+    let person = if sent_folder {
+        message.to.first()?
+    } else {
+        &message.sender
+    };
+    Some(person.address.as_str()).filter(|address| address.contains('@'))
+}
+
+/// A picture from its bytes, for GPUI.
+fn photo_image(bytes: Vec<u8>) -> Option<Arc<Image>> {
+    let format = if bytes.starts_with(b"\x89PNG") {
+        ImageFormat::Png
+    } else if bytes.starts_with(&[0xFF, 0xD8, 0xFF]) {
+        ImageFormat::Jpeg
+    } else if bytes.starts_with(b"GIF8") {
+        ImageFormat::Gif
+    } else if bytes.starts_with(b"RIFF") {
+        ImageFormat::Webp
+    } else {
+        return None;
+    };
+    Some(Arc::new(Image::from_bytes(format, bytes)))
+}
+
+/// The key of a person in [`AppState::photo`].
+fn photo_key(address: &str) -> String {
+    address.trim().to_lowercase()
+}
+
 pub struct AppState {
     engine: MailEngine,
     engine_runtime: EngineRuntime,
@@ -163,6 +199,11 @@ pub struct AppState {
     pictures_task: Option<Task<()>>,
     /// `Some(dark)` when the window draws messages in a web view.
     web_view: Option<bool>,
+    /// The photos of people, by lower-case address; `None` for someone who has none.
+    photos: HashMap<String, Option<Arc<Image>>>,
+    /// The people whose photo is still to ask for, in the order they are shown.
+    photo_queue: VecDeque<String>,
+    photo_task: Option<Task<()>>,
 }
 
 impl EventEmitter<StateEvent> for AppState {}
@@ -222,6 +263,9 @@ impl AppState {
             inline_task: None,
             pictures_task: None,
             web_view: None,
+            photos: HashMap::new(),
+            photo_queue: VecDeque::new(),
+            photo_task: None,
         }
     }
 
@@ -470,6 +514,7 @@ impl AppState {
                 .head_of(selected)
                 .filter(|head| self.position(*head).is_some());
         }
+        self.want_photos(cx);
         cx.emit(StateEvent::ListChanged);
         cx.notify();
     }
@@ -477,6 +522,109 @@ impl AppState {
     fn reload(&mut self, cx: &mut Context<Self>) {
         self.reload_folders();
         self.reload_messages(cx);
+    }
+
+    /// The photo of the person at `address`, once it is known.
+    pub fn photo(&self, address: &str) -> Option<Arc<Image>> {
+        self.photos.get(&photo_key(address)).cloned().flatten()
+    }
+
+    /// Asks for the photos of the people the list and the open message show, top first.
+    fn want_photos(&mut self, cx: &mut Context<Self>) {
+        let sent_folder = self
+            .folder()
+            .is_some_and(|folder| matches!(folder.kind, FolderKind::Sent | FolderKind::Drafts));
+        let listed = self
+            .messages
+            .iter()
+            .map(|message| face_of(message, sent_folder));
+        let found = self
+            .search
+            .iter()
+            .flat_map(|search| search.hits.iter().map(|hit| face_of(&hit.message, false)));
+        let opened = self
+            .opened
+            .iter()
+            .map(|opened| face_of(&opened.message, false));
+        let owner = self
+            .account
+            .iter()
+            .map(|account| Some(account.address.as_str()));
+        let mut seen = HashSet::new();
+        let wanted: Vec<String> = opened
+            .chain(owner)
+            .chain(found)
+            .chain(listed)
+            .flatten()
+            .map(photo_key)
+            .filter(|key| !self.photos.contains_key(key) && seen.insert(key.clone()))
+            .take(PHOTOS_PER_LIST)
+            .collect();
+        if wanted.is_empty() {
+            return;
+        }
+        // The newest wish goes first: it is what is on screen now.
+        self.photo_queue = wanted.into();
+        if self.photo_task.is_none() {
+            self.fetch_photos(cx);
+        }
+    }
+
+    /// Asks for the photos of the queue one at a time, and shows each as it comes. Stops at
+    /// the first failure (offline, signed out): the next reload asks again.
+    fn fetch_photos(&mut self, cx: &mut Context<Self>) {
+        let Some(account_id) = self.account.as_ref().map(|account| account.id) else {
+            return;
+        };
+        let engine = self.engine.clone();
+        self.photo_task = Some(cx.spawn(async move |this, cx| {
+            loop {
+                let next = this.update(cx, |state, cx| {
+                    let address = state.photo_queue.pop_front()?;
+                    let engine = engine.clone();
+                    let asked = address.clone();
+                    Some((
+                        address,
+                        state
+                            .engine_task(cx, async move { engine.photo(account_id, &asked).await }),
+                    ))
+                });
+                let Ok(Some((address, work))) = next else {
+                    break;
+                };
+                let outcome = work.await;
+                let carry_on = this.update(cx, |state, cx| match outcome {
+                    Some(Ok(bytes)) => {
+                        let image = bytes.and_then(photo_image);
+                        let found = image.is_some();
+                        state.photos.insert(address, image);
+                        if found {
+                            cx.emit(StateEvent::ListChanged);
+                            cx.notify();
+                        }
+                        true
+                    }
+                    // Offline or signed out: the next reload asks again.
+                    Some(Err(EngineError::Source(
+                        SourceError::SignInRequired | SourceError::Unavailable(_),
+                    )))
+                    | None => {
+                        state.photo_queue.clear();
+                        false
+                    }
+                    // Refused for this person: not asked again until the app restarts.
+                    Some(Err(error)) => {
+                        tracing::debug!(%error, "a photo could not be fetched");
+                        state.photos.insert(address, None);
+                        true
+                    }
+                });
+                if !matches!(carry_on, Ok(true)) {
+                    break;
+                }
+            }
+            _ = this.update(cx, |state, _| state.photo_task = None);
+        }));
     }
 
     // -----------------------------------------------------------------------------------

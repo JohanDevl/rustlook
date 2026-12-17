@@ -631,7 +631,7 @@ fn a_read_only_mailbox_is_read_and_never_changed(cx: &mut TestAppContext) {
     for call in app.source.calls() {
         let name = call.split(' ').next().unwrap_or_default();
         assert!(
-            ["mailbox", "folders", "messages", "body"].contains(&name),
+            ["mailbox", "folders", "messages", "body", "photo"].contains(&name),
             "{call} is not a read"
         );
     }
@@ -1027,6 +1027,52 @@ fn the_words_searched_for_are_marked_in_the_open_message(cx: &mut TestAppContext
 }
 
 #[gpui_kit::test]
+fn people_show_their_photo_once_it_is_fetched_and_each_is_asked_for_once(cx: &mut TestAppContext) {
+    let app = App::start(cx);
+    assert!(app.read(cx, |state| {
+        state.photo("Grace.Hopper@example.com").is_some()
+    }));
+    assert!(app.read(cx, |state| state.photo("build.bot@example.com").is_none()));
+    let asked: Vec<String> = app
+        .source
+        .calls()
+        .into_iter()
+        .filter(|call| call.starts_with("photo "))
+        .collect();
+    assert!(
+        asked.contains(&"photo grace.hopper@example.com".to_owned()),
+        "{asked:?}"
+    );
+    let unique: std::collections::HashSet<&String> = asked.iter().collect();
+    assert_eq!(
+        unique.len(),
+        asked.len(),
+        "nobody is asked for twice: {asked:?}"
+    );
+
+    // Another sync does not ask again.
+    app.source.clear_calls();
+    app.press(cx, &["secondary-r"]);
+    cx.run_until_parked();
+    assert!(
+        app.source
+            .calls()
+            .iter()
+            .any(|call| call.starts_with("messages ")),
+        "it synced: {:?}",
+        app.source.calls()
+    );
+    assert!(
+        !app.source
+            .calls()
+            .iter()
+            .any(|call| call.starts_with("photo ")),
+        "{:?}",
+        app.source.calls()
+    );
+}
+
+#[gpui_kit::test]
 fn the_server_is_asked_by_itself_when_the_cache_finds_little(cx: &mut TestAppContext) {
     let app = App::start(cx);
     old_contract(&app);
@@ -1049,7 +1095,13 @@ fn the_server_is_asked_by_itself_when_the_cache_finds_little(cx: &mut TestAppCon
             .map(|search| search.server.clone())),
         Some(ServerSearch::Done(1))
     );
-    assert_eq!(app.source.calls(), ["search contrat"]);
+    let calls: Vec<String> = app
+        .source
+        .calls()
+        .into_iter()
+        .filter(|call| !call.starts_with("photo "))
+        .collect();
+    assert_eq!(calls, ["search contrat"]);
 
     // It opens like any message of the cache, with the word marked.
     app.press(cx, &["enter"]);

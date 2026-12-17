@@ -1493,3 +1493,63 @@ async fn a_body_cached_without_its_styling_is_fetched_again_when_possible() {
     world.engine.body(id).await.unwrap();
     assert_eq!(world.source.calls(), ["body demo-01"]);
 }
+
+// ---------------------------------------------------------------------------------------
+// Photos
+// ---------------------------------------------------------------------------------------
+
+#[tokio::test]
+async fn a_photo_and_its_absence_are_asked_for_once_and_kept_offline() {
+    let world = World::synced().await;
+    let grace = world
+        .engine
+        .photo(world.account, "grace.hopper@example.com")
+        .await
+        .unwrap()
+        .expect("Grace has a photo");
+    assert!(grace.starts_with(b"\x89PNG"));
+    assert_eq!(
+        world
+            .engine
+            .photo(world.account, "Build.Bot@example.com")
+            .await
+            .unwrap(),
+        None
+    );
+    assert_eq!(
+        world.source.calls(),
+        [
+            "photo grace.hopper@example.com",
+            "photo Build.Bot@example.com"
+        ]
+    );
+
+    // Asked again: the cache answers, even offline.
+    world.source.clear_calls();
+    world.source.set_offline(true);
+    assert_eq!(
+        world
+            .engine
+            .photo(world.account, "GRACE.HOPPER@example.com")
+            .await
+            .unwrap(),
+        Some(grace)
+    );
+    assert_eq!(
+        world
+            .engine
+            .photo(world.account, "build.bot@example.com")
+            .await
+            .unwrap(),
+        None
+    );
+    assert!(world.source.calls().is_empty());
+    assert!(
+        world
+            .engine
+            .photo(world.account, "ada.lovelace@example.com")
+            .await
+            .is_err(),
+        "never asked, and the server is away"
+    );
+}

@@ -4,7 +4,9 @@ use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::ops::Range;
 use std::rc::Rc;
+use std::sync::Arc;
 
+use gpui_kit::Image;
 use gpui_kit::base::Disableable as _;
 use gpui_kit::base::actions::Confirm;
 use gpui_kit::component::TitleBar;
@@ -41,7 +43,7 @@ use crate::i18n::{Text, language, t};
 use crate::keymap::{self, *};
 use crate::mail_view::{MailView, ScrollBy};
 use crate::palette::{self, Entry, Mode};
-use crate::state::{Activity, AppState, Body, Opened, ServerSearch, StateEvent};
+use crate::state::{Activity, AppState, Body, Opened, ServerSearch, StateEvent, face_of};
 
 const ROW_HEIGHT: f32 = 68.;
 
@@ -63,6 +65,8 @@ struct Row {
     draft: bool,
     /// How many messages the line stands for, when it stands for a conversation.
     count: usize,
+    /// The face of who the line is about, when they have a photo.
+    photo: Option<Arc<Image>>,
 }
 
 fn now_millis() -> i64 {
@@ -121,6 +125,7 @@ impl Row {
             subject: subject.into(),
             preview: preview.into(),
             date: dates::short(message.received_at, now, zone, language()).into(),
+            photo: None,
             // A conversation is unread as long as one of its messages is.
             unread: conversation.map_or(!message.is_read, |(_, unread)| unread),
             flagged: message.is_flagged,
@@ -181,6 +186,7 @@ impl MessageListDelegate {
         sent_folder: bool,
         found: Option<&Found<'_>>,
         conversations: &HashMap<i64, (usize, bool)>,
+        photos: &HashMap<i64, Arc<Image>>,
     ) {
         let now = now_millis();
         let zone = TimeZone::system();
@@ -188,7 +194,8 @@ impl MessageListDelegate {
         for message in messages {
             let group = dates::group(message.received_at, now, &zone);
             let conversation = conversations.get(&message.id).copied();
-            let row = Row::new(message, sent_folder, now, &zone, found, conversation);
+            let mut row = Row::new(message, sent_folder, now, &zone, found, conversation);
+            row.photo = photos.get(&message.id).cloned();
             match self.sections.last_mut() {
                 Some((last, rows)) if *last == group => rows.push(row),
                 _ => self.sections.push((group, vec![row])),
@@ -265,12 +272,12 @@ impl ListDelegate for MessageListDelegate {
                                 .when(row.unread, |edge| edge.bg(accent)),
                         )
                         .child(
-                            div()
-                                .flex_none()
-                                .pl_2()
-                                .pr_2()
-                                .pt_2()
-                                .child(Avatar::new().name(avatar_name.to_owned()).small()),
+                            div().flex_none().pl_2().pr_2().pt_2().child(
+                                Avatar::new()
+                                    .name(avatar_name.to_owned())
+                                    .when_some(row.photo.clone(), |avatar, photo| avatar.src(photo))
+                                    .small(),
+                            ),
                         )
                         .child(
                             v_flex()
@@ -561,6 +568,10 @@ impl Workspace {
             .iter()
             .filter_map(|message| Some((message.id, state.conversation_summary(message.id)?)))
             .collect();
+        let photos: HashMap<i64, Arc<Image>> = listed
+            .iter()
+            .filter_map(|message| Some((message.id, state.photo(face_of(message, sent_folder)?)?)))
+            .collect();
         let excerpts: Option<HashMap<i64, String>> = state.search.as_ref().map(|search| {
             search
                 .hits
@@ -589,6 +600,7 @@ impl Workspace {
                 sent_folder,
                 found.as_ref(),
                 &conversations,
+                &photos,
             );
             let index = selected.and_then(|id| list.delegate().index_of(id));
             list.set_selected_index(index, window, cx);
@@ -1123,6 +1135,10 @@ impl Workspace {
             .account
             .as_ref()
             .map(|account| account.display_name.clone());
+        let owner_photo = state
+            .account
+            .as_ref()
+            .and_then(|account| state.photo(&account.address));
         let on_bar = gpui_kit::white();
         TitleBar::new()
             .bg(cx.theme().title_bar)
@@ -1161,15 +1177,17 @@ impl Workspace {
                                 ),
                         ),
                     )
-                    .child(
-                        h_flex()
-                            .flex_none()
-                            .w(px(150.))
-                            .justify_end()
-                            .when_some(owner, |slot, owner| {
-                                slot.child(Avatar::new().name(owner).xsmall())
-                            }),
-                    ),
+                    .child(h_flex().flex_none().w(px(150.)).justify_end().when_some(
+                        owner,
+                        |slot, owner| {
+                            slot.child(
+                                Avatar::new()
+                                    .name(owner)
+                                    .when_some(owner_photo, |avatar, photo| avatar.src(photo))
+                                    .xsmall(),
+                            )
+                        },
+                    )),
             )
     }
 
@@ -1480,6 +1498,7 @@ impl Workspace {
                 }))
         };
         let sender_name = message.sender.label().to_owned();
+        let sender_photo = self.state.read(cx).photo(&message.sender.address);
         let files: Vec<_> = opened
             .attachments
             .iter()
@@ -1558,9 +1577,11 @@ impl Workspace {
                             .gap_3()
                             .p_4()
                             .child(
-                                div()
-                                    .flex_none()
-                                    .child(Avatar::new().name(sender_name.clone())),
+                                div().flex_none().child(
+                                    Avatar::new()
+                                        .name(sender_name.clone())
+                                        .when_some(sender_photo, |avatar, photo| avatar.src(photo)),
+                                ),
                             )
                             .child(
                                 v_flex()

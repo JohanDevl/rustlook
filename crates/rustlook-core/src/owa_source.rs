@@ -455,6 +455,10 @@ impl MailSource for OwaSource {
             Ok(people.into_iter().map(recipient).collect())
         })
     }
+
+    fn photo<'a>(&'a self, address: &'a str) -> BoxFuture<'a, SourceResult<Option<Vec<u8>>>> {
+        Box::pin(async move { Ok(owa::photos::photo(&*self.bridge, address).await?) })
+    }
 }
 
 /// The session of the real bridge: the browser engine and the Microsoft sign-in.

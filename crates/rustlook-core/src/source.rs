@@ -264,6 +264,13 @@ pub trait MailSource: Send + Sync {
         text: &'a str,
         limit: usize,
     ) -> BoxFuture<'a, SourceResult<Vec<Recipient>>>;
+
+    /// The photo of the person at `address` (JPEG, PNG, GIF or WebP bytes), `None` when they
+    /// have none.
+    fn photo<'a>(&'a self, address: &'a str) -> BoxFuture<'a, SourceResult<Option<Vec<u8>>>> {
+        let _ = address;
+        Box::pin(async { Ok(None) })
+    }
 }
 
 #[cfg(test)]

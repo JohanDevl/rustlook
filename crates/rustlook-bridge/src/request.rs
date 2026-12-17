@@ -60,6 +60,9 @@ pub struct Request {
     /// Whether the page adds the headers of its own session (authorization and the like).
     /// Only possible for a path on the page's own origin; the values never reach Rust.
     pub with_session: bool,
+    /// Whether the answer is bytes (a picture) rather than JSON. The page returns them as
+    /// `{type, base64}` in [`Response::body`].
+    pub binary: bool,
 }
 
 impl Request {
@@ -74,6 +77,7 @@ impl Request {
             idempotent,
             timeout: DEFAULT_TIMEOUT,
             with_session: false,
+            binary: false,
         }
     }
 
@@ -122,6 +126,12 @@ impl Request {
     /// Asks the page to authenticate the call like its own.
     pub fn with_session(mut self) -> Self {
         self.with_session = true;
+        self
+    }
+
+    /// Asks for the answer as bytes. See [`Request::binary`](Request#structfield.binary).
+    pub fn binary(mut self) -> Self {
+        self.binary = true;
         self
     }
 

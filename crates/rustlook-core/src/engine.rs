@@ -119,6 +119,9 @@ impl SyncReport {
 /// real mailbox: a few seconds.
 const SENT_DRAFT_LINGER: std::time::Duration = std::time::Duration::from_secs(180);
 
+/// How long a photo, or knowing that someone has none, is trusted before asking again.
+const PHOTO_FRESHNESS_SECONDS: i64 = 7 * 24 * 3600;
+
 pub(crate) fn now_millis() -> i64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -397,6 +400,27 @@ impl MailEngine {
         self.store
             .body(message_id)?
             .ok_or(EngineError::UnknownMessage(message_id))
+    }
+
+    /// The photo of the person at `address`, from the cache while it is fresh, otherwise
+    /// from the server. `None` when they have none. Offline, a stale photo is still given.
+    pub async fn photo(&self, account_id: i64, address: &str) -> EngineResult<Option<Vec<u8>>> {
+        let now = now_millis() / 1000;
+        let cached = self.store.photo(account_id, address)?;
+        if let Some(cached) = &cached
+            && now - cached.fetched_at < PHOTO_FRESHNESS_SECONDS
+        {
+            return Ok(cached.data.clone());
+        }
+        match (self.source.photo(address).await, cached) {
+            (Ok(data), _) => {
+                self.store
+                    .set_photo(account_id, address, data.as_deref(), now)?;
+                Ok(data)
+            }
+            (Err(_), Some(stale)) => Ok(stale.data),
+            (Err(error), None) => Err(error.into()),
+        }
     }
 
     /// Asks the server to search the whole mailbox and adds what it finds to the cache, each
