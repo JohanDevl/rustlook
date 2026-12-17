@@ -27,6 +27,12 @@ l'utilisateur ont été touchés ; ils sont aux éléments supprimés. Le premie
 révélé qu'un brouillon envoyé reste quelques secondes dans Brouillons (l'outil et le moteur
 en tiennent compte depuis).
 
+**Essai Linux préparé** : `scripts/linux-trial/run.sh` monte un bureau Linux dans Docker
+(Chromium, écran virtuel vu dans le navigateur par noVNC, sur la machine seulement) pour
+faire `read-check`, `write-check` et lancer l'application sur une vraie session depuis un
+Mac. L'image se construit ; le reste n'a pas encore tourné (essai Linux remis à plus tard
+par l'utilisateur).
+
 **Reste pour l'objectif** : les mêmes essais (`read-check`, `write-check`) sur une vraie
 machine Windows et une vraie machine Linux. La CI n'y valide que les moteurs sur une page
 locale et les tests.
