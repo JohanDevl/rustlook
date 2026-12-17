@@ -482,6 +482,62 @@ fn every_message_shows_its_pictures_as_in_outlook_except_junk(cx: &mut TestAppCo
 }
 
 #[gpui_kit::test]
+fn every_picture_of_a_signature_shows_however_deep_its_tables(cx: &mut TestAppContext) {
+    let app = App::start(cx);
+    app.source.add_message(
+        "inbox",
+        NewMessage {
+            remote_id: "signed".into(),
+            subject: "Signature".into(),
+            sender: rustlook_core::store::Recipient::new(
+                "Mary Jackson",
+                "mary.jackson@example.com",
+            ),
+            received_at: Some(NOW + 60_000),
+            ..NewMessage::default()
+        },
+        BodyContent::Html(
+            // The shape of a real signature: each picture in a link, in a span, in a
+            // paragraph, in a cell of a table four tables deep.
+            r#"<p>Bonjour,</p><table><tbody><tr><td><table><tbody><tr><td><table><tbody><tr><td>
+            <table><tbody><tr><td><p><span><a href="https://example.com"><img src="cid:logo@sig" width="150" height="100" style="display:block"></a></span></p></td></tr>
+            <tr><td><p><span><a href="https://example.com/in"><img src="cid:in@sig" width="20" height="20" style="display:block"></a></span>
+            <span><a href="https://example.com/tw"><img src="cid:tw@sig" width="20" height="20" style="display:block"></a></span></p></td></tr></tbody></table>
+            </td></tr></tbody></table></td></tr></tbody></table></td></tr></tbody></table>"#
+                .into(),
+        ),
+    );
+    let picture = include_bytes!("../../rustlook-core/assets/demo/ada-lovelace.png").to_vec();
+    let ids = ["logo@sig", "in@sig", "tw@sig"];
+    app.source.add_attachments(
+        "signed",
+        ids.iter()
+            .map(|id| rustlook_core::store::NewAttachment {
+                remote_id: format!("file-{id}"),
+                name: format!("{id}.png"),
+                mime_type: "image/png".into(),
+                size: picture.len() as i64,
+                is_inline: true,
+                content_id: Some((*id).to_owned()),
+            })
+            .collect(),
+    );
+    for id in ids {
+        app.source
+            .set_attachment_content(&format!("file-{id}"), picture.clone());
+    }
+    app.press(cx, &["secondary-r"]);
+    cx.run_until_parked();
+    app.press(cx, &["j"]);
+    cx.run_until_parked();
+    assert_eq!(app.selected(cx).as_deref(), Some("signed"));
+    let shown = app.read(cx, |state| {
+        state.opened.as_ref().unwrap().inline_images.len()
+    });
+    assert_eq!(shown, 3, "each picture of the signature is fetched");
+}
+
+#[gpui_kit::test]
 fn remote_pictures_stay_blocked_until_asked_for(cx: &mut TestAppContext) {
     let app = App::start_with(cx, asking_for_pictures());
     app.press(cx, &["j", "j", "j"]);

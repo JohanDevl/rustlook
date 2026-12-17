@@ -27,6 +27,8 @@ mod text;
 pub use display::ImageDecision;
 pub use highlight::find_matches;
 pub use model::{Block, Cell, Document, Image, ImageSource, Inline, Table, TextRun, TextStyle};
-pub use rich::{CONTENT_SECURITY_POLICY, PageOptions, WebPage, sanitize_rich, web_page};
+pub use rich::{
+    CONTENT_SECURITY_POLICY, PageOptions, WebPage, attachment_ids, sanitize_rich, web_page,
+};
 pub use sanitize::sanitize;
 pub use serialize::escape;

@@ -195,6 +195,27 @@ fn hostile() {
 }
 
 #[test]
+fn signature() {
+    let document = check("signature.html");
+    let dump = document.dump();
+    assert_eq!(
+        document.attachment_ids(),
+        [
+            "logo.png@sig",
+            "linkedin.png@sig",
+            "x.png@sig",
+            "youtube.png@sig"
+        ],
+        "every picture of the signature, even in text of no size: {dump}"
+    );
+    assert!(
+        !dump.contains("aperçu caché"),
+        "text of no size is still not shown: {dump}"
+    );
+    assert!(dump.contains("Grace Hopper"), "{dump}");
+}
+
+#[test]
 fn every_sample_has_its_expected_tree() {
     let mut samples = 0;
     for entry in std::fs::read_dir(fixtures()).unwrap() {

@@ -419,6 +419,33 @@ pub const CONTENT_SECURITY_POLICY: &str =
     "default-src 'none'; img-src data:; style-src 'unsafe-inline'; font-src data:";
 
 /// Builds the page the web view shows for a message sanitized by [`sanitize_rich`].
+/// The `cid:` ids of the pictures the message shows from its own attachments, in reading
+/// order and each once. Signatures nest tables deeply: every picture counts, wherever it is.
+pub fn attachment_ids(rich: &str) -> Vec<String> {
+    fn walk(node: &Handle, ids: &mut Vec<String>) {
+        if let NodeData::Element { name, attrs, .. } = &node.data
+            && &name.local[..] == "img"
+        {
+            for attr in attrs.borrow().iter() {
+                if &attr.name.local[..] == "src"
+                    && let Some(id) = attr.value.trim().strip_prefix("cid:")
+                    && !id.is_empty()
+                    && !ids.iter().any(|known| known == id)
+                {
+                    ids.push(id.to_owned());
+                }
+            }
+        }
+        for child in node.children.borrow().iter() {
+            walk(child, ids);
+        }
+    }
+    let dom = parse_document(RcDom::default(), ParseOpts::default()).one(rich);
+    let mut ids = Vec::new();
+    walk(&dom.document, &mut ids);
+    ids
+}
+
 pub fn web_page(rich: &str, options: &PageOptions<'_>) -> WebPage {
     let dom = parse_document(RcDom::default(), ParseOpts::default()).one(rich);
     let mut missing = Vec::new();
@@ -706,6 +733,18 @@ mod tests {
         assert!(
             page.html.contains(r#"class="plan""#),
             "attributes are left alone"
+        );
+    }
+
+    #[test]
+    fn every_picture_of_a_signature_is_found_however_deep_its_tables() {
+        let signature = r#"<table><tr><td><table><tr><td><img src="cid:logo@x"></td></tr>
+            <tr><td><a href="https://example.com"><img src="cid:in@x"></a><img src="cid:tw@x">
+            <img src="cid:logo@x"><img src="https://example.com/web.png"></td></tr></table>
+            </td></tr></table>"#;
+        assert_eq!(
+            attachment_ids(&sanitize_rich(signature)),
+            ["logo@x", "in@x", "tw@x"]
         );
     }
 

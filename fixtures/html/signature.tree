@@ -1,0 +1,19 @@
+paragraph
+  text "Bonjour Ada,"
+paragraph
+  text "Voici le compte rendu de la réunion."
+paragraph
+  text "Cordialement,"
+image attachment logo.png@sig alt="Example Group" 150x100 -> https://www.example.com
+paragraph
+  text "Grace Hopper" [bold]
+  break
+  text "Directrice technique"
+paragraph
+  text "www.example.com" -> https://www.example.com
+paragraph
+  image attachment linkedin.png@sig 20x20 -> https://www.linkedin.com/company/example
+paragraph
+  image attachment x.png@sig 20x20 -> https://x.com/example
+paragraph
+  image attachment youtube.png@sig 20x20 -> https://www.youtube.com/@example

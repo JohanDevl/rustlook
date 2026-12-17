@@ -35,6 +35,9 @@ impl Document {
 struct Context {
     style: TextStyle,
     link: Option<String>,
+    /// Inside text of no size (`font-size: 0`): its text is not shown, its pictures are.
+    /// Signatures set it around rows of icons to get rid of the spaces between them.
+    no_text: bool,
 }
 
 /// Collects blocks, and the inline content of the paragraph being built.
@@ -192,11 +195,18 @@ fn is_hidden(node: &Handle) -> bool {
         || style_property(node, "mso-hide").is_some_and(|value| value.starts_with("all"))
         || zero("max-height", 0.0)
         || zero("opacity", 0.0)
-        || zero("font-size", 1.0)
+}
+
+/// Whether the text of `node` has no size: hidden, unlike its pictures.
+fn has_no_text_size(node: &Handle) -> bool {
+    style_property(node, "font-size")
+        .and_then(|value| leading_number(&value))
+        .is_some_and(|number| number <= 1.0)
 }
 
 fn styled(node: &Handle, tag: &str, context: &Context) -> Context {
     let mut context = context.clone();
+    context.no_text |= has_no_text_size(node);
     let style = &mut context.style;
     match tag {
         "b" | "strong" => style.bold = true,
@@ -239,7 +249,9 @@ fn blocks_of(node: &Handle, context: &Context) -> Vec<Block> {
 fn walk(node: &Handle, context: &Context, sink: &mut Sink) {
     let tag = match &node.data {
         NodeData::Text { contents } => {
-            sink.push_text(&contents.borrow(), context);
+            if !context.no_text {
+                sink.push_text(&contents.borrow(), context);
+            }
             return;
         }
         NodeData::Element { name, .. } => &*name.local,
@@ -252,6 +264,16 @@ fn walk(node: &Handle, context: &Context, sink: &mut Sink) {
     if is_hidden(node) {
         return;
     }
+    let quiet;
+    let context = if has_no_text_size(node) && !context.no_text {
+        quiet = Context {
+            no_text: true,
+            ..context.clone()
+        };
+        &quiet
+    } else {
+        context
+    };
     match tag {
         "head" | "title" | "style" | "script" | "colgroup" | "col" => {}
         "br" => sink.push_break(),

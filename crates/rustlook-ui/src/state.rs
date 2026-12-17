@@ -1046,11 +1046,22 @@ impl AppState {
         let unread = !opened.message.is_read && matches!(opened.body, Body::Ready { .. });
         // The pictures the text shows from its own attachments are part of the message:
         // they are fetched without asking, unlike pictures from the web.
+        // Those of the styled body count too: the native drawing flattens the nested tables
+        // of a signature and can lose pictures on the way.
         let wanted: Vec<String> = match &opened.body {
             Body::Ready { document, .. } => document
                 .attachment_ids()
                 .into_iter()
                 .map(content_key)
+                .chain(
+                    opened
+                        .rich
+                        .as_deref()
+                        .map(rustlook_core::html::attachment_ids)
+                        .unwrap_or_default()
+                        .iter()
+                        .map(|id| content_key(id)),
+                )
                 .collect(),
             _ => Vec::new(),
         };
