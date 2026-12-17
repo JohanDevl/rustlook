@@ -25,6 +25,7 @@ pub mod compose;
 pub mod dates;
 pub mod i18n;
 pub mod keymap;
+pub mod logo;
 pub mod mail_view;
 pub mod palette;
 pub mod pictures;
@@ -75,6 +76,8 @@ fn window_options(cx: &App) -> WindowOptions {
             title: Some(APP_NAME.into()),
             ..TitleBar::title_bar_options()
         }),
+        // On Linux, the desktop entry of this name gives the window its icon.
+        app_id: Some("rustlook".into()),
         ..WindowOptions::default()
     }
 }
@@ -183,6 +186,7 @@ pub fn run() {
         .with_http_client(Arc::new(pictures::PictureClient::new()))
         .run(move |cx| {
             gpui_kit::init(cx);
+            logo::show_in_dock();
             theme::apply(config.general.theme, config.general.font_size, cx);
             for problem in keymap::init(cx, &config.keys) {
                 tracing::warn!(%problem, "key binding ignored");

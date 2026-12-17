@@ -1,3 +1,5 @@
+<p align="center"><img src="assets/logo/rustlook-256.png" width="128" alt="The Rustlook logo: a letter sealed with a rust-coloured seal that has an eye"></p>
+
 # Rustlook
 
 A native, keyboard-first client for Outlook (Microsoft 365), written in Rust with
@@ -171,6 +173,12 @@ Dependencies point one way: `ui -> core -> (bridge, store)` and `mcp -> core`.
 ## Security
 
 See [SECURITY.md](SECURITY.md) for the threat model and how to report a vulnerability.
+
+## Logo
+
+The logo is in `assets/logo`: `rustlook.svg` is its source, with PNG sizes, `rustlook.icns`
+(macOS) and `rustlook.ico` (Windows) made from it. It is Rustlook's own drawing and uses no
+Microsoft mark.
 
 ## License
 

@@ -1150,13 +1150,18 @@ impl Workspace {
                     .gap_3()
                     .pr_3()
                     .child(
-                        div()
+                        h_flex()
                             .flex_none()
                             .w(px(150.))
-                            .text_sm()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(on_bar)
-                            .child(rustlook_core::APP_NAME),
+                            .gap_1p5()
+                            .child(gpui_kit::img(crate::logo::mark()).size(px(20.)).flex_none())
+                            .child(
+                                div()
+                                    .text_sm()
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(on_bar)
+                                    .child(rustlook_core::APP_NAME),
+                            ),
                     )
                     .child(
                         h_flex().flex_1().justify_center().child(
@@ -1805,7 +1810,11 @@ impl Workspace {
     }
 
     fn render_welcome(&self, welcome: Welcome, cx: &mut Context<Self>) -> impl IntoElement {
-        let panel = v_flex().items_center().gap_3().max_w(px(460.));
+        let panel = v_flex()
+            .items_center()
+            .gap_3()
+            .max_w(px(460.))
+            .child(gpui_kit::img(crate::logo::tile()).size(px(96.)).mb_2());
         let panel = match welcome {
             Welcome::Connecting => panel.child(
                 div()
