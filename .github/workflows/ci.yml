@@ -1,7 +1,7 @@
 name: CI
 
-# macOS and Windows runners are much slower than Linux. The full matrix runs on `main`,
-# `develop` and pull requests; a push to any other branch builds on Linux only.
+# The repository is public, so GitHub-hosted runners cost nothing: every push and pull request
+# builds and tests on Linux, Windows and macOS.
 on:
   push:
     branches: ["**"]
@@ -41,7 +41,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: ${{ fromJSON((inputs.os && inputs.os != 'all') && format('["{0}"]', inputs.os) || (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/develop' || github.event_name != 'push') && '["ubuntu-latest", "windows-latest", "macos-latest"]' || '["ubuntu-latest"]') }}
+        os: ${{ fromJSON((inputs.os && inputs.os != 'all') && format('["{0}"]', inputs.os) || '["ubuntu-latest", "windows-latest", "macos-latest"]') }}
     defaults:
       run:
         shell: bash
