@@ -23,6 +23,7 @@ pub enum ScrollBy {
 /// selected to copy), or a key is pressed that is not a shortcut, the keys go back to the
 /// window, so that `j`, `k` and the others keep working. The page's policy forbids every
 /// script of the message; this one is the view's, not the page's.
+#[cfg(any(target_os = "macos", windows))]
 const GIVE_KEYS_BACK: &str = "(() => {\
   const back = () => window.ipc && window.ipc.postMessage('release');\
   document.addEventListener('mouseup', () => { if (!String(window.getSelection())) back(); }, true);\
@@ -30,6 +31,7 @@ const GIVE_KEYS_BACK: &str = "(() => {\
 })();";
 
 /// Whether a click on a link may leave Rustlook for the default browser.
+#[cfg(any(target_os = "macos", windows, test))]
 fn opens_outside(url: &str) -> bool {
     let url = url.trim_start().to_ascii_lowercase();
     ["http://", "https://", "mailto:", "tel:"]
@@ -39,6 +41,7 @@ fn opens_outside(url: &str) -> bool {
 
 /// The script that scrolls the page. It is Rustlook's own, run from outside the page: the
 /// policy of the page forbids every script the message could carry.
+#[cfg(any(target_os = "macos", windows, test))]
 fn scroll_script(amount: ScrollBy) -> String {
     match amount {
         ScrollBy::Lines(lines) => format!("window.scrollBy(0, {});", lines * 48),
