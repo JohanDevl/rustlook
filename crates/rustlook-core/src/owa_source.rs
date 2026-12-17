@@ -177,12 +177,11 @@ pub use crate::source::Writes;
 /// (create, edit, discard), marks (read, unread, flag, unflag), moves (to the archive and
 /// back, delete to the deleted items) and sending to oneself (received, copy kept).
 ///
-/// Attaching files (`CreateAttachment`) is written but not tried yet: it waits for
-/// `rustlook-dev write-check --attachments`.
-pub const PROVEN: Writes = Writes {
-    attachments: false,
-    ..Writes::ALL
-};
+/// 2026-12-17, macOS, `rustlook-dev write-check --drafts --attachments --send-to-self
+/// --moves`, run with the owner's consent: files (`CreateAttachment`) are added to a draft,
+/// adding them again adds nothing, they stay through a move, and the message sent to oneself
+/// arrives with its file.
+pub const PROVEN: Writes = Writes::ALL;
 
 /// `wanted`, limited to what is [`PROVEN`].
 pub fn proven(wanted: Writes) -> Writes {

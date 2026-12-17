@@ -130,10 +130,8 @@ Left out, the default, Rustlook does what a mail client does. Sending always ask
   `config.toml` asks for the native drawing there too.
 - **Messages are written in Markdown.** There is no rich-text editor, and a draft written in
   another client opens as plain text.
-- **Files go with the message once that request is proven on your mailbox.** Rustlook adds
-  them to the draft when it is sent (up to 25 MB in all). Until `rustlook-dev write-check
-  --drafts --attachments` has passed on a real mailbox, a message with files is kept as a
-  draft rather than sent without them.
+- **Files are added to the draft when it is sent**, not while it is written (up to 25 MB in
+  all). A draft saved by Rustlook shows its files in Outlook only once it was sent.
 - **One account, mail only.** No calendar, no contacts, no shared mailboxes, no rules.
 - **No push.** New mail is checked for every 30 seconds while the window is in front, every
   5 minutes otherwise (`[sync]` in `config.toml`).

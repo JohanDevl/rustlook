@@ -12,7 +12,7 @@ Suivi des jalons, des décisions et des problèmes ouverts. Mis à jour à chaqu
 | **M2** | Sync des dossiers et des messages vers SQLite | **Fait sur macOS** : sync initiale et incrémentale testées sur fixtures, et essai réel en lecture seule (22 dossiers, 584 messages en cache) |
 | **M3** | UI de lecture GPUI, au clavier | **Fait sur macOS** : dossiers, lecture, lu/non lu, suivi, archiver, supprimer, déplacer, au clavier ; chaque requête prouvée sur la vraie boîte. L'affichage du vrai courrier reste à valider par l'utilisateur |
 | **M4** | Recherche locale (FTS5) et serveur | **Fait sur macOS** : recherche locale avec opérateurs et surlignage, complément serveur fusionné sans doublon, vérifié sur la vraie boîte |
-| **M5** | Rédaction : nouveau message, réponses, transfert, brouillons, pièces jointes | **Fait sur macOS, sauf l'essai réel des pièces jointes** : elles partent avec `CreateAttachment` (une par fichier, à l'envoi, sans doublon après un échec), écrit et testé sur fixtures ; la famille d'écriture `attachments` reste fermée jusqu'à `write-check --attachments` sur la vraie boîte (d'ici là, un message avec fichiers reste en brouillon). Une réponse est un nouveau message qui cite l'original (§8.4), pas une réponse créée côté serveur. Brouillon et envoi prouvés sur la vraie boîte (envoi à soi-même) |
+| **M5** | Rédaction : nouveau message, réponses, transfert, brouillons, pièces jointes | **Fait sur macOS** : pièces jointes par `CreateAttachment` (une par fichier, à l'envoi, sans doublon après un échec), prouvées sur la vraie boîte le 2026-12-17 (`write-check --drafts --attachments --send-to-self --moves` : ajout, pas de doublon, envoi à soi-même reçu avec son fichier). Une réponse est un nouveau message qui cite l'original (§8.4), pas une réponse créée côté serveur. Brouillon et envoi prouvés sur la vraie boîte (envoi à soi-même) |
 | M6 | Temps réel et notifications (bonus) | À faire |
 | M7 | Calendrier en lecture seule (bonus) | À faire |
 | M8 | Serveur MCP (bonus) | À faire |
@@ -27,8 +27,7 @@ l'utilisateur ont été touchés ; ils sont aux éléments supprimés. Le premie
 révélé qu'un brouillon envoyé reste quelques secondes dans Brouillons (l'outil et le moteur
 en tiennent compte depuis).
 
-**Reste pour l'objectif** : l'essai `write-check --drafts --attachments --send-to-self
---moves` sur la vraie boîte (macOS) ; puis les mêmes essais (`read-check`, `write-check`) sur une vraie
+**Reste pour l'objectif** : les mêmes essais (`read-check`, `write-check`) sur une vraie
 machine Windows et une vraie machine Linux. La CI n'y valide que les moteurs sur une page
 locale et les tests.
 

@@ -570,15 +570,8 @@ fn the_app_only_writes_what_was_proven_on_a_real_mailbox() {
     // Whatever the settings ask for, nothing goes beyond what is proven.
     assert_eq!(proven(Writes::ALL), PROVEN);
     assert_eq!(proven(Writes::NONE), Writes::NONE);
-    // Every kind but files was tried on a real mailbox with its owner (see PLAN.md); files
-    // wait for `write-check --attachments`.
-    assert_eq!(
-        PROVEN,
-        Writes {
-            attachments: false,
-            ..Writes::ALL
-        }
-    );
+    // Every kind was tried on a real mailbox with its owner (see PLAN.md).
+    assert_eq!(PROVEN, Writes::ALL);
 }
 
 #[tokio::test]
