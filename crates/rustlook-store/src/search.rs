@@ -9,7 +9,7 @@ use rusqlite::params_from_iter;
 use rusqlite::types::Value;
 
 use crate::error::Result;
-use crate::messages::{COLUMNS_QUALIFIED, message_from};
+use crate::messages::{COLUMNS_QUALIFIED, MESSAGE_COLUMN_COUNT, message_from};
 use crate::models::Message;
 use crate::store::Store;
 
@@ -262,8 +262,8 @@ impl Store {
             .query_map(params_from_iter(values), |row| {
                 Ok(SearchHit {
                     message: message_from(row)?,
-                    subject: row.get(23)?,
-                    snippet: row.get(24)?,
+                    subject: row.get(MESSAGE_COLUMN_COUNT)?,
+                    snippet: row.get(MESSAGE_COLUMN_COUNT + 1)?,
                 })
             })?
             .collect::<rusqlite::Result<_>>()?;

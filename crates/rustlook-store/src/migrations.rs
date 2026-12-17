@@ -8,6 +8,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("migrations/0002_mail.sql"),
     include_str!("migrations/0003_rich_body.sql"),
     include_str!("migrations/0004_photos.sql"),
+    include_str!("migrations/0005_sender_internal.sql"),
 ];
 
 /// The schema version this build writes.

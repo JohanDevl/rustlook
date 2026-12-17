@@ -626,6 +626,7 @@ mod tests {
             size: 0,
             change_key: None,
             has_body: true,
+            sender_internal: false,
         }
     }
 

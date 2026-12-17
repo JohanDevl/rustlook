@@ -10,10 +10,14 @@ use crate::store::{Store, now_millis};
 const COLUMNS: &str = "id, account_id, folder_id, remote_id, conversation_id, sender_name, \
      sender_address, to_json, cc_json, bcc_json, subject, preview, received_at, sent_at, is_read, \
      is_flagged, is_draft, importance, categories_json, has_attachments, size, change_key, \
-     body_html IS NOT NULL";
+     body_html IS NOT NULL, sender_internal";
 
 /// The same columns for a query that names the table `m`.
-pub(crate) const COLUMNS_QUALIFIED: &str = "m.id, m.account_id, m.folder_id, m.remote_id,      m.conversation_id, m.sender_name, m.sender_address, m.to_json, m.cc_json, m.bcc_json,      m.subject, m.preview, m.received_at, m.sent_at, m.is_read, m.is_flagged, m.is_draft,      m.importance, m.categories_json, m.has_attachments, m.size, m.change_key,      m.body_html IS NOT NULL";
+pub(crate) const COLUMNS_QUALIFIED: &str = "m.id, m.account_id, m.folder_id, m.remote_id,      m.conversation_id, m.sender_name, m.sender_address, m.to_json, m.cc_json, m.bcc_json,      m.subject, m.preview, m.received_at, m.sent_at, m.is_read, m.is_flagged, m.is_draft,      m.importance, m.categories_json, m.has_attachments, m.size, m.change_key,      m.body_html IS NOT NULL, m.sender_internal";
+
+/// How many columns [`COLUMNS`] and [`COLUMNS_QUALIFIED`] select: what a query adds after
+/// them starts at this index.
+pub(crate) const MESSAGE_COLUMN_COUNT: usize = 24;
 
 /// Newest first; messages without a date last.
 const NEWEST_FIRST: &str = "ORDER BY received_at IS NULL, received_at DESC, id DESC";
@@ -53,6 +57,7 @@ pub(crate) fn message_from(row: &Row<'_>) -> rusqlite::Result<Message> {
         size: row.get(20)?,
         change_key: row.get(21)?,
         has_body: row.get(22)?,
+        sender_internal: row.get(MESSAGE_COLUMN_COUNT - 1)?,
     })
 }
 
@@ -154,9 +159,9 @@ impl Store {
                 "INSERT INTO messages (account_id, folder_id, remote_id, conversation_id,
                      sender_name, sender_address, to_json, cc_json, bcc_json, subject, preview,
                      received_at, sent_at, is_read, is_flagged, is_draft, importance,
-                     categories_json, has_attachments, size, change_key)
+                     categories_json, has_attachments, size, change_key, sender_internal)
                  VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16,
-                         ?17, ?18, ?19, ?20, ?21)",
+                         ?17, ?18, ?19, ?20, ?21, ?22)",
             )?;
             let mut update = transaction.prepare(
                 // The list only knows display names; once a message was opened, its full
@@ -168,7 +173,8 @@ impl Store {
                      bcc_json = CASE WHEN body_fetched_at IS NULL THEN ?9 ELSE bcc_json END,
                      subject = ?10, preview = ?11, received_at = ?12, sent_at = ?13,
                      is_read = ?14, is_flagged = ?15, is_draft = ?16, importance = ?17,
-                     categories_json = ?18, has_attachments = ?19, size = ?20, change_key = ?21
+                     categories_json = ?18, has_attachments = ?19, size = ?20, change_key = ?21,
+                     sender_internal = ?22
                  WHERE account_id = ?1 AND remote_id = ?3",
             )?;
             for message in messages {
@@ -199,6 +205,7 @@ impl Store {
                     message.has_attachments,
                     message.size,
                     message.change_key,
+                    message.sender_internal,
                 ];
                 let id = match existing {
                     Some((id, old_key, was_draft)) => {
@@ -616,5 +623,16 @@ impl Store {
             params![attachment_id, local_path],
         )?;
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_column_count_matches_both_lists() {
+        assert_eq!(COLUMNS.split(',').count(), MESSAGE_COLUMN_COUNT);
+        assert_eq!(COLUMNS_QUALIFIED.split(',').count(), MESSAGE_COLUMN_COUNT);
     }
 }

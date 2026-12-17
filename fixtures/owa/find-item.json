@@ -150,7 +150,7 @@
                     "Name": "Alan Turing",
                     "EmailAddress": "alan.turing@example.com",
                     "RoutingType": "SMTP",
-                    "MailboxType": "OneOff"
+                    "MailboxType": "Mailbox"
                   }
                 },
                 "Sender": {
@@ -158,7 +158,7 @@
                     "Name": "Alan Turing",
                     "EmailAddress": "alan.turing@example.com",
                     "RoutingType": "SMTP",
-                    "MailboxType": "OneOff"
+                    "MailboxType": "Mailbox"
                   }
                 }
               },

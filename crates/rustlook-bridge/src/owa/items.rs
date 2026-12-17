@@ -24,6 +24,16 @@ pub(crate) struct RawMailbox {
     pub(crate) name: Option<String>,
     #[serde(default)]
     pub(crate) email_address: Option<String>,
+    /// `Mailbox` for a mailbox of the directory, `OneOff` for an outside address.
+    #[serde(default)]
+    pub(crate) mailbox_type: Option<String>,
+}
+
+impl RawMailbox {
+    /// Whether the address is a mailbox of the organization's own directory.
+    pub(crate) fn is_internal(&self) -> bool {
+        self.mailbox_type.as_deref() == Some("Mailbox")
+    }
 }
 
 #[derive(Debug, Deserialize)]
@@ -102,6 +112,8 @@ pub struct MessageSummary {
     pub subject: String,
     pub preview: String,
     pub from: Person,
+    /// Whether the sender is a mailbox of the organization's own directory.
+    pub from_internal: bool,
     /// The names of the recipients as the list shows them, separated by `;`.
     pub display_to: String,
     /// Unix milliseconds.
@@ -128,6 +140,11 @@ impl From<RawMessage> for MessageSummary {
             subject: raw.subject.unwrap_or_default(),
             preview: raw.preview.unwrap_or_default(),
             display_to: raw.display_to.unwrap_or_default(),
+            from_internal: raw
+                .from
+                .as_ref()
+                .or(raw.sender.as_ref())
+                .is_some_and(|person| person.mailbox.is_internal()),
             from: raw
                 .from
                 .or(raw.sender)
@@ -261,7 +278,12 @@ mod tests {
         assert_eq!(first.importance, "High");
         assert!(first.change_key.is_some() && first.conversation_id.is_some());
 
+        assert!(!first.from_internal, "an outside address");
         assert!(page.messages[1].has_attachments);
+        assert!(
+            page.messages[1].from_internal,
+            "a mailbox of the organization's directory"
+        );
         assert!(
             !page.messages[2].is_flagged,
             "a completed flag is not a pending one"

@@ -226,6 +226,7 @@ fn a_message_round_trips_with_all_its_fields() {
         has_attachments: true,
         size: 12_345,
         change_key: Some("ck1".into()),
+        sender_internal: true,
     };
     mailbox
         .store
@@ -253,6 +254,7 @@ fn a_message_round_trips_with_all_its_fields() {
     assert_eq!(cached.size, 12_345);
     assert_eq!(cached.change_key.as_deref(), Some("ck1"));
     assert!(!cached.has_body);
+    assert!(cached.sender_internal);
     assert_eq!(mailbox.store.message(cached.id).unwrap().unwrap(), cached);
 }
 

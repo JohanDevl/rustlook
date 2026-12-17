@@ -33,7 +33,11 @@ and only through the page you signed in to. There is one exception, which you tr
 yourself: the remote pictures of a message.
 
 **Remote pictures are blocked by default.** Loading a picture tells its server that you opened
-the mail, so a message shows none until you ask ("Show pictures") or trust its sender. Rustlook
+the mail, so a message shows none until you ask ("Show pictures") or trust its sender. The one
+exception is mail from colleagues: a sender the server reports as a mailbox of your own
+organization's directory shows its pictures (a signature's logo, for instance), as Outlook
+does, except in the junk folder. `[images] trust_organization = false` in `config.toml`
+turns that off. Rustlook
 then fetches those pictures itself, outside the signed-in page: no cookie, no credential and no
 referrer goes with the request, only `GET` over `http` or `https` is made, and addresses of
 your computer or of your local network are refused. The sender still learns your IP address

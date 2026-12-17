@@ -458,6 +458,54 @@ fn a_trusted_sender_shows_its_pictures_at_once(cx: &mut TestAppContext) {
     assert!(html.contains("cdn.example.net/hero.jpg"), "{html}");
 }
 
+/// A colleague's message at the top of the inbox, whose signature has a picture on the web.
+fn colleague_signature(app: &App) {
+    app.source.add_message(
+        "inbox",
+        NewMessage {
+            remote_id: "colleague".into(),
+            subject: "Compte rendu".into(),
+            sender: rustlook_core::store::Recipient::new("Mary Jackson", "mary.jackson@example.com"),
+            received_at: Some(NOW + 60_000),
+            sender_internal: true,
+            ..NewMessage::default()
+        },
+        BodyContent::Html(
+            "<p>Voici le compte rendu.</p><p>Mary</p><img src=\"https://signature.example.com/logo.png\" alt=\"Logo\">".into(),
+        ),
+    );
+}
+
+#[gpui_kit::test]
+fn a_colleague_s_signature_shows_its_pictures_unless_the_settings_say_otherwise(
+    cx: &mut TestAppContext,
+) {
+    for trust_organization in [true, false] {
+        let mut config = Config::default();
+        config.images.trust_organization = trust_organization;
+        let app = App::start_with(cx, config);
+        colleague_signature(&app);
+        app.press(cx, &["secondary-r"]);
+        cx.run_until_parked();
+        app.press(cx, &["j"]);
+        assert_eq!(app.selected(cx).as_deref(), Some("colleague"));
+        let (html, blocked) = app.read(cx, |state| match &state.opened.as_ref().unwrap().body {
+            Body::Ready {
+                html,
+                blocked_images,
+                ..
+            } => (html.clone(), *blocked_images),
+            other => panic!("the body is {other:?}"),
+        });
+        assert_eq!(
+            html.contains("signature.example.com/logo.png"),
+            trust_organization,
+            "{html}"
+        );
+        assert_eq!(blocked, usize::from(!trust_organization));
+    }
+}
+
 #[gpui_kit::test]
 fn shift_i_trusts_the_sender_for_good(cx: &mut TestAppContext) {
     let folder = tempfile::tempdir().unwrap();

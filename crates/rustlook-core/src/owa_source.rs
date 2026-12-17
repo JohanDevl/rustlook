@@ -134,6 +134,7 @@ pub fn new_message(summary: MessageSummary) -> NewMessage {
         has_attachments: summary.has_attachments,
         size: summary.size,
         change_key: summary.change_key,
+        sender_internal: summary.from_internal,
     }
 }
 

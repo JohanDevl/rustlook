@@ -188,12 +188,25 @@ impl Default for Notifications {
     }
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Images {
     /// Senders whose remote pictures load without asking: full addresses, or `@domain` for
     /// everybody at a domain.
     pub trusted_senders: Vec<String>,
+    /// Whether the remote pictures of mail from colleagues (mailboxes of the organization's
+    /// own directory, as the server says) load without asking, as in Outlook: the pictures
+    /// of their signatures, for instance. Never in the junk folder.
+    pub trust_organization: bool,
+}
+
+impl Default for Images {
+    fn default() -> Self {
+        Images {
+            trusted_senders: Vec::new(),
+            trust_organization: true,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -390,6 +403,16 @@ mod tests {
         );
         assert!(!config.notifications.enabled && config.notifications.do_not_disturb);
         assert!(config.mcp.enabled);
+        assert!(
+            config.images.trust_organization,
+            "colleagues' pictures load unless the settings say otherwise"
+        );
+        assert!(
+            !Config::parse("[images]\ntrust_organization = false")
+                .unwrap()
+                .images
+                .trust_organization
+        );
         assert_eq!(config.keys["archive"], "y");
         assert_eq!(config.body_retention_cutoff(1_000_000), None);
     }

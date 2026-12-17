@@ -173,6 +173,8 @@ pub fn parse_search(answer: &Value) -> Result<Vec<MessageSummary>, BridgeError> 
                 name: person.name.unwrap_or_default(),
                 address: person.address.unwrap_or_default(),
             },
+            // The search does not say; the next sync of the folder does.
+            from_internal: false,
             display_to: raw.display_to.unwrap_or_default(),
             received_at: date(raw.date_time_received),
             sent_at: date(raw.date_time_sent),

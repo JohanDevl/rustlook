@@ -144,7 +144,7 @@ async fn checks(bridge: Arc<LiveBridge>, messages: usize) -> anyhow::Result<usiz
             page.messages.iter().filter(|message| test(message)).count()
         };
         format!(
-            "{} messages; with sender address {}, with date {}, with subject {}, with preview {}, with conversation {}, unread {}, with attachments {}",
+            "{} messages; with sender address {}, with date {}, with subject {}, with preview {}, with conversation {}, unread {}, with attachments {}, from a colleague {}",
             page.messages.len(),
             count(&|message| message.sender.address.contains('@')),
             count(&|message| message.received_at.is_some()),
@@ -153,6 +153,7 @@ async fn checks(bridge: Arc<LiveBridge>, messages: usize) -> anyhow::Result<usiz
             count(&|message| message.conversation_id.is_some()),
             count(&|message| !message.is_read),
             count(&|message| message.has_attachments),
+            count(&|message| message.sender_internal),
         )
     });
     failures += usize::from(page.is_err());

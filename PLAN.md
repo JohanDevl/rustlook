@@ -275,6 +275,11 @@ travail locales, non versionnées.
     la page (version 4, option `binary`, 2 Mo au plus). Gardées dans le cache (table
     `photos`, migration 4), absences comprises, une semaine avant de redemander. Les
     initiales restent pour qui n'a pas de photo.
+33. **Images des collègues** : un expéditeur que le serveur dit interne (`MailboxType` =
+    `Mailbox` dans la liste, colonne `sender_internal`, migration 5) montre ses images
+    distantes sans demander, comme dans Outlook (logos des signatures) ; jamais dans le
+    courrier indésirable ; `[images] trust_organization = false` l'arrête. Les autres
+    restent bloquées par défaut.
 
 ## Problèmes ouverts
 

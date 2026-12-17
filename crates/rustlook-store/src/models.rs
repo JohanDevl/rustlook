@@ -156,6 +156,8 @@ pub struct NewMessage {
     pub has_attachments: bool,
     pub size: i64,
     pub change_key: Option<String>,
+    /// Whether the sender belongs to the mailbox's own organization, as the server says.
+    pub sender_internal: bool,
 }
 
 /// A message header in the cache.
@@ -184,6 +186,8 @@ pub struct Message {
     pub change_key: Option<String>,
     /// Whether the body is in the cache.
     pub has_body: bool,
+    /// Whether the sender belongs to the mailbox's own organization, as the server says.
+    pub sender_internal: bool,
 }
 
 /// The body of a message, once it was fetched.

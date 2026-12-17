@@ -1072,10 +1072,15 @@ impl AppState {
     /// Whether the remote pictures of the open message may show.
     fn remote_pictures_allowed(&self) -> bool {
         self.opened.as_ref().is_some_and(|opened| {
-            self.images_allowed.contains(&opened.message.id)
-                || self
-                    .config
-                    .is_trusted_sender(&opened.message.sender.address)
+            let message = &opened.message;
+            let in_junk = self
+                .folders
+                .iter()
+                .any(|folder| folder.id == message.folder_id && folder.kind == FolderKind::Junk);
+            self.images_allowed.contains(&message.id)
+                || self.config.is_trusted_sender(&message.sender.address)
+                // A colleague's signature shows its pictures, as in Outlook.
+                || (self.config.images.trust_organization && message.sender_internal && !in_junk)
         })
     }
 
