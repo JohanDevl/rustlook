@@ -150,6 +150,7 @@ texts! {
     DraftEdited: "Not saved yet", "Pas encore enregistré";
     DraftSaving: "Saving…", "Enregistrement…";
     DraftSaved: "Draft saved", "Brouillon enregistré";
+    NotSavedYet: "The draft could not be saved. Close again to lose the changes.", "Le brouillon n'a pas pu être enregistré. Fermer à nouveau abandonne les modifications.";
     DraftNotSaved: "Not saved", "Non enregistré";
     Sending: "Sending…", "Envoi…";
     MessageSent: "Message sent", "Message envoyé";
@@ -214,7 +215,12 @@ texts! {
     ThemeLight: "Light", "Clair";
     ThemeDark: "Dark", "Sombre";
     ListTitle: "Message list", "Liste des messages";
+    WindowTitle: "Window", "Fenêtre";
+    CloseToTray: "Keep Rustlook running when the window is closed", "Laisser Rustlook actif quand la fenêtre est fermée";
+    CloseToTrayHelp: "New mail is still checked for. The Rustlook icon of the menu bar or of the notification area brings the window back, and quits.", "Le courrier est toujours relevé. L'icône de Rustlook, dans la barre des menus ou la zone de notification, rouvre la fenêtre et permet de quitter.";
+    NoTrayHelp: "This desktop shows no icon for Rustlook: closing the window quits.", "Ce bureau n'affiche pas d'icône pour Rustlook : fermer la fenêtre quitte l'application.";
     GroupConversations: "Group messages by conversation", "Grouper les messages par conversation";
+    OpenRustlook: "Open Rustlook", "Ouvrir Rustlook";
     Quit: "Quit Rustlook", "Quitter Rustlook";
     NotYet: "Not available yet", "Pas encore disponible";
     ActionFailed: "The server refused an action", "Le serveur a refusé une action";

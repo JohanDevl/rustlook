@@ -11,6 +11,7 @@ use gpui_kit::{
 use rustlook_core::config::{self, RemotePictures};
 
 use crate::i18n::{Text, t};
+use crate::shell;
 use crate::state::AppState;
 use crate::workspace::Workspace;
 
@@ -120,6 +121,21 @@ fn content(
             })
     };
 
+    let close_to_tray = {
+        let state = state.clone();
+        Switch::new("settings-close-to-tray")
+            .checked(current.config().general.close_to_tray)
+            .label(t(Text::CloseToTray))
+            .on_click(move |stay, _, cx| {
+                state.update(cx, |state, cx| state.set_close_to_tray(*stay, cx));
+            })
+    };
+    let close_help = if shell::has_tray(cx) {
+        Text::CloseToTrayHelp
+    } else {
+        Text::NoTrayHelp
+    };
+
     v_flex()
         .gap_5()
         .pb_2()
@@ -142,6 +158,13 @@ fn content(
                 .gap_2()
                 .child(section(Text::ListTitle, cx))
                 .child(conversations),
+        )
+        .child(
+            v_flex()
+                .gap_2()
+                .child(section(Text::WindowTitle, cx))
+                .child(close_to_tray)
+                .child(help(close_help, cx)),
         )
         .child(help(Text::SettingsSaved, cx))
 }
