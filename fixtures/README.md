@@ -18,6 +18,11 @@ value comes from a real mailbox.
 |---|---|
 | `me.json` | `GET /api/beta/me` |
 | `get-account-information.json` | `POST /owa/service.svc?action=GetAccountInformation` |
+| `find-folder.json` | `POST /owa/service.svc?action=FindFolder` |
+| `find-item.json`, `find-item-error.json` | `POST /owa/service.svc?action=FindItem`, answered and refused |
+| `get-item.json` | `POST /owa/service.svc?action=GetItem` |
+| `create-item.json` | `POST /owa/service.svc?action=CreateItem` |
+| `search.json` | `POST /searchservice/api/v2/query` |
 
 ## `html/`
 
