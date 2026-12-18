@@ -1,6 +1,7 @@
 # Plan de Rustlook
 
-Suivi des jalons, des décisions et des problèmes ouverts. Mis à jour à chaque jalon.
+Suivi des jalons, des décisions et des problèmes ouverts. Mis à jour à chaque jalon. L'état
+des fonctionnalités, comparé à Outlook, est dans [ROADMAP.md](ROADMAP.md).
 
 ## Statut
 
@@ -12,10 +13,10 @@ Suivi des jalons, des décisions et des problèmes ouverts. Mis à jour à chaqu
 | **M2** | Sync des dossiers et des messages vers SQLite | **Fait** (macOS vérifié ici, Windows et Linux par l'utilisateur) : sync initiale et incrémentale testées sur fixtures, et essai réel en lecture seule (22 dossiers, 584 messages en cache) |
 | **M3** | UI de lecture GPUI, au clavier | **Fait** (macOS vérifié ici, Windows et Linux par l'utilisateur) : dossiers, lecture, lu/non lu, suivi, archiver, supprimer, déplacer, au clavier ; chaque requête prouvée sur la vraie boîte. L'affichage du vrai courrier reste à valider par l'utilisateur |
 | **M4** | Recherche locale (FTS5) et serveur | **Fait** (macOS vérifié ici, Windows et Linux par l'utilisateur) : recherche locale avec opérateurs et surlignage, complément serveur fusionné sans doublon, vérifié sur la vraie boîte |
-| **M5** | Rédaction : nouveau message, réponses, transfert, brouillons, pièces jointes | **Fait** (macOS vérifié ici, Windows et Linux par l'utilisateur) : pièces jointes par `CreateAttachment` (une par fichier, à l'envoi, sans doublon après un échec), prouvées sur la vraie boîte le 2026-12-17 (`write-check --drafts --attachments --send-to-self --moves` : ajout, pas de doublon, envoi à soi-même reçu avec son fichier). Une réponse est un nouveau message qui cite l'original (§8.4), pas une réponse créée côté serveur. Brouillon et envoi prouvés sur la vraie boîte (envoi à soi-même) |
-| M6 | Temps réel et notifications (bonus) | À faire |
+| **M5** | Rédaction : nouveau message, réponses, transfert, brouillons, pièces jointes | **Fait** (macOS vérifié ici, Windows et Linux par l'utilisateur) : pièces jointes par `CreateAttachment` (une par fichier, à l'envoi, sans doublon après un échec), prouvées sur la vraie boîte le 2026-12-17 (`write-check --drafts --attachments --send-to-self --moves` : ajout, pas de doublon, envoi à soi-même reçu avec son fichier). Réponses et transferts créés à partir de l'original côté serveur (décision 35), prouvés sur la vraie boîte le 2026-12-18. Brouillon et envoi prouvés sur la vraie boîte (envoi à soi-même) |
+| M6 | Temps réel et notifications (bonus) | À faire. Les réglages `[notifications]` sont lus, sans effet |
 | M7 | Calendrier en lecture seule (bonus) | À faire |
-| M8 | Serveur MCP (bonus) | À faire |
+| M8 | Serveur MCP (bonus) | À faire : `rustlook-mcp` ne fait que lister les outils prévus, `[mcp]` est lu sans effet |
 | M9 | Packaging et finitions (bonus) | **En cours** : releases automatiques à chaque push sur `main` qui porte une nouvelle version de `Cargo.toml` : tag `v<version>` créé puis release publiée (`.github/workflows/release.yml`) : `.dmg`/`.zip` de `Rustlook.app` (macOS arm64), `.exe` (Windows x64), AppImage, `.deb`, `.tar.gz` (Linux x64, Ubuntu 22.04), `rustlook-dev` pour chaque OS, sommes SHA-256, notes générées. **v0.1.0 et v0.2.0 publiées le 2026-12-17** (9 fichiers chacune). Paquet macOS lancé en local (signature ad hoc, icône, bundle) ; fichiers Windows et Linux contrôlés dans leur forme et leur contenu, pas encore lancés sur ces OS. Reste : signature Apple et Microsoft, `.msi`, captures d'écran |
 
 **Essais sur la vraie boîte (macOS, 2026-12-16).** Lecture : `read-check` passe (propriétaire,
@@ -64,8 +65,9 @@ teste et vérifie les moteurs sur les trois OS à chaque commit.
     le nom évoque un jeton avant qu'une réponse ne quitte la page ;
   - `engine::session_restore` : la session survit au redémarrage du moteur (décision 16) ;
   - `owa` : `whoami`, dossiers (`FindFolder`), liste des messages (`FindItem`), message
-    complet (`GetItem`), enveloppes et erreurs EWS-JSON ; fixtures anonymisées dans
-    `fixtures/owa/`.
+    complet (`GetItem`), pièces jointes, recherche, personnes, photos, écritures (`write` :
+    brouillons, réponses, envoi, marques, déplacements), enveloppes et erreurs EWS-JSON ;
+    fixtures anonymisées dans `fixtures/owa/`.
 - `rustlook-store` :
   - SQLite en WAL, migrations versionnées par `user_version` (testées sur base vide, sur
     chaque version précédente et sur une base trop récente) ;
@@ -95,7 +97,8 @@ teste et vérifie les moteurs sur les trois OS à chaque commit.
     assaini (il vient de l'expéditeur), liste des types que l'OS exécuterait ;
   - `html::highlight` : mots cherchés marqués dans un document ;
   - recherche serveur (`search_server`) : ce que le serveur trouve rejoint le cache ;
-  - `owa_source::OwaSource` : la boîte d'Outlook Web à travers le bridge, en lecture ;
+  - `owa_source::OwaSource` : la boîte d'Outlook Web à travers le bridge ; n'écrit que ce
+    qui lui est permis (décision 17) ;
     seuls les dossiers de courrier sont gardés, les dossiers connus d'abord ;
   - moteur en lecture seule (`MailEngine::read_only`) : toute action est refusée avant de
     toucher le cache ou le serveur ;
@@ -122,7 +125,7 @@ teste et vérifie les moteurs sur les trois OS à chaque commit.
   - panneau de rédaction à la place du panneau de lecture : `c`, `r`, `a`, `f`, `Tab`
     entre les champs, `Ctrl+Entrée` puis confirmation pour envoyer, `Échap` garde le
     brouillon, fichiers par sélecteur ou glisser-déposer ;
-  - `rustlook` ouvre la vraie boîte (lecture seule, cache sur disque, relève périodique,
+  - `rustlook` ouvre la vraie boîte (lecture et écriture, cache sur disque, relève périodique,
     écran de connexion, moteur fermé proprement à la sortie) ; `rustlook --demo` ouvre une
     boîte inventée en mémoire ;
   - tests qui montent la vraie fenêtre et envoient de vraies touches ; feature `driver`
@@ -140,15 +143,16 @@ teste et vérifie les moteurs sur les trois OS à chaque commit.
     la forme des réponses ;
   - `write-check` : essaie les écritures sur un brouillon que l'outil crée lui-même,
     adressé au propriétaire de la boîte, et relit la boîte après chaque étape ; chaque
-    famille demande son option (`--drafts`, `--marks`, `--moves`, `--send-to-self`), qui
-    vaut accord de l'utilisateur. **Jamais lancé à ce jour** ;
+    famille demande son option (`--drafts`, `--marks`, `--moves`, `--send-to-self`,
+    `--attachments`, `--replies`), qui vaut accord de l'utilisateur. Lancé les 2026-12-16,
+    2026-12-17 et 2026-12-18 (`--replies`) ;
   - `read-check` : lit la vraie boîte comme le fait l'application (propriétaire, dossiers,
     liste de la boîte de réception, corps, sync dans un cache jetable) et dit ce qui a
     marché, en nombres seulement, sans rien modifier ; `--no-sign-in` renonce au lieu
     d'ouvrir la fenêtre de connexion.
 - CI GitHub Actions : format, clippy, build, tests et `engine-check`. Matrice Linux, Windows
-  et macOS à chaque push et sur chaque PR (dépôt public : runners gratuits). Build release
-  sur les tags. Circuit : branche → PR vers `develop` → PR de `develop` vers `main`.
+  et macOS à chaque push et sur chaque PR (dépôt public : runners gratuits). Release
+  construite et publiée quand une nouvelle version de `Cargo.toml` arrive sur `main`. Circuit : branche → PR vers `develop` → PR de `develop` vers `main`.
 
 ## Décisions
 
@@ -218,12 +222,12 @@ travail locales, non versionnées.
     Rustlook ne lit ni n'écrit aucun cookie. Écartés : `--restore-last-session` (remplace
     la fenêtre d'app par une fenêtre de navigateur) et la préférence `restore_on_startup`
     (sans effet en mode app).
-17. **Écritures ouvertes famille par famille, et seulement une fois prouvées.** Quatre
-    familles : marques, déplacements, brouillons, envoi. Le moteur refuse une action dont
+17. **Écritures ouvertes famille par famille, et seulement une fois prouvées.** Cinq
+    familles : marques, déplacements, brouillons, envoi, pièces jointes. Le moteur refuse une action dont
     la famille n'est pas permise, avant de toucher le cache ou le serveur. Sur Outlook Web,
     l'application n'accorde que l'intersection des réglages (`[mailbox] writes`, tout par
-    défaut, `[]` pour la lecture seule) et de la liste `PROVEN` du code. Les quatre
-    familles y sont depuis l'essai `write-check` du 2026-12-16.
+    défaut, `[]` pour la lecture seule) et de la liste `PROVEN` du code. Les cinq
+    familles y sont depuis les essais `write-check` des 2026-12-16 et 2026-12-17.
 18. **Windows : WebView2 par défaut, Chromium au choix.** WebView2 perd les cookies de
     session à l'arrêt, quoi qu'on fasse (marque de crash, `--restore-last-session`, attente
     de 40 s avant l'arrêt : trois essais en CI, même résultat). Rendre ces cookies
@@ -304,17 +308,27 @@ travail locales, non versionnées.
     Outlook) ; jamais dans le courrier indésirable ; les images jointes au mail
     s'affichent toujours.
 
+35. **Réponses et transferts créés à partir de l'original** : `CreateItem` avec
+    `ReplyToItem`, `ReplyAllToItem` ou `ForwardItem`, en `SaveOnly` ; le brouillon est ensuite
+    modifié et envoyé comme les autres. Rustlook écrit tout le message (destinataires, listes
+    vides comprises, et citation) : le serveur n'ajoute personne. La version de l'original est
+    relue juste avant, car une simple lecture la change. Les fichiers de l'original suivent un
+    transfert et sont affichés, sans pouvoir être retirés. Si Outlook Web refuse (original
+    disparu), le texte est gardé dans un nouveau message. Après une panne ou un délai dépassé,
+    l'erreur est rendue telle quelle : l'enregistrement suivant peut créer un second
+    brouillon, comme pour tout nouveau message. Un transfert
+    enregistré sans les fichiers de son original le dit dans le panneau, et l'envoi s'arrête
+    une fois pour prévenir. Formes EWS standard, non capturées ; prouvées par
+    `write-check --drafts --attachments --send-to-self --replies --moves`, lancé par
+    l'utilisateur sur sa boîte (macOS, 2026-12-18) : toutes les étapes ont passé.
+
 ## Problèmes ouverts
 
 - **Windows sans « Rester connecté » ni compte Windows d'entreprise** : avec WebView2,
   la connexion est redemandée à chaque démarrage (décision 18). Le README le dit et donne
   le réglage qui l'évite.
-- **Réponses non rattachées côté serveur.** Une réponse ou un transfert est un nouveau
-  message avec l'original cité : sans `ReplyToItem`, Outlook peut ne pas le ranger dans la
-  conversation d'origine ni marquer l'original comme répondu. À écrire (`CreateItem` avec
-  `ReplyToItem`, `ReplyAllToItem`, `ForwardItem`), puis à essayer avec `write-check`.
-- **Pièces jointes à l'envoi** : `CreateAttachment` n'est pas écrit ; un brouillon avec
-  fichier est refusé par la source Outlook Web plutôt qu'envoyé sans ses fichiers.
+- **Fichiers d'un transfert** : ils suivent le message, mais Rustlook ne sait pas en retirer
+  un (`DeleteAttachment` reste à écrire et à prouver).
 - **Marques et déplacements prouvés sur un brouillon de l'outil**, et la suppression sur
   des messages reçus et envoyés : les mêmes requêtes servent aux autres messages, mais
   l'usage réel dans l'application reste à observer.
@@ -328,8 +342,9 @@ travail locales, non versionnées.
   (`outlook.office.com`, `outlook.office365.com`, `outlook.cloud.microsoft`) sont acceptés et
   les appels utilisent des chemins relatifs à l'origine de la page.
 - **Tests réels sur Windows et Linux.** Le développement se fait sur macOS. La CI lance le
-  vrai moteur de chaque OS sur une page locale (`engine-check`), mais les critères qui
-  demandent une vraie session (`whoami`) devront être vérifiés à la main sur Windows et Linux.
+  vrai moteur de chaque OS sur une page locale (`engine-check`) ; ce qui demande une vraie
+  session se vérifie à la main sur Windows et Linux, comme le 2026-12-17, à chaque nouvelle
+  écriture.
 - **Toolchains anciennes sur macOS récent.** Sur la machine de développement, Rust 1.96 et
   antérieur ne chargent plus les proc-macros (éditeur de liens du système trop récent).
   D'où la toolchain épinglée.
@@ -344,7 +359,8 @@ Ce qui dépend de l'utilisateur :
 
 Sans attendre :
 
-3. Réponses et transferts créés côté serveur (`ReplyToItem`), avec une étape de plus dans
-   `write-check`.
-4. Jalons bonus, dans l'ordre : M6 (temps réel et notifications), M7, M8, puis la fin de
-   M9. Une release se publie par un tag `vX.Y.Z` qui nomme la version de `Cargo.toml`.
+3. La suite est dans [ROADMAP.md](ROADMAP.md), section « Next » : icône système et instance
+   unique, notifications puis temps réel (M6), serveur MCP (M8), calendrier (M7). M8 passe
+   avant M7 : il s'appuie sur le cache et les brouillons, alors que les appels du calendrier
+   restent à découvrir. Une release se publie en montant la version de `Cargo.toml`, puis en
+   fusionnant `develop` dans `main`.

@@ -174,6 +174,7 @@ impl Default for Sync {
     }
 }
 
+/// Read, and without effect until notifications are built (milestone M6).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Notifications {
@@ -216,6 +217,7 @@ pub struct Images {
     pub remote: RemotePictures,
 }
 
+/// Read, and without effect until the MCP server is built (milestone M8).
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Mcp {

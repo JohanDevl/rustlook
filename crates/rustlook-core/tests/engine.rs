@@ -1065,6 +1065,42 @@ async fn a_reply_is_written_from_the_cache_and_sent_like_any_message() {
 }
 
 #[tokio::test]
+async fn a_forward_keeps_the_files_of_its_original_through_edits_and_reopening() {
+    let world = World::synced().await;
+    let id = world.id("demo-02");
+    let body = world.engine.body(id).await.unwrap();
+    let message = world.store.message(id).unwrap().unwrap();
+    let labels = QuoteLabels::default();
+    let mut forward = Draft::forward(&Original {
+        message: &message,
+        html: &body.html,
+        date: "today",
+        labels: &labels,
+    });
+    forward.body = "For you.".into();
+    let names = |draft: &Draft| -> Vec<String> {
+        draft.carried.iter().map(|file| file.name.clone()).collect()
+    };
+    let saved = world
+        .engine
+        .save_draft(world.account, &mut forward)
+        .await
+        .unwrap();
+    assert_eq!(names(&forward), ["settings.png"]);
+    assert!(world.store.message(saved).unwrap().unwrap().has_attachments);
+
+    forward.body.push_str(" And more.");
+    world
+        .engine
+        .save_draft(world.account, &mut forward)
+        .await
+        .unwrap();
+    assert_eq!(names(&forward), ["settings.png"], "an edit changes nothing");
+    let reopened = world.engine.open_draft(saved).await.unwrap();
+    assert_eq!(names(&reopened), ["settings.png"]);
+}
+
+#[tokio::test]
 async fn nothing_is_written_or_sent_from_a_read_only_mailbox() {
     let world = World::synced().await;
     let engine = MailEngine::new(

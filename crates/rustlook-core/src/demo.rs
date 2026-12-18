@@ -10,11 +10,14 @@ use std::sync::Mutex;
 use rustlook_bridge::engine::BoxFuture;
 use rustlook_store::{FolderKind, Importance, NewAttachment, NewFolder, NewMessage, Recipient};
 
-use crate::compose::OutgoingMessage;
+use crate::compose::{CarriedFile, ComposeKind, OutgoingMessage};
 use crate::source::{
     BodyContent, FetchedBody, FoundMessage, MailSource, Mailbox, MessagePage, SavedDraft, Session,
     SourceError, SourceResult,
 };
+
+/// What the ids of the files added to a draft start with, unlike those of a forwarded message.
+const ADDED_FILE: &str = "file-";
 
 const MINUTE: i64 = 60_000;
 const HOUR: i64 = 60 * MINUTE;
@@ -39,6 +42,9 @@ struct State {
     offline: bool,
     signed_out: bool,
     refusal: Option<String>,
+    /// Whether replies and forwards are saved as new messages, as when Outlook Web refuses to
+    /// make them from their original.
+    plain_replies: bool,
     new_ids_on_move: bool,
     calls: Vec<String>,
     revision: u64,
@@ -125,6 +131,12 @@ impl DemoSource {
             kind,
             ..NewFolder::default()
         });
+    }
+
+    /// Saves the next replies and forwards as new messages instead of making them from their
+    /// original.
+    pub fn refuse_threading(&self) {
+        self.lock().plain_replies = true;
     }
 
     /// Puts a message on the "server".
@@ -504,6 +516,33 @@ impl MailSource for DemoSource {
                 "save_draft {}",
                 message.remote_id.as_deref().unwrap_or("new")
             ))?;
+            // As Outlook does: an answer joins the conversation of its original, and a
+            // forward takes the files of the original along.
+            let original = message
+                .reference
+                .as_deref()
+                .filter(|_| existing.is_none() && message.kind != ComposeKind::New)
+                .filter(|_| !state.plain_replies)
+                .and_then(|reference| state.position(reference));
+            let carried: Vec<NewAttachment> = match (existing, original) {
+                (Some(index), _) => state.messages[index]
+                    .attachments
+                    .iter()
+                    .filter(|file| !file.remote_id.starts_with(ADDED_FILE))
+                    .cloned()
+                    .collect(),
+                (None, Some(index)) if message.kind == ComposeKind::Forward => state.messages
+                    [index]
+                    .attachments
+                    .iter()
+                    .filter(|file| !file.is_inline)
+                    .cloned()
+                    .collect(),
+                _ => Vec::new(),
+            };
+            let conversation_id = existing
+                .or(original)
+                .and_then(|index| state.messages[index].header.conversation_id.clone());
             let header = NewMessage {
                 sender: Recipient::new(&state.mailbox.display_name, &state.mailbox.address),
                 to: message.to.clone(),
@@ -514,23 +553,23 @@ impl MailSource for DemoSource {
                 received_at: Some(message.composed_at),
                 is_read: true,
                 is_draft: true,
-                has_attachments: !message.attachments.is_empty(),
+                has_attachments: !(message.attachments.is_empty() && carried.is_empty()),
                 size: message.html.len() as i64,
                 ..NewMessage::default()
             };
-            let attachments = message
+            let added = message
                 .attachments
                 .iter()
                 .enumerate()
                 .map(|(index, file)| NewAttachment {
-                    remote_id: format!("file-{index}"),
+                    remote_id: format!("{ADDED_FILE}{index}"),
                     name: file.name.clone(),
                     mime_type: file.mime_type.clone(),
                     size: file.size as i64,
                     is_inline: false,
                     content_id: None,
-                })
-                .collect();
+                });
+            let attachments = carried.iter().cloned().chain(added).collect();
             let index = match existing {
                 Some(index) => index,
                 None => {
@@ -553,7 +592,7 @@ impl MailSource for DemoSource {
             let draft = &mut state.messages[index];
             draft.header = NewMessage {
                 remote_id: draft.header.remote_id.clone(),
-                conversation_id: draft.header.conversation_id.clone(),
+                conversation_id,
                 ..header
             };
             draft.body = BodyContent::Html(message.html.clone());
@@ -562,6 +601,14 @@ impl MailSource for DemoSource {
             Ok(SavedDraft {
                 remote_id: state.messages[index].header.remote_id.clone(),
                 change_key: state.messages[index].header.change_key.clone(),
+                threaded: original.is_some(),
+                carried: carried
+                    .into_iter()
+                    .map(|file| CarriedFile {
+                        name: file.name,
+                        size: u64::try_from(file.size).unwrap_or_default(),
+                    })
+                    .collect(),
             })
         })
     }

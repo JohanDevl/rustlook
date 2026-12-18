@@ -5,11 +5,9 @@
 //! there, and every API call is a `fetch` run inside that page over the Chrome DevTools
 //! Protocol. Tokens and cookies stay in the page: only JSON answers come back to Rust.
 //!
-//! What is here so far: the session states shown to the UI ([`SessionState`]), the error type
-//! ([`BridgeError`]) and the scrubbing of anything that looks like a credential before it is
-//! logged or written to disk ([`redact`]).
-//!
-//! The engine hosts, the CDP client and the `owa` endpoint module arrive with milestone M1.
+//! The web engines are in [`engine`], the DevTools client in [`cdp`], the live page and its
+//! session in [`live`], and the calls of Outlook Web in [`owa`]. Anything that looks like a
+//! credential is scrubbed before it is logged or written to disk ([`redact`]).
 
 pub mod bridge;
 pub mod cdp;

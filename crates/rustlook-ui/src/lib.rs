@@ -136,7 +136,11 @@ fn live_backend(config: &Config) -> Result<Backend, String> {
     };
     // What the settings ask for, within what has been proven on a real mailbox.
     let writes = owa_source::proven(config.mailbox.permissions());
-    let source = Arc::new(OwaSource::new(bridge.clone()).allowing(writes));
+    let source = Arc::new(
+        OwaSource::new(bridge.clone())
+            .allowing(writes)
+            .threading_replies(owa_source::THREADED_REPLIES_PROVEN),
+    );
     Ok(Backend {
         engine: MailEngine::new(Arc::new(store), source, SyncOptions::from(&config.sync))
             .with_attachment_dir(paths.attachments_dir())

@@ -120,6 +120,10 @@ enum Command {
         /// must add nothing); with --send-to-self it goes with the message.
         #[arg(long)]
         attachments: bool,
+        /// With --send-to-self: replies to the message that arrived, to its sender and to
+        /// all, and forwards it, to yourself only. Sends the reply, throws the others away.
+        #[arg(long)]
+        replies: bool,
         /// Only counts what earlier checks left in the mailbox. Changes nothing.
         #[arg(long)]
         leftovers: bool,
@@ -253,6 +257,7 @@ fn main() -> anyhow::Result<()> {
             moves,
             send_to_self,
             attachments,
+            replies,
             leftovers,
             clean,
             no_sign_in,
@@ -262,6 +267,7 @@ fn main() -> anyhow::Result<()> {
             profile_dir: session.profile_dir()?,
             sign_in_timeout: session.sign_in_timeout(),
             sign_in: !no_sign_in,
+            replies,
             leftovers,
             clean,
             writes: rustlook_core::owa_source::Writes {

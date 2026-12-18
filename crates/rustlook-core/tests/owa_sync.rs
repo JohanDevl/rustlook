@@ -291,7 +291,7 @@ async fn an_expired_session_is_told_apart_from_a_refusal() {
 // Writes: closed by default, opened one kind at a time
 // ---------------------------------------------------------------------------------------
 
-use rustlook_core::compose::Draft;
+use rustlook_core::compose::{CarriedFile, ComposeKind, Draft};
 use rustlook_core::owa_source::Writes;
 use rustlook_core::source::MailSource;
 use rustlook_store::Recipient;
@@ -535,6 +535,176 @@ async fn files_go_to_the_draft_before_it_is_sent_each_once() {
     let error = source.send_draft(&message).await.unwrap_err();
     assert!(error.to_string().contains("gone.pdf"), "{error}");
     assert_eq!(actions(&bridge), ["GetItem"]);
+}
+
+fn answer_to(kind: ComposeKind) -> rustlook_core::compose::OutgoingMessage {
+    let mut message = outgoing(None);
+    message.kind = kind;
+    message.reference = Some("ORIGINAL".into());
+    message
+}
+
+/// Outlook Web with a message to answer, which has one file. `create` answers `CreateItem`.
+fn with_an_original(
+    create: impl Fn(&str) -> Result<Response, BridgeError> + Send + Sync + 'static,
+) -> MockBridge {
+    MockBridge::new(move |request: &Request| {
+        let body = &request.body.as_ref().unwrap()["Body"];
+        match request.headers["Action"].as_str() {
+            "GetItem" => {
+                assert_eq!(body["ItemIds"][0]["Id"], "ORIGINAL");
+                Ok(Response::ok(
+                    json!({"Body": {"ResponseMessages": {"Items": [
+                        {"ResponseClass": "Success", "Items": [{
+                            "ItemId": {"Id": "ORIGINAL", "ChangeKey": "CK-now"},
+                            "Body": {"BodyType": "HTML", "Value": "<p>Bonjour</p>"},
+                            "Attachments": [
+                                {"AttachmentId": {"Id": "A1"}, "Name": "report.pdf", "IsInline": false, "Size": 10},
+                                {"AttachmentId": {"Id": "A2"}, "Name": "logo.png", "IsInline": true, "Size": 10}
+                            ]
+                        }]}
+                    ]}}}),
+                ))
+            }
+            "CreateItem" => create(body["Items"][0]["__type"].as_str().unwrap()),
+            other => panic!("unexpected call to {other}"),
+        }
+    })
+}
+
+#[tokio::test]
+async fn a_reply_or_a_forward_is_made_from_its_original() {
+    for (kind, item_type, files) in [
+        (ComposeKind::Reply, "ReplyToItem:#Exchange", 0),
+        (ComposeKind::ReplyAll, "ReplyAllToItem:#Exchange", 0),
+        (ComposeKind::Forward, "ForwardItem:#Exchange", 1),
+    ] {
+        let bridge = Arc::new(with_an_original(|_| {
+            Ok(Response::ok(fixture("create-item.json")))
+        }));
+        let source = OwaSource::new(bridge.clone())
+            .allowing(Writes::ALL)
+            .threading_replies(true);
+        let saved = source.save_draft(&answer_to(kind)).await.unwrap();
+        assert!(saved.threaded);
+        // A forward takes the files of the original along, not the pictures of its text.
+        let carried: Vec<&str> = saved
+            .carried
+            .iter()
+            .map(|file| file.name.as_str())
+            .collect();
+        assert_eq!(carried, ["report.pdf"][..files], "{item_type}");
+        assert_eq!(actions(&bridge), ["GetItem", "CreateItem SaveOnly"]);
+        let request = &bridge.requests()[1];
+        let item = &request.body.as_ref().unwrap()["Body"]["Items"][0];
+        assert_eq!(item["__type"], item_type);
+        assert_eq!(
+            item["ReferenceItemId"]["ChangeKey"], "CK-now",
+            "the version the original has now"
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_reply_is_a_new_message_until_threading_is_asked_for() {
+    let bridge = Arc::new(writable_outlook_web());
+    let source = OwaSource::new(bridge.clone()).allowing(Writes::ALL);
+    let saved = source
+        .save_draft(&answer_to(ComposeKind::Reply))
+        .await
+        .unwrap();
+    assert!(!saved.threaded);
+    assert_eq!(actions(&bridge), ["CreateItem SaveOnly"]);
+
+    // Nor does threading open writes by itself.
+    let source = OwaSource::new(bridge.clone()).threading_replies(true);
+    assert!(
+        source
+            .save_draft(&answer_to(ComposeKind::Reply))
+            .await
+            .is_err()
+    );
+    assert_eq!(bridge.requests().len(), 1, "nothing more was asked");
+}
+
+#[tokio::test]
+async fn a_reply_refused_for_its_original_is_saved_as_a_new_message() {
+    let bridge = Arc::new(with_an_original(|item_type| {
+        Ok(Response::ok(if item_type == "Message:#Exchange" {
+            fixture("create-item.json")
+        } else {
+            json!({"Body": {"ResponseMessages": {"Items": [
+                {"ResponseClass": "Error", "ResponseCode": "ErrorItemNotFound", "MessageText": "The specified object was not found in the store."}
+            ]}}})
+        }))
+    }));
+    let source = OwaSource::new(bridge.clone())
+        .allowing(Writes::ALL)
+        .threading_replies(true);
+    let saved = source
+        .save_draft(&answer_to(ComposeKind::Forward))
+        .await
+        .unwrap();
+    assert!(!saved.threaded);
+    assert!(saved.carried.is_empty(), "a new message has no file yet");
+    assert_eq!(
+        actions(&bridge),
+        ["GetItem", "CreateItem SaveOnly", "CreateItem SaveOnly"]
+    );
+}
+
+#[tokio::test]
+async fn a_reply_that_may_have_been_created_is_not_also_saved_as_a_new_message() {
+    let bridge = Arc::new(with_an_original(|_| {
+        Err(BridgeError::Timeout(std::time::Duration::from_secs(30)))
+    }));
+    let source = OwaSource::new(bridge.clone())
+        .allowing(Writes::ALL)
+        .threading_replies(true);
+    let error = source
+        .save_draft(&answer_to(ComposeKind::Reply))
+        .await
+        .unwrap_err();
+    assert!(error.is_transient(), "{error}");
+    assert_eq!(actions(&bridge), ["GetItem", "CreateItem SaveOnly"]);
+}
+
+#[tokio::test]
+async fn a_file_named_like_one_of_the_forwarded_message_is_still_added() {
+    let folder = tempfile::tempdir().unwrap();
+    let report = folder.path().join("report.pdf");
+    std::fs::write(&report, b"%PDF-1.7 mine").unwrap();
+    // The server has the file of the original, then also the one the user added.
+    for (on_server, expected) in [
+        (1, &["GetItem", "CreateAttachment"][..]),
+        (2, &["GetItem"][..]),
+    ] {
+        let bridge = Arc::new(MockBridge::new(move |request: &Request| {
+            let item = match request.headers["Action"].as_str() {
+                "GetItem" => {
+                    let files = vec![
+                        json!({"AttachmentId": {"Id": "A"}, "Name": "report.pdf", "IsInline": false, "Size": 10});
+                        on_server
+                    ];
+                    json!({"ResponseClass": "Success", "Items": [{"Attachments": files}]})
+                }
+                "CreateAttachment" => json!({"ResponseClass": "Success", "Attachments": []}),
+                other => panic!("unexpected call to {other}"),
+            };
+            Ok(Response::ok(
+                json!({"Body": {"ResponseMessages": {"Items": [item]}}}),
+            ))
+        }));
+        let source = OwaSource::new(bridge.clone()).allowing(Writes::ALL);
+        let mut message = outgoing(Some("DRAFT"));
+        message.attachments = vec![file(&report, "report.pdf")];
+        message.carried = vec![CarriedFile {
+            name: "report.pdf".into(),
+            size: 10,
+        }];
+        source.attach_files(&message).await.unwrap();
+        assert_eq!(actions(&bridge), expected);
+    }
 }
 
 #[tokio::test]

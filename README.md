@@ -14,7 +14,8 @@ A native, keyboard-first client for Outlook (Microsoft 365), written in Rust wit
 > [!NOTE]
 > Early development. Rustlook reads, searches, files and writes mail on a Microsoft 365
 > mailbox, on Windows, Linux and macOS; every kind of request it makes was tried on a real
-> one. [PLAN.md](PLAN.md) tracks the milestones and the open problems.
+> one. [ROADMAP.md](ROADMAP.md) says what works, what is missing and what comes next;
+> [PLAN.md](PLAN.md) tracks the milestones, the decisions and the open problems.
 
 ## Why
 
@@ -143,8 +144,8 @@ Left out, the default, Rustlook does what a mail client does. Sending always ask
 
 - **Nothing is deleted for good.** Deleting moves a message to Deleted Items; emptying
   that folder is left to Outlook.
-- **A reply is a new message that quotes the original.** It is not yet created as a reply
-  on the server, so Outlook may not thread it with the message it answers.
+- **The files of a forwarded message cannot be taken out of the forward.** They go along, and
+  show once the draft is saved.
 - **On Linux, mail is drawn with native widgets.** Text, headings, lists, quotes, simple
   tables, links and pictures are shown; the colors, fonts and layouts of a newsletter are
   not (`o` opens Outlook on the web for those). On macOS and Windows a message is drawn by
@@ -155,13 +156,14 @@ Left out, the default, Rustlook does what a mail client does. Sending always ask
 - **Files are added to the draft when it is sent**, not while it is written (up to 25 MB in
   all). A draft saved by Rustlook shows its files in Outlook only once it was sent.
 - **One account, mail only.** No calendar, no contacts, no shared mailboxes, no rules.
+- **No notifications and no tray icon.** Closing the window quits.
 - **No push.** New mail is checked for every 30 seconds while the window is in front, every
   5 minutes otherwise (`[sync]` in `config.toml`).
 - **Windows keeps the session only where it can** (see Requirements).
 - **Internal APIs.** Everything rests on what Outlook on the web does today. When Microsoft
   changes it, Rustlook breaks until it is updated.
-- **No installers yet.** Build from source. Binaries built by the release workflow are not
-  signed, so Windows and macOS warn before running them.
+- **No automatic update, and no signature.** A new version is downloaded by hand, and Windows
+  and macOS warn before they run it.
 
 ## Build from source
 
@@ -192,7 +194,7 @@ sudo apt install build-essential pkg-config libfontconfig-dev libwayland-dev \
 | `rustlook-core` | Models, sync engine, actions. No UI dependency |
 | `rustlook-store` | SQLite cache, migrations, full-text search |
 | `rustlook-bridge` | Web engine, DevTools protocol, Outlook on the web endpoints |
-| `rustlook-mcp` | Local MCP server for AI agents: read, search and draft, never send |
+| `rustlook-mcp` | Placeholder for a local MCP server for AI agents (read, search and draft, never send). Not built yet |
 | `rustlook-dev` | Developer tools |
 
 Dependencies point one way: `ui -> core -> (bridge, store)` and `mcp -> core`.
