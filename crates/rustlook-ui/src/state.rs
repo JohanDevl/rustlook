@@ -673,6 +673,16 @@ impl AppState {
         }
     }
 
+    /// Checks for new mail, unless the user has to sign in: there is nothing to ask yet.
+    pub fn check_mail(&mut self, cx: &mut Context<Self>) {
+        if !matches!(
+            self.activity,
+            Activity::Syncing | Activity::SigningIn | Activity::SignInRequired
+        ) {
+            self.sync(cx);
+        }
+    }
+
     /// Checks for new mail from now on: often while Rustlook is in front, rarely otherwise.
     pub fn start_polling(&mut self, cx: &mut Context<Self>) {
         let focused = Duration::from_secs(self.config.sync.poll_focused_seconds);
@@ -684,15 +694,7 @@ impl AppState {
                 };
                 let wait = if in_front { focused } else { background };
                 cx.background_executor().timer(wait).await;
-                let alive = this.update(cx, |state, cx| {
-                    // Not while the user has to sign in: there is nothing to ask yet.
-                    if !matches!(
-                        state.activity,
-                        Activity::Syncing | Activity::SigningIn | Activity::SignInRequired
-                    ) {
-                        state.sync(cx);
-                    }
-                });
+                let alive = this.update(cx, |state, cx| state.check_mail(cx));
                 if alive.is_err() {
                     break;
                 }
@@ -1128,6 +1130,15 @@ impl AppState {
     pub fn set_theme(&mut self, theme: config::Theme, cx: &mut Context<Self>) {
         if self.config.general.theme != theme {
             self.config.general.theme = theme;
+            self.save_config();
+            cx.notify();
+        }
+    }
+
+    /// Whether closing the window leaves Rustlook running.
+    pub fn set_close_to_tray(&mut self, stay: bool, cx: &mut Context<Self>) {
+        if self.config.general.close_to_tray != stay {
+            self.config.general.close_to_tray = stay;
             self.save_config();
             cx.notify();
         }

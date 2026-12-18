@@ -676,6 +676,10 @@ fn the_settings_change_the_pictures_at_once_and_are_saved(cx: &mut TestAppContex
         Config::load(&path).unwrap().images.remote,
         RemotePictures::Always
     );
+
+    app.state
+        .update(cx, |state, cx| state.set_close_to_tray(false, cx));
+    assert!(!Config::load(&path).unwrap().general.close_to_tray);
 }
 
 #[gpui_kit::test]

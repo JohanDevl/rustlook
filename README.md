@@ -102,7 +102,7 @@ Everything is reachable from the keyboard. `Ctrl` is `Cmd` on macOS.
 | `Ctrl+K` | Command palette: every command and every folder |
 | `Ctrl+1` / `2` / `3` | Focus the folders, the list, the reading pane |
 | `i` / `Shift+I` | Show the remote pictures of the open message / always for this sender (by default only colleagues' load by themselves; see Settings) |
-| `Cmd+,` / `Ctrl+,` | Settings: pictures from the web, theme, conversations |
+| `Cmd+,` / `Ctrl+,` | Settings: pictures from the web, theme, conversations, closing the window |
 | `p` | Open an attachment with the app your OS has for it; programs and scripts are only shown in their folder |
 | `o` | Open Outlook on the web in your browser |
 | `Ctrl+R` | Check for new mail now |
@@ -125,6 +125,13 @@ The text of a message is typed in Markdown (`**bold**`, `*italic*`, `- list`,
 `[link](https://…)`) and sent as HTML. The draft saves itself in the Drafts folder of the
 mailbox while you write, and `Enter` on a draft opens it again. Nothing is sent before you
 confirm.
+
+Closing the window leaves Rustlook running: its icon in the menu bar (macOS) or in the
+notification area (Windows, Linux) brings the window back, and so does starting Rustlook
+again or, on macOS, clicking its Dock icon. `Ctrl+Q` and the menu of the icon quit. A message
+being written is saved in Drafts before the window closes. Settings has a switch to quit
+instead (`[general] close_to_tray = false` in `config.toml`). Where the desktop shows no such
+icon, as GNOME without the AppIndicator extension, closing the window quits.
 
 Keys can be changed in the `[keys]` table of `config.toml`; `rustlook-dev paths` prints where
 that file, the cache and the browser profile live.
@@ -156,7 +163,7 @@ Left out, the default, Rustlook does what a mail client does. Sending always ask
 - **Files are added to the draft when it is sent**, not while it is written (up to 25 MB in
   all). A draft saved by Rustlook shows its files in Outlook only once it was sent.
 - **One account, mail only.** No calendar, no contacts, no shared mailboxes, no rules.
-- **No notifications and no tray icon.** Closing the window quits.
+- **No notifications yet.** Rustlook only shows new mail in its window.
 - **No push.** New mail is checked for every 30 seconds while the window is in front, every
   5 minutes otherwise (`[sync]` in `config.toml`).
 - **Windows keeps the session only where it can** (see Requirements).
