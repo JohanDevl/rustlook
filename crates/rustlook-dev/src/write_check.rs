@@ -12,18 +12,21 @@
 //!   (to the deleted items, never for good);
 //! - `--send-to-self`: sends that draft, to the owner of the mailbox only;
 //! - `--attachments`: adds a small text file the check writes to that draft, twice (the
-//!   second time must add nothing); with `--send-to-self` it goes with the message.
+//!   second time must add nothing); with `--send-to-self` it goes with the message;
+//! - `--replies`, with `--send-to-self`: replies to the message that arrived, to its sender
+//!   and to all, and forwards it, always to the owner only; sends the reply, throws the other
+//!   two away.
 
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
-use anyhow::{Context, ensure};
+use anyhow::{Context, bail, ensure};
 use rustlook_bridge::engine::{self, EngineConfig, EngineKind};
 use rustlook_bridge::{LiveBridge, LiveOptions, SessionState};
-use rustlook_core::compose::{Draft, DraftAttachment};
+use rustlook_core::compose::{ComposeKind, Draft, DraftAttachment, forward_subject, reply_subject};
 use rustlook_core::owa_source::{OwaSource, Writes};
-use rustlook_core::source::MailSource;
+use rustlook_core::source::{BodyContent, MailSource, Mailbox};
 use rustlook_core::store::{FolderKind, NewFolder, NewMessage, Recipient};
 
 pub struct Options {
@@ -34,6 +37,8 @@ pub struct Options {
     pub sign_in: bool,
     /// The kinds of writes the owner of the mailbox agreed to try.
     pub writes: Writes,
+    /// Also replies to and forwards the message sent to oneself.
+    pub replies: bool,
     /// Only counts what earlier checks left in the mailbox. Reads, changes nothing.
     pub leftovers: bool,
     /// Moves what earlier checks left to the deleted items. Needs the right to move.
@@ -114,6 +119,209 @@ impl Check {
         step(what);
         Ok(())
     }
+
+    /// Waits until a message sent to oneself has left the drafts and arrived. Returns it and
+    /// its copy in the sent items.
+    async fn delivered(&self, subject: &str) -> anyhow::Result<(NewMessage, NewMessage)> {
+        // Sending is not instant: the draft leaves its folder, the message arrives and the
+        // copy is filed a moment later, in no fixed order.
+        let deadline = tokio::time::Instant::now() + DELIVERY_TIMEOUT;
+        let (mut left_drafts, mut received, mut sent) = (false, None, None);
+        loop {
+            if !left_drafts {
+                left_drafts = self
+                    .find_subject(FolderKind::Drafts, subject)
+                    .await?
+                    .is_none();
+            }
+            if received.is_none() {
+                received = self.find_subject(FolderKind::Inbox, subject).await?;
+            }
+            if sent.is_none() {
+                sent = self.find_subject(FolderKind::Sent, subject).await?;
+            }
+            if left_drafts && let (Some(received), Some(sent)) = (&received, &sent) {
+                return Ok((received.clone(), sent.clone()));
+            }
+            if tokio::time::Instant::now() >= deadline {
+                ensure!(left_drafts, "the sent draft is still in the Drafts folder");
+                ensure!(
+                    received.is_some(),
+                    "the message sent to yourself did not arrive in the inbox in time"
+                );
+                ensure!(sent.is_some(), "no copy was kept in the sent items");
+            }
+            tokio::time::sleep(POLL).await;
+        }
+    }
+}
+
+/// What the quoted original says in the answers of the check, to count it in what the server
+/// keeps.
+const QUOTE_MARK: &str = "quoted once by rustlook-dev";
+
+/// The end of the body of the test message, which no answer of the check repeats: found in an
+/// answer, it says that the server wrote a quote of its own.
+const ORIGINAL_MARK: &str = "It can be deleted.";
+
+/// Whether an answer says what the check wrote, and nothing the server added.
+fn check_quote(content: &BodyContent, name: &str) -> anyhow::Result<()> {
+    let BodyContent::Html(html) = content else {
+        bail!("{name} is not in HTML");
+    };
+    ensure!(
+        html.matches(QUOTE_MARK).count() == 1,
+        "{name} does not quote its original once"
+    );
+    ensure!(
+        !html.contains(ORIGINAL_MARK),
+        "Outlook Web added a quote of its own to {name}"
+    );
+    Ok(())
+}
+
+/// Answers the message the check received from itself in each way, and forwards it. Every
+/// answer is a draft addressed to the owner of the mailbox only. The reply is sent, the others
+/// are thrown away. Returns the ids of the reply, as received and as sent.
+async fn check_replies(
+    check: &Check,
+    owner: &Mailbox,
+    original: &NewMessage,
+    with_file: bool,
+) -> anyhow::Result<Vec<String>> {
+    ensure!(
+        original.conversation_id.is_some(),
+        "the message that arrived has no conversation"
+    );
+    let me = Recipient::new(owner.display_name.clone(), owner.address.clone());
+    let is_me = |people: &[Recipient]| matches!(people, [only] if only.address.eq_ignore_ascii_case(&owner.address));
+    let mut sent_ids = Vec::new();
+    for (kind, name) in [
+        (ComposeKind::ReplyAll, "a reply to all"),
+        (ComposeKind::Forward, "a forward"),
+        (ComposeKind::Reply, "a reply"),
+    ] {
+        let mut draft = Draft::new();
+        draft.kind = kind;
+        draft.reference = Some(original.remote_id.clone());
+        // Not where an answer goes by itself: the server must add nobody on its own.
+        draft.cc = vec![me.clone()];
+        draft.subject = match kind {
+            ComposeKind::Forward => forward_subject(&original.subject),
+            _ => reply_subject(&original.subject),
+        };
+        draft.body = "This answer was written by `rustlook-dev write-check`.".into();
+        draft.quote = Some(format!("<hr><blockquote>{QUOTE_MARK}</blockquote>"));
+        let saved = check
+            .source
+            .save_draft(&draft.outgoing(0))
+            .await
+            .with_context(|| format!("saving {name}"))?;
+        let id = saved.remote_id.clone();
+        ensure!(
+            saved.threaded,
+            "Outlook Web refused to make {name} from its original (the log says why); it was \
+             saved as a new message, which is in your drafts"
+        );
+        check
+            .expect(&id, &format!("{name} is made from its original"), |saved| {
+                saved.is_draft
+                    && saved.subject == draft.subject
+                    && saved.conversation_id == original.conversation_id
+            })
+            .await?;
+        let details = check.source.body(&id).await.context("reading it back")?;
+        let people = details.recipients.clone().unwrap_or_default();
+        ensure!(
+            people.to.is_empty() && is_me(&people.cc) && people.bcc.is_empty(),
+            "{name} has other recipients than those it was given"
+        );
+        check_quote(&details.content, name)?;
+        let files: Vec<&str> = details
+            .attachments
+            .iter()
+            .filter(|file| !file.is_inline)
+            .map(|file| file.name.as_str())
+            .collect();
+        let carried: Vec<&str> = saved
+            .carried
+            .iter()
+            .map(|file| file.name.as_str())
+            .collect();
+        ensure!(
+            files == carried,
+            "{name} has {} file(s) where {} were expected",
+            files.len(),
+            carried.len()
+        );
+        ensure!(
+            kind != ComposeKind::Forward || !with_file || files == [ATTACHMENT_NAME],
+            "the forward did not take the file of its original along"
+        );
+        step(&format!(
+            "{name} keeps its own recipients, quotes once and has {} file(s)",
+            files.len()
+        ));
+
+        // Taking a recipient out must hold: the send writes the recipients the same way.
+        draft.remote_id = Some(id.clone());
+        draft.change_key = saved.change_key;
+        draft.to = vec![me.clone()];
+        draft.cc = Vec::new();
+        let saved = check
+            .source
+            .save_draft(&draft.outgoing(0))
+            .await
+            .with_context(|| format!("editing {name}"))?;
+        ensure!(saved.remote_id == id, "editing {name} gave it another id");
+        draft.change_key = saved.change_key;
+        let details = check.source.body(&id).await.context("reading it back")?;
+        check_quote(&details.content, name)?;
+        let people = details.recipients.unwrap_or_default();
+        ensure!(
+            is_me(&people.to) && people.cc.is_empty() && people.bcc.is_empty(),
+            "a recipient taken out of {name} is still there"
+        );
+        step(&format!("{name} is edited, recipients taken out included"));
+
+        if kind != ComposeKind::Reply {
+            check
+                .source
+                .discard_draft(&id)
+                .await
+                .with_context(|| format!("discarding {name}"))?;
+            continue;
+        }
+        check
+            .source
+            .send_draft(&draft.outgoing(0))
+            .await
+            .context("sending the reply")?;
+        let (received, sent) = check.delivered(&draft.subject).await?;
+        ensure!(
+            received.conversation_id == original.conversation_id
+                && sent.conversation_id == original.conversation_id,
+            "the reply is not in the conversation of its original"
+        );
+        let arrived = check
+            .source
+            .body(&received.remote_id)
+            .await
+            .context("reading the reply that arrived")?;
+        check_quote(&arrived.content, "the reply that arrived")?;
+        step("the reply is sent and arrives in the conversation of its original");
+        sent_ids.extend([received.remote_id, sent.remote_id]);
+    }
+    Ok(sent_ids)
+}
+
+/// Whether a check wrote the message with this subject: a test message, or an answer to one.
+fn is_from_a_check(subject: &str) -> bool {
+    let subject = ["RE: ", "FW: "]
+        .iter()
+        .find_map(|prefix| subject.strip_prefix(prefix))
+        .unwrap_or(subject);
+    subject.starts_with(SUBJECT_PREFIX)
 }
 
 /// Counts the messages earlier checks left, folder by folder. Reads only.
@@ -138,7 +346,7 @@ async fn leftovers(bridge: Arc<LiveBridge>) -> anyhow::Result<()> {
         let found: Vec<&NewMessage> = page
             .messages
             .iter()
-            .filter(|message| message.subject.starts_with(SUBJECT_PREFIX))
+            .filter(|message| is_from_a_check(&message.subject))
             .collect();
         let drafts = found.iter().filter(|message| message.is_draft).count();
         println!("  {name}: {} ({drafts} still drafts)", found.len());
@@ -168,7 +376,7 @@ async fn clean(bridge: Arc<LiveBridge>, writes: Writes) -> anyhow::Result<()> {
         left.extend(
             page.messages
                 .into_iter()
-                .filter(|message| message.subject.starts_with(SUBJECT_PREFIX))
+                .filter(|message| is_from_a_check(&message.subject))
                 .map(|message| message.remote_id),
         );
     }
@@ -197,6 +405,10 @@ pub async fn run(options: Options) -> anyhow::Result<()> {
         writes.drafts || options.leftovers || options.clean,
         "every check works on a draft the tool creates: --drafts is needed"
     );
+    ensure!(
+        !options.replies || writes.send,
+        "--replies answers the message the check sends to yourself: --send-to-self is needed"
+    );
     let mut config = EngineConfig::new(options.profile_dir);
     config.kind = options.kind;
     config.browser_path = options.browser_path;
@@ -219,7 +431,7 @@ pub async fn run(options: Options) -> anyhow::Result<()> {
         } else if options.clean {
             clean(bridge.clone(), writes).await
         } else {
-            checks(bridge.clone(), writes)
+            checks(bridge.clone(), writes, options.replies)
                 .await
                 .map(|()| println!("write check passed"))
         }
@@ -229,22 +441,27 @@ pub async fn run(options: Options) -> anyhow::Result<()> {
     outcome
 }
 
-async fn checks(bridge: Arc<LiveBridge>, writes: Writes) -> anyhow::Result<()> {
+async fn checks(bridge: Arc<LiveBridge>, writes: Writes, replies: bool) -> anyhow::Result<()> {
     let kinds: Vec<&str> = [
         (writes.drafts, "drafts"),
         (writes.marks, "marks"),
         (writes.moves, "moves"),
         (writes.send, "sending to yourself"),
         (writes.attachments, "files"),
+        (replies, "replies"),
     ]
     .iter()
     .filter_map(|(allowed, name)| allowed.then_some(*name))
     .collect();
     println!(
-        "write check on the signed-in mailbox: {}. Only a draft made by this check is touched.",
+        "write check on the signed-in mailbox: {}. Only messages made by this check are touched.",
         kinds.join(", ")
     );
-    let source = Arc::new(OwaSource::new(bridge).allowing(writes));
+    let source = Arc::new(
+        OwaSource::new(bridge)
+            .allowing(writes)
+            .threading_replies(replies),
+    );
     let owner = source.mailbox().await.context("who owns the mailbox")?;
     ensure!(owner.address.contains('@'), "the mailbox gave no address");
     let check = Check {
@@ -261,8 +478,7 @@ async fn checks(bridge: Arc<LiveBridge>, writes: Writes) -> anyhow::Result<()> {
         owner.address.clone(),
     )];
     draft.subject = format!("{subject} (first save)");
-    draft.body =
-        "This message was written by `rustlook-dev write-check`. It can be deleted.".into();
+    draft.body = format!("This message was written by `rustlook-dev write-check`. {ORIGINAL_MARK}");
     let saved = source
         .save_draft(&draft.outgoing(0))
         .await
@@ -425,38 +641,8 @@ async fn checks(bridge: Arc<LiveBridge>, writes: Writes) -> anyhow::Result<()> {
             .await
             .context("sending the draft")?;
         step("Outlook Web accepted the draft for sending");
-        // Sending is not instant: the draft leaves its folder, the message arrives and the
-        // copy is filed a moment later, in no fixed order.
-        let deadline = tokio::time::Instant::now() + DELIVERY_TIMEOUT;
-        let (mut left_drafts, mut received, mut sent) = (false, None, None);
-        loop {
-            if !left_drafts {
-                left_drafts = check
-                    .find_subject(FolderKind::Drafts, &subject)
-                    .await?
-                    .is_none();
-            }
-            if received.is_none() {
-                received = check.find_subject(FolderKind::Inbox, &subject).await?;
-            }
-            if sent.is_none() {
-                sent = check.find_subject(FolderKind::Sent, &subject).await?;
-            }
-            if left_drafts && received.is_some() && sent.is_some() {
-                break;
-            }
-            if tokio::time::Instant::now() >= deadline {
-                ensure!(left_drafts, "the sent draft is still in the Drafts folder");
-                ensure!(
-                    received.is_some(),
-                    "the message sent to yourself did not arrive in the inbox in time"
-                );
-                ensure!(sent.is_some(), "no copy was kept in the sent items");
-            }
-            tokio::time::sleep(POLL).await;
-        }
+        let (received, sent) = check.delivered(&subject).await?;
         step("the draft left the Drafts folder");
-        let received = received.context("the message arrived")?;
         ensure!(
             received.sender.address.eq_ignore_ascii_case(&owner.address),
             "the message that arrived was not sent by the owner of the mailbox"
@@ -481,10 +667,15 @@ async fn checks(bridge: Arc<LiveBridge>, writes: Writes) -> anyhow::Result<()> {
             step("it arrives with its file");
         }
         step("a copy is kept in the sent items");
+        let answers = if replies {
+            check_replies(&check, &owner, &received, writes.attachments).await?
+        } else {
+            Vec::new()
+        };
 
         if writes.moves {
-            let mut leftovers = vec![received.remote_id];
-            leftovers.extend(sent.map(|message| message.remote_id));
+            let mut leftovers = vec![received.remote_id, sent.remote_id];
+            leftovers.extend(answers);
             source
                 .delete_messages(&leftovers)
                 .await
@@ -507,10 +698,10 @@ async fn checks(bridge: Arc<LiveBridge>, writes: Writes) -> anyhow::Result<()> {
                     .is_some(),
                 "the deleted test messages are not in the deleted items"
             );
-            step("both copies are deleted: they are in the deleted items");
+            step("the test messages are deleted: they are in the deleted items");
         } else {
             println!(
-                "        left in place: the message in your inbox and its copy in the sent items"
+                "        left in place: the test messages in your inbox and their copies in the sent items"
             );
         }
     } else {
@@ -541,6 +732,7 @@ async fn checks(bridge: Arc<LiveBridge>, writes: Writes) -> anyhow::Result<()> {
         (writes.moves, "moves"),
         (writes.send, "sending"),
         (writes.attachments, "files"),
+        (replies, "replies"),
     ]
     .iter()
     .filter_map(|(tried, name)| (!tried).then_some(*name))

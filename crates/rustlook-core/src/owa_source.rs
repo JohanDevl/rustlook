@@ -1,8 +1,8 @@
 //! The mailbox behind Outlook Web, through the bridge.
 //!
-//! This is where the answers of `rustlook_bridge::owa` become what the cache stores. For now
-//! the mailbox is only read: the calls that change it are refused here, and stay refused
-//! until each of them has been checked on a real mailbox with its owner watching.
+//! This is where the answers of `rustlook_bridge::owa` become what the cache stores. The calls
+//! that change the mailbox are refused here unless they were allowed, and the app only allows
+//! those that have been checked on a real mailbox with its owner watching ([`PROVEN`]).
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -12,11 +12,11 @@ use rustlook_bridge::engine::BoxFuture;
 use rustlook_bridge::owa::body::{BodyText, MessageDetails};
 use rustlook_bridge::owa::folders::Folder as OwaFolder;
 use rustlook_bridge::owa::items::{MessageSummary, Person};
-use rustlook_bridge::owa::write::{self, ItemRef};
-use rustlook_bridge::{Bridge, LiveBridge, Request, SessionState, owa};
+use rustlook_bridge::owa::write::{self, ItemRef, ResponseKind};
+use rustlook_bridge::{Bridge, BridgeError, LiveBridge, Request, SessionState, owa};
 use rustlook_store::{FolderKind, Importance, NewAttachment, NewFolder, NewMessage, Recipient};
 
-use crate::compose::OutgoingMessage;
+use crate::compose::{CarriedFile, ComposeKind, OutgoingMessage};
 use crate::source::{
     BodyContent, FetchedBody, FoundMessage, MailSource, Mailbox, MessagePage, Recipients,
     SavedDraft, Session, SourceError, SourceResult,
@@ -183,6 +183,17 @@ pub use crate::source::Writes;
 /// arrives with its file.
 pub const PROVEN: Writes = Writes::ALL;
 
+/// Whether replies and forwards made from their original (`ReplyToItem`, `ReplyAllToItem`,
+/// `ForwardItem`) have run on a real mailbox, with its owner watching, and did what they
+/// should. The app would save them as new messages that quote the original otherwise.
+///
+/// 2026-12-18, macOS, `rustlook-dev write-check --drafts --attachments --send-to-self
+/// --replies --moves`, run by the owner of the mailbox: a reply, a reply to all and a forward
+/// are drafts of the conversation of their original, with the recipients and the quote they
+/// were given and nothing else; the forward has the file of its original; a recipient taken
+/// out stays out; the reply sent to oneself arrives in the conversation.
+pub const THREADED_REPLIES_PROVEN: bool = true;
+
 /// `wanted`, limited to what is [`PROVEN`].
 pub fn proven(wanted: Writes) -> Writes {
     Writes {
@@ -199,6 +210,14 @@ pub fn proven(wanted: Writes) -> Writes {
 pub struct OwaSource {
     bridge: Arc<dyn Bridge>,
     writes: Writes,
+    threaded_replies: bool,
+}
+
+/// What a reply or a forward starts from, as the server has it now.
+struct Reference {
+    kind: ResponseKind,
+    item: ItemRef,
+    files: Vec<CarriedFile>,
 }
 
 impl OwaSource {
@@ -207,6 +226,7 @@ impl OwaSource {
         OwaSource {
             bridge,
             writes: Writes::NONE,
+            threaded_replies: false,
         }
     }
 
@@ -214,6 +234,71 @@ impl OwaSource {
     pub fn allowing(mut self, writes: Writes) -> Self {
         self.writes = writes;
         self
+    }
+
+    /// The same source, making replies and forwards from their original when `threaded`. They
+    /// are new messages that quote it otherwise.
+    pub fn threading_replies(mut self, threaded: bool) -> Self {
+        self.threaded_replies = threaded;
+        self
+    }
+
+    /// Looks up the message that `message` answers or forwards. `None` when there is none.
+    async fn reference(&self, message: &OutgoingMessage) -> Result<Option<Reference>, BridgeError> {
+        let kind = match message.kind {
+            ComposeKind::New => return Ok(None),
+            ComposeKind::Reply => ResponseKind::Reply,
+            ComposeKind::ReplyAll => ResponseKind::ReplyAll,
+            ComposeKind::Forward => ResponseKind::Forward,
+        };
+        let Some(original) = &message.reference else {
+            return Ok(None);
+        };
+        // Asked now, not taken from the cache: reading the message changed its version.
+        let answer = self
+            .bridge
+            .send(owa::body::get_item_request(original))
+            .await?
+            .body;
+        let Some(item) = write::parse_written_item(&answer)? else {
+            return Ok(None);
+        };
+        let files = match kind {
+            ResponseKind::Forward => owa::body::parse_item(&answer)?
+                .attachments
+                .into_iter()
+                .filter(|file| !file.is_inline)
+                .map(|file| CarriedFile {
+                    name: file.name,
+                    size: u64::try_from(file.size).unwrap_or_default(),
+                })
+                .collect(),
+            ResponseKind::Reply | ResponseKind::ReplyAll => Vec::new(),
+        };
+        Ok(Some(Reference { kind, item, files }))
+    }
+
+    /// Makes the draft of a reply or a forward from its original. `None` when there is no
+    /// original to make it from.
+    async fn create_response(
+        &self,
+        message: &OutgoingMessage,
+    ) -> Result<Option<SavedDraft>, BridgeError> {
+        let Some(reference) = self.reference(message).await? else {
+            return Ok(None);
+        };
+        let request =
+            write::create_response_request(reference.kind, &reference.item, &outgoing(message));
+        let answer = self.bridge.send(request).await?.body;
+        let written = write::parse_written_item(&answer)?.ok_or_else(|| {
+            BridgeError::Decode("Outlook Web did not say which draft it created".into())
+        })?;
+        Ok(Some(SavedDraft {
+            remote_id: written.id,
+            change_key: written.change_key,
+            threaded: true,
+            carried: reference.files,
+        }))
     }
 
     /// Sends a request that changes the mailbox, when `allowed`.
@@ -380,6 +465,19 @@ impl MailSource for OwaSource {
             if !self.writes.drafts {
                 return not_enabled();
             }
+            if self.threaded_replies && message.remote_id.is_none() {
+                match self.create_response(message).await {
+                    Ok(Some(saved)) => return Ok(saved),
+                    Ok(None) => {}
+                    // Refused, so nothing was created: the original is gone, for instance.
+                    // What was typed matters more than the conversation it belongs to. Any
+                    // other failure may have left a draft behind and is told as it is.
+                    Err(error @ BridgeError::Service { .. }) => {
+                        tracing::warn!(%error, "the draft is saved as a new message");
+                    }
+                    Err(error) => return Err(error.into()),
+                }
+            }
             // Files go to the draft when it is sent (see `attach_files`): saving it, every
             // few seconds while it is written, only writes its text.
             let content = outgoing(message);
@@ -399,11 +497,12 @@ impl MailSource for OwaSource {
                 (Some(written), _) => Ok(SavedDraft {
                     remote_id: written.id,
                     change_key: written.change_key,
+                    ..SavedDraft::default()
                 }),
                 // An update that gives no item back left the draft where it was.
                 (None, Some(remote_id)) => Ok(SavedDraft {
                     remote_id: remote_id.clone(),
-                    change_key: None,
+                    ..SavedDraft::default()
                 }),
                 (None, None) => Err(SourceError::Refused(
                     "Outlook Web did not say which draft it created".into(),
@@ -437,6 +536,13 @@ impl MailSource for OwaSource {
                 .filter(|file| !file.is_inline)
                 .map(|file| file.name)
                 .collect();
+            // A file of the forwarded message is not the one the user added, even when both
+            // have the same name.
+            for file in &message.carried {
+                if let Some(position) = on_server.iter().position(|name| *name == file.name) {
+                    on_server.remove(position);
+                }
+            }
             let mut change_key = message.change_key.clone();
             for file in &message.attachments {
                 if let Some(position) = on_server.iter().position(|name| *name == file.name) {

@@ -47,6 +47,9 @@ pub enum EngineError {
     /// The message has no recipient, a wrong address or files that are too large.
     #[error("the message cannot be sent as it is")]
     NotSendable(Vec<crate::compose::Problem>),
+    /// The forward was saved without the files of its original, which nobody was told yet.
+    #[error("the files of the original message are not in this forward")]
+    FilesLeftOut,
     /// This kind of change is not allowed on this mailbox.
     #[error("this change is not enabled for this mailbox")]
     ReadOnly,
