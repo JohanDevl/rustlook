@@ -8,7 +8,7 @@
 //! `session_restore`).
 
 use std::path::{Path, PathBuf};
-use std::process::Stdio;
+use std::process::{ExitStatus, Stdio};
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
@@ -28,6 +28,9 @@ const PORT_FILE: &str = "DevToolsActivePort";
 const LOCK_FILE: &str = "rustlook-engine.lock";
 /// How long a fresh browser may take to open its debugging port.
 const START_TIMEOUT: Duration = Duration::from_secs(30);
+/// How many times a browser that crashes or hangs on its way up is started. Chromium does,
+/// now and then, most of all right after another one quit on the same profile.
+const START_ATTEMPTS: u32 = 2;
 const START_POLL: Duration = Duration::from_millis(100);
 /// How long the browser gets to quit by itself before it is killed.
 const STOP_GRACE: Duration = Duration::from_secs(5);
@@ -181,6 +184,7 @@ struct Running {
 pub struct ChromiumEngine {
     config: ChromiumConfig,
     running: Mutex<Option<Running>>,
+    start_timeout: Duration,
     /// Whether the next start, and the browser running now, are headless.
     headless: AtomicBool,
     /// The user agent of the installed browser, worked out once.
@@ -192,6 +196,7 @@ impl ChromiumEngine {
         ChromiumEngine {
             config,
             running: Mutex::new(None),
+            start_timeout: START_TIMEOUT,
             headless: AtomicBool::new(false),
             user_agent: OnceLock::new(),
         }
@@ -280,24 +285,25 @@ impl ChromiumEngine {
             });
             return Ok(());
         }
-        let _ = std::fs::remove_file(profile_dir.join(PORT_FILE));
-        if let Err(error) = keep_session(&profile_dir.join("Default").join("Preferences")) {
-            tracing::warn!(%error, "the session may not survive this restart");
-        }
         let executable = find_installed_browser(self.config.executable.as_deref())?;
         let mode = self.mode(&executable);
-        let mut child = Command::new(&executable)
-            .args(arguments(&self.config, &mode))
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            // Whatever happens to Rustlook, the browser and its port do not outlive it.
-            .kill_on_drop(true)
-            .spawn()
-            .map_err(|error| {
-                BridgeError::NoEngine(format!("cannot start {}: {error}", executable.display()))
-            })?;
-        let (endpoint, browser) = wait_for_devtools(profile_dir, &mut child).await?;
+        let mut attempt = 1;
+        let (child, endpoint, browser) = loop {
+            let mut child = self.spawn(&executable, &mode)?;
+            match wait_for_devtools(profile_dir, &mut child, self.start_timeout).await {
+                Ok((endpoint, browser)) => break (child, endpoint, browser),
+                Err(failure) => {
+                    // Nothing of this browser may be left on the profile for the next one.
+                    let _ = child.start_kill();
+                    let _ = child.wait().await;
+                    if attempt == START_ATTEMPTS || !failure.may_pass() {
+                        return Err(BridgeError::NoEngine(failure.to_string()));
+                    }
+                    tracing::warn!(%failure, "starting the browser once more");
+                    attempt += 1;
+                }
+            }
+        };
         tracing::info!(
             browser = %executable.display(),
             port = endpoint.port,
@@ -311,6 +317,26 @@ impl ChromiumEngine {
             browser,
         });
         Ok(())
+    }
+
+    /// Starts the browser process on the profile, without waiting for it to answer.
+    fn spawn(&self, executable: &Path, mode: &Mode) -> Result<Child, BridgeError> {
+        let profile_dir = &self.config.profile_dir;
+        let _ = std::fs::remove_file(profile_dir.join(PORT_FILE));
+        if let Err(error) = keep_session(&profile_dir.join("Default").join("Preferences")) {
+            tracing::warn!(%error, "the session may not survive this restart");
+        }
+        Command::new(executable)
+            .args(arguments(&self.config, mode))
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            // Whatever happens to Rustlook, the browser and its port do not outlive it.
+            .kill_on_drop(true)
+            .spawn()
+            .map_err(|error| {
+                BridgeError::NoEngine(format!("cannot start {}: {error}", executable.display()))
+            })
     }
 
     async fn browser(&self) -> Result<(CdpChannel, DevToolsEndpoint), BridgeError> {
@@ -385,11 +411,32 @@ fn first_page_target(targets: &Value) -> Option<String> {
         .map(str::to_owned)
 }
 
+/// Why a browser that was started cannot be used.
+#[derive(Debug, thiserror::Error)]
+enum StartFailure {
+    #[error("the browser exited right after it started ({0})")]
+    Exited(ExitStatus),
+    #[error("the browser opened no debugging port within {0:?}")]
+    NoPort(Duration),
+}
+
+impl StartFailure {
+    /// Whether another start may go better. A browser that quits without an error did what it
+    /// was asked: it handed over to another one that has the profile, and would do it again.
+    fn may_pass(&self) -> bool {
+        match self {
+            StartFailure::Exited(status) => !status.success(),
+            StartFailure::NoPort(_) => true,
+        }
+    }
+}
+
 async fn wait_for_devtools(
     profile_dir: &Path,
     child: &mut Child,
-) -> Result<(DevToolsEndpoint, CdpChannel), BridgeError> {
-    let deadline = tokio::time::Instant::now() + START_TIMEOUT;
+    timeout: Duration,
+) -> Result<(DevToolsEndpoint, CdpChannel), StartFailure> {
+    let deadline = tokio::time::Instant::now() + timeout;
     loop {
         if let Some(endpoint) = DevToolsEndpoint::read(profile_dir)
             && let Ok((browser, _)) = CdpChannel::connect(&endpoint.browser_url(), false).await
@@ -397,15 +444,10 @@ async fn wait_for_devtools(
             return Ok((endpoint, browser));
         }
         if let Ok(Some(status)) = child.try_wait() {
-            return Err(BridgeError::NoEngine(format!(
-                "the browser exited right after it started ({status})"
-            )));
+            return Err(StartFailure::Exited(status));
         }
         if tokio::time::Instant::now() >= deadline {
-            let _ = child.start_kill();
-            return Err(BridgeError::NoEngine(format!(
-                "the browser opened no debugging port within {START_TIMEOUT:?}"
-            )));
+            return Err(StartFailure::NoPort(timeout));
         }
         tokio::time::sleep(START_POLL).await;
     }
@@ -663,5 +705,64 @@ mod tests {
         ]});
         assert_eq!(first_page_target(&targets).as_deref(), Some("P"));
         assert_eq!(first_page_target(&json!({"targetInfos": []})), None);
+    }
+
+    /// An engine whose browser is a script, the first `failures` starts of which fail the
+    /// way `failure` says.
+    #[cfg(unix)]
+    async fn fake_engine(failures: u32, failure: &str) -> (ChromiumEngine, tempfile::TempDir) {
+        let devtools = crate::cdp::test_support::serve(|_, _| Ok(json!({}))).await;
+        let port = devtools.rsplit(':').next().unwrap();
+        let profile = tempfile::tempdir().unwrap();
+        for (name, content) in [
+            ("failures", failures.to_string().as_str()),
+            ("failure", failure),
+            ("port", port),
+        ] {
+            std::fs::write(profile.path().join(name), content).unwrap();
+        }
+        let mut config = ChromiumConfig::new(profile.path(), "about:blank");
+        config.executable =
+            Some(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/fake-browser.sh"));
+        (ChromiumEngine::new(config), profile)
+    }
+
+    #[cfg(unix)]
+    fn starts(profile: &tempfile::TempDir) -> usize {
+        std::fs::read_to_string(profile.path().join("starts"))
+            .unwrap()
+            .lines()
+            .count()
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_browser_that_crashes_or_hangs_once_is_started_again() {
+        for failure in ["crash", "hang"] {
+            let (mut engine, profile) = fake_engine(1, failure).await;
+            if failure == "hang" {
+                engine.start_timeout = Duration::from_secs(2);
+            }
+            engine.start().await.unwrap();
+            assert_eq!(starts(&profile), 2, "{failure}");
+            assert!(engine.port().await.is_some());
+        }
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_browser_that_keeps_crashing_is_given_up() {
+        let (engine, profile) = fake_engine(9, "crash").await;
+        let error = engine.start().await.unwrap_err().to_string();
+        assert!(error.contains("exited right after it started"), "{error}");
+        assert_eq!(starts(&profile), START_ATTEMPTS as usize);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_browser_that_hands_over_to_another_one_is_not_started_again() {
+        let (engine, profile) = fake_engine(9, "hand-over").await;
+        assert!(engine.start().await.is_err());
+        assert_eq!(starts(&profile), 1);
     }
 }
