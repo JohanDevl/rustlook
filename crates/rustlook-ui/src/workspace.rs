@@ -44,6 +44,7 @@ use crate::i18n::{Text, language, t};
 use crate::keymap::{self, *};
 use crate::mail_view::{MailView, ScrollBy};
 use crate::palette::{self, Entry, Mode};
+use crate::shell;
 use crate::state::{
     Activity, AppState, Body, Density, ListLook, Opened, ServerSearch, StateEvent, face_of,
 };
@@ -495,6 +496,8 @@ pub struct Workspace {
     /// The message being written, shown in place of the reading pane.
     compose: Option<Entity<ComposeView>>,
     _compose_subscription: Option<Subscription>,
+    /// The window closes once the message being written is saved.
+    closing: bool,
     /// The file of the attachment opened last.
     last_attachment: Option<std::path::PathBuf>,
     /// The web view that draws the open message, where the OS has one.
@@ -518,10 +521,27 @@ impl Workspace {
             selected: None,
         };
         let list = cx.new(|cx| ListState::new(delegate, window, cx));
-        let search_input =
-            cx.new(|cx| InputState::new(window, cx).placeholder(t(Text::SearchPlaceholder)));
+        // The window may be a new one on a search made in the one before.
+        let searched = state
+            .read(cx)
+            .search
+            .as_ref()
+            .map(|search| search.text.clone());
+        let search_input = cx.new(|cx| {
+            InputState::new(window, cx)
+                .placeholder(t(Text::SearchPlaceholder))
+                .default_value(searched.clone().unwrap_or_default())
+        });
+        let this = cx.entity().downgrade();
+        window.on_window_should_close(cx, move |_, cx| {
+            this.update(cx, |this, cx| this.may_close(cx))
+                .unwrap_or(true)
+        });
         let mut subscriptions = vec![
             cx.observe(&state, |_, _, cx| cx.notify()),
+            cx.observe_window_bounds(window, |_, window, cx| {
+                shell::remember_bounds(window.window_bounds(), cx);
+            }),
             cx.subscribe_in(&state, window, Self::on_state_event),
             cx.subscribe_in(&list, window, Self::on_list_event),
             cx.subscribe_in(&search_input, window, Self::on_search_event),
@@ -561,9 +581,10 @@ impl Workspace {
             state,
             list,
             search_input,
-            search_open: false,
+            search_open: searched.is_some(),
             compose: None,
             _compose_subscription: None,
+            closing: false,
             last_attachment: None,
             mail_view,
             web_shown: Cell::new(false),
@@ -581,6 +602,17 @@ impl Workspace {
 
     pub fn state(&self) -> &Entity<AppState> {
         &self.state
+    }
+
+    /// Whether the window may close now. With a message being written, the message is saved
+    /// first and the window closes by itself after that, or stays when it cannot be saved.
+    fn may_close(&mut self, cx: &mut Context<Self>) -> bool {
+        let Some(compose) = self.compose.clone() else {
+            return true;
+        };
+        self.closing = true;
+        compose.update(cx, |compose, cx| compose.close(cx));
+        false
     }
 
     fn refresh_list(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -1118,8 +1150,16 @@ impl Workspace {
             &compose,
             window,
             |this, _, event: &ComposeEvent, window, cx| {
+                let closing = std::mem::take(&mut this.closing);
+                if *event == ComposeEvent::Kept {
+                    return;
+                }
                 this.compose = None;
                 this._compose_subscription = None;
+                if closing {
+                    window.remove_window();
+                    return;
+                }
                 if *event == ComposeEvent::Sent {
                     window.push_notification(t(Text::MessageSent), cx);
                 }
@@ -1271,6 +1311,12 @@ impl Workspace {
             .and_then(|account| state.photo(&account.address));
         let on_bar = gpui_kit::white();
         TitleBar::new()
+            // The button Rustlook draws itself on Linux goes the way of the others.
+            .on_close_window(cx.listener(|this, _, window, cx| {
+                if this.may_close(cx) {
+                    window.remove_window();
+                }
+            }))
             .bg(cx.theme().title_bar)
             .border_color(cx.theme().title_bar_border)
             .child(

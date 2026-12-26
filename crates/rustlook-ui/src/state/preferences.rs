@@ -41,6 +41,11 @@ impl AppState {
         }
     }
 
+    /// Whether closing the window leaves Rustlook running.
+    pub fn set_close_to_tray(&mut self, stay: bool, cx: &mut Context<Self>) {
+        self.change_config(|config| config.general.close_to_tray = stay, cx);
+    }
+
     /// Which builds are offered as updates.
     pub fn set_update_channel(&mut self, channel: UpdateChannel, cx: &mut Context<Self>) {
         self.config.updates.channel = channel;

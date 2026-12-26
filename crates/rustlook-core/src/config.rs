@@ -67,6 +67,9 @@ pub struct General {
     /// Whether the message list shows one line per conversation instead of one per message.
     pub conversations: bool,
     pub mail_view: MailView,
+    /// Whether closing the window leaves Rustlook running, where the desktop shows an icon
+    /// that brings the window back. Closing quits otherwise.
+    pub close_to_tray: bool,
 }
 
 impl Default for General {
@@ -77,6 +80,7 @@ impl Default for General {
             font_size: 14.0,
             conversations: false,
             mail_view: MailView::default(),
+            close_to_tray: true,
         }
     }
 }
@@ -425,6 +429,7 @@ mod tests {
         assert_eq!(config, Config::default());
         assert_eq!(config.general.theme, Theme::System);
         assert_eq!(config.general.language, Language::Auto);
+        assert!(config.general.close_to_tray);
         assert!(config.notifications.enabled);
         assert!(
             !config.mcp.enabled,
@@ -442,6 +447,7 @@ mod tests {
             theme = "light"
             language = "fr"
             font_size = 16
+            close_to_tray = false
 
             [engine]
             kind = "chromium"
@@ -472,6 +478,7 @@ mod tests {
         assert_eq!(config.general.theme, Theme::Light);
         assert_eq!(config.general.language, Language::Fr);
         assert_eq!(config.general.font_size, 16.0);
+        assert!(!config.general.close_to_tray);
         assert_eq!(config.engine.kind, EngineKind::Chromium);
         assert_eq!(
             config.engine.browser_path.as_deref(),

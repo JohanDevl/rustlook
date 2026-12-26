@@ -8,11 +8,11 @@ Milestones, decisions and open problems are in [PLAN.md](PLAN.md).
 - **Partial**: works with the limit the note gives.
 - **Missing**: nothing in the app yet.
 
-**Parity: 44 %** (18 done, 14 partial, 25 missing of 57). Partial counts half.
+**Parity: 46 %** (18 done, 16 partial, 23 missing of 57). Partial counts half.
 
 | Area | Parity | Done | Partial | Missing |
 |---|---|---|---|---|
-| [Sign-in and app](#sign-in-and-app) | 41 % | 3 | 3 | 5 |
+| [Sign-in and app](#sign-in-and-app) | 50 % | 3 | 5 | 3 |
 | [Reading](#reading) | 61 % | 4 | 3 | 2 |
 | [Filing](#filing) | 33 % | 2 | 2 | 5 |
 | [Writing](#writing) | 46 % | 4 | 3 | 5 |
@@ -25,8 +25,8 @@ Milestones, decisions and open problems are in [PLAN.md](PLAN.md).
 
 | # | Feature | Note |
 |---|---|---|
-| 1 | Tray icon, close to tray, single instance, start at login | Closing the window quits today, so nothing could notify |
-| 2 | Notifications, badge, sound | Needs 1. The check every few minutes is enough to start with |
+| 1 | Notifications, badge, sound | Rustlook stays in the tray with its window closed. The check every few minutes is enough to start with |
+| 2 | Start at login | In the tray, without a window |
 | 3 | Real time | Listen, from inside the page, to the notification channel Outlook on the web opens for itself. `GetFolderChangeDigest` is the fallback: a light call that says what changed |
 | 4 | MCP server for agents | Hosted by the app: only one process can use the browser profile. An agent proposes a draft, the user sends it |
 | 5 | Calendar, read-only | The calls are still to be found with `rustlook-dev discover` |
@@ -40,8 +40,8 @@ Milestones, decisions and open problems are in [PLAN.md](PLAN.md).
 | Start from the local cache, read offline | Done | What was synced |
 | Changes made offline go out later | Done | Marks and moves. Writing a message needs the server |
 | Ready-made files for the three OS | Partial | Not signed by Apple or Microsoft. No Intel Mac, no Windows or Linux on ARM |
-| Tray icon, close to tray | Missing | |
-| Single instance, second start brings the window to front | Missing | A second start says that the profile is in use |
+| Tray icon, close to tray | Partial | Not tried by hand yet. Linux needs a desktop that shows tray icons (GNOME: the AppIndicator extension); closing quits elsewhere |
+| Single instance, second start brings the window to front | Partial | The hand-over is tested; the window coming to the front was not tried by hand yet |
 | Start at login | Missing | |
 | Updates from the app, stable or nightly | Partial | After a click. Not tried yet from one published version to the next |
 | Several accounts | Missing | rusty-teams runs one instance per account (`--account`) |

@@ -44,6 +44,8 @@ pub enum ComposeEvent {
     /// The pane is done: closed with its draft kept, discarded, or sent.
     Closed,
     Sent,
+    /// The pane stays although it was to close: the server did not take the draft.
+    Kept,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -97,6 +99,9 @@ pub struct ComposeView {
     notice: Option<String>,
     busy: bool,
     next: Option<Next>,
+    /// Closing was held back because the draft could not be saved, and nothing was typed
+    /// since: closing again gives the changes up.
+    close_held: bool,
     autosave: Option<Task<()>>,
     work: Option<Task<()>>,
     focus: FocusHandle,
@@ -200,6 +205,7 @@ impl ComposeView {
             notice: None,
             busy: false,
             next: None,
+            close_held: false,
             autosave: None,
             work: None,
             focus: cx.focus_handle(),
@@ -477,6 +483,7 @@ impl ComposeView {
     // -----------------------------------------------------------------------------------
 
     fn schedule_autosave(&mut self, cx: &mut Context<Self>) {
+        self.close_held = false;
         self.autosave = Some(cx.spawn(async move |this, cx| {
             cx.background_executor().timer(AUTOSAVE_DELAY).await;
             _ = this.update(cx, |this, cx| this.run(Next::Save, cx));
@@ -519,7 +526,20 @@ impl ComposeView {
                                     this.status = Status::Saved;
                                 }
                             }
-                            Err(reason) => this.status = Status::NotSaved(reason),
+                            Err(reason) => {
+                                this.status = Status::NotSaved(reason);
+                                if next == Next::Close && !this.close_held {
+                                    this.notice = Some(t(Text::NotSavedYet).to_owned());
+                                    this.close_held = true;
+                                    if this.next == Some(Next::Close) {
+                                        this.next = None;
+                                    }
+                                    cx.emit(ComposeEvent::Kept);
+                                    this.run_next(cx);
+                                    cx.notify();
+                                    return;
+                                }
+                            }
                         }
                         if next == Next::Close && this.next.is_none() {
                             this.finish(ComposeEvent::Closed, cx);
@@ -556,10 +576,12 @@ impl ComposeView {
                                     this.notice = Some(reason);
                                 }
                                 this.state.update(cx, |state, cx| state.drafts_changed(cx));
+                                cx.emit(ComposeEvent::Kept);
                             }
                             Err(reason) => {
                                 this.status = Status::NotSaved(reason.clone());
                                 this.notice = Some(reason);
+                                cx.emit(ComposeEvent::Kept);
                             }
                         }
                         cx.notify();
@@ -581,6 +603,7 @@ impl ComposeView {
                             Err(reason) => {
                                 this.status = Status::NotSaved(reason.clone());
                                 this.notice = Some(reason);
+                                cx.emit(ComposeEvent::Kept);
                             }
                         }
                         cx.notify();
@@ -611,7 +634,8 @@ impl ComposeView {
         cx.emit(event);
     }
 
-    /// Closes the pane. What was written stays in the Drafts folder.
+    /// Closes the pane. What was written stays in the Drafts folder. When it cannot be saved
+    /// there, the pane stays and says so; closing again gives it up.
     pub fn close(&mut self, cx: &mut Context<Self>) {
         self.run(Next::Close, cx);
     }

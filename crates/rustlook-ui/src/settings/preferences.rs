@@ -20,6 +20,7 @@ use super::fields::{self, TextField};
 use super::{CHANNELS, REMOTE_PICTURES, THEMES, channel_label, remote_label, theme_label};
 use crate::i18n::{self, Text, t};
 use crate::keymap;
+use crate::shell;
 use crate::state::AppState;
 use crate::updates::Updates;
 use crate::workspace::Workspace;
@@ -30,7 +31,7 @@ pub fn section(
     cx: &App,
 ) -> SettingSection {
     SettingSection::new(t(Text::PreferencesTitle)).pages([
-        appearance(state, workspace),
+        appearance(state, workspace, cx),
         reading(state),
         permissions(state, cx),
         synchronization(state),
@@ -126,7 +127,11 @@ fn show_look(state: &Entity<AppState>, workspace: &WeakEntity<Workspace>, cx: &m
     cx.refresh_windows();
 }
 
-fn appearance(state: &Entity<AppState>, workspace: &WeakEntity<Workspace>) -> SettingPage {
+fn appearance(
+    state: &Entity<AppState>,
+    workspace: &WeakEntity<Workspace>,
+    cx: &App,
+) -> SettingPage {
     const LANGUAGES: &[Language] = &[Language::Auto, Language::En, Language::Fr];
     let theme = {
         let (read, write, workspace) = (state.clone(), state.clone(), workspace.clone());
@@ -169,6 +174,21 @@ fn appearance(state: &Entity<AppState>, workspace: &WeakEntity<Workspace>) -> Se
             },
         )
     };
+    let close_to_tray = {
+        let (read, write) = (state.clone(), state.clone());
+        SettingItem::new(
+            t(Text::CloseToTray),
+            SettingField::switch(
+                move |cx| read.read(cx).config().general.close_to_tray,
+                move |stay, cx| write.update(cx, |state, cx| state.set_close_to_tray(stay, cx)),
+            ),
+        )
+        .description(t(if shell::has_tray(cx) {
+            Text::CloseToTrayHelp
+        } else {
+            Text::NoTrayHelp
+        }))
+    };
     let file = state.clone();
     page(
         Text::AppearanceTitle,
@@ -187,6 +207,11 @@ fn appearance(state: &Entity<AppState>, workspace: &WeakEntity<Workspace>) -> Se
         }))
     })
     .group(SettingGroup::new().items(on_page(Text::AppearanceTitle, [theme, language, font_size])))
+    .group(
+        SettingGroup::new()
+            .title(t(Text::WindowTitle))
+            .items(on_page(Text::AppearanceTitle, [close_to_tray])),
+    )
 }
 
 fn view_label(view: MailView) -> Text {

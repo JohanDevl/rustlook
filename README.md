@@ -165,6 +165,13 @@ The text of a message is typed in Markdown (`**bold**`, `*italic*`, `- list`,
 mailbox while you write, and `Enter` on a draft opens it again. Nothing is sent before you
 confirm.
 
+Closing the window leaves Rustlook running: its icon in the menu bar (macOS) or in the
+notification area (Windows, Linux) brings the window back, and so does starting Rustlook
+again or, on macOS, clicking its Dock icon. `Ctrl+Q` and the menu of the icon quit. A message
+being written is saved in Drafts before the window closes. Settings has a switch to quit
+instead (`[general] close_to_tray = false` in `config.toml`). Where the desktop shows no such
+icon, as GNOME without the AppIndicator extension, closing the window quits.
+
 ## Settings
 
 `Cmd+,` or `Ctrl+,` opens two sets of settings in one window. Its search finds a setting by its
@@ -214,7 +221,7 @@ Left out, the default, Rustlook does what a mail client does. Sending always ask
 - **Files are added to the draft when it is sent**, not while it is written (up to 25 MB in
   all). A draft saved by Rustlook shows its files in Outlook only once it was sent.
 - **One account, mail only.** No calendar, no contacts, no shared mailboxes, no rules.
-- **No notifications and no tray icon.** Closing the window quits.
+- **No notifications yet.** Rustlook only shows new mail in its window.
 - **No push.** New mail is checked for every 30 seconds while the window is in front, every
   5 minutes otherwise (`[sync]` in `config.toml`).
 - **Windows keeps the session only where it can** (see Requirements).

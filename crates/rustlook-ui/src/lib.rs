@@ -5,40 +5,41 @@
 
 use std::sync::Arc;
 
-use gpui_kit::component::TitleBar;
-use gpui_kit::{
-    App, AppContext as _, Bounds, TaskExt as _, TitlebarOptions, WindowBounds, WindowOptions, px,
-    size,
-};
+use gpui_kit::{AppContext as _, QuitMode};
 use rustlook_core::bridge::engine::{self as web_engine, EngineConfig};
 use rustlook_core::bridge::{LiveBridge, LiveOptions};
 use rustlook_core::config::{self, Config};
 use rustlook_core::demo::DemoSource;
 use rustlook_core::engine::{MailEngine, SyncOptions};
+use rustlook_core::logging;
 use rustlook_core::owa_source::{self, OwaSource};
 use rustlook_core::paths::AppPaths;
 use rustlook_core::source::Session;
 use rustlook_core::store::Store;
 use rustlook_core::update::{Build, Package};
-use rustlook_core::{APP_NAME, logging};
 
 pub mod compose;
 pub mod dates;
 pub mod i18n;
+pub mod instance;
 pub mod keymap;
 pub mod logo;
 pub mod mail_view;
 pub mod palette;
 pub mod pictures;
 pub mod settings;
+pub mod shell;
 pub mod state;
 pub mod theme;
+pub mod tray;
 pub mod updates;
 pub mod workspace;
 
+use instance::Claim;
+use shell::Request;
 use state::{AppState, EngineRuntime};
+use tray::Tray;
 use updates::{GitHub, Updates};
-use workspace::Workspace;
 
 /// What the command line asks for.
 #[derive(Debug, Default, PartialEq, Eq)]
@@ -67,22 +68,6 @@ impl Arguments {
             }
         }
         Ok(parsed)
-    }
-}
-
-fn window_options(cx: &App) -> WindowOptions {
-    let bounds = Bounds::centered(None, size(px(1360.0), px(860.0)), cx);
-    WindowOptions {
-        window_bounds: Some(WindowBounds::Windowed(bounds)),
-        window_min_size: Some(size(px(900.0), px(520.0))),
-        // The blue bar at the top is the title bar: the window draws its own.
-        titlebar: Some(TitlebarOptions {
-            title: Some(APP_NAME.into()),
-            ..TitleBar::title_bar_options()
-        }),
-        // On Linux, the desktop entry of this name gives the window its icon.
-        app_id: Some("rustlook".into()),
-        ..WindowOptions::default()
     }
 }
 
@@ -176,6 +161,23 @@ pub fn run() {
         sys_locale::get_locale().as_deref(),
     ));
 
+    // What the tray icon and later starts ask for, until the app quits.
+    let (requests, mut asked) = tokio::sync::mpsc::unbounded_channel::<Request>();
+    // Before the cache and the browser are touched: they belong to the one that runs. The
+    // demo shares nothing with it.
+    let instance = match AppPaths::detect().filter(|_| !arguments.demo) {
+        Some(paths) => {
+            match instance::claim(paths.data_dir(), state::runtime(), requests.clone()) {
+                Claim::First(instance) => Some(instance),
+                Claim::HandedOver => {
+                    tracing::info!("Rustlook already runs: it shows its window");
+                    return;
+                }
+            }
+        }
+        None => None,
+    };
+
     let backend = if arguments.demo {
         demo_backend(&config, arguments.demo_messages)
     } else {
@@ -188,69 +190,70 @@ pub fn run() {
         }
     };
 
-    gpui_kit::application()
+    let application = gpui_kit::application()
         .with_assets(gpui_kit::assets::AllAssets)
         // For the remote pictures of a message, once the user has asked for them.
         .with_http_client(Arc::new(pictures::PictureClient::new()))
-        .run(move |cx| {
-            gpui_kit::init(cx);
-            logo::show_in_dock();
-            theme::apply(config.general.theme, config.general.font_size, cx);
-            for problem in keymap::init(cx, &config.keys) {
-                tracing::warn!(%problem, "key binding ignored");
-            }
-            let options = window_options(cx);
-            // The demo mailbox makes no request, and a build of one's own has no newer one.
-            let updates = Build::current().filter(|_| !backend.demo).map(|build| {
-                cx.new(|cx| {
-                    let mut updates = Updates::new(
-                        build,
-                        Package::detect(),
-                        Arc::new(GitHub::new()),
-                        EngineRuntime::Tokio,
-                        &config.updates,
-                    );
-                    updates.start(cx);
-                    updates
-                })
-            });
-            let state = cx.new(|cx| {
-                let mut state = AppState::new(backend.engine, config, backend.demo);
-                if let Some(session) = backend.session {
-                    state = state.with_session(session);
-                    state.start_polling(cx);
-                    // The settings of the demo mailbox are not worth keeping.
-                    if let Some(path) = config_path {
-                        state = state.with_config_path(path);
-                    }
-                }
-                if let Some(updates) = updates {
-                    state = state.with_updates(updates);
-                }
-                state.load_cache(cx);
-                state.sync(cx);
-                state
-            });
-            // The engine behind the session is closed before the app is gone, so that it
-            // writes the session to disk.
-            let closing = state.clone();
-            cx.on_app_quit(move |cx| {
-                closing.update(cx, |state, _| state.disconnect());
-                async {}
+        // `shell` decides what closing the window does.
+        .with_quit_mode(QuitMode::Explicit);
+    // A click on the Dock icon, on macOS.
+    application.on_reopen(shell::show);
+    application.run(move |cx| {
+        gpui_kit::init(cx);
+        logo::show_in_dock();
+        theme::apply(config.general.theme, config.general.font_size, cx);
+        for problem in keymap::init(cx, &config.keys) {
+            tracing::warn!(%problem, "key binding ignored");
+        }
+        keymap::quit_without_a_window(cx);
+        // The demo mailbox makes no request, and a build of one's own has no newer one.
+        let updates = Build::current().filter(|_| !backend.demo).map(|build| {
+            cx.new(|cx| {
+                let mut updates = Updates::new(
+                    build,
+                    Package::detect(),
+                    Arc::new(GitHub::new()),
+                    EngineRuntime::Tokio,
+                    &config.updates,
+                );
+                updates.start(cx);
+                updates
             })
-            .detach();
-            cx.on_window_closed(|cx, _| {
-                if cx.windows().is_empty() {
-                    cx.quit();
-                }
-            })
-            .detach();
-            gpui_kit::open_window(options, cx, |window, cx| {
-                cx.new(|cx| Workspace::new(state, window, cx))
-            })
-            .detach_and_log_err(cx);
-            cx.activate(true);
         });
+        let state = cx.new(|cx| {
+            let mut state = AppState::new(backend.engine, config, backend.demo);
+            if let Some(session) = backend.session {
+                state = state.with_session(session);
+                state.start_polling(cx);
+                // The settings of the demo mailbox are not worth keeping.
+                if let Some(path) = config_path {
+                    state = state.with_config_path(path);
+                }
+            }
+            if let Some(updates) = updates {
+                state = state.with_updates(updates);
+            }
+            state.load_cache(cx);
+            state.sync(cx);
+            state
+        });
+        let tray = Tray::new(requests)
+            .inspect_err(|error| tracing::warn!(%error, "no tray icon: closing the window quits"))
+            .ok();
+        shell::init(state, tray, instance, cx);
+        cx.on_app_quit(|cx| {
+            shell::shut_down(cx);
+            async {}
+        })
+        .detach();
+        cx.spawn(async move |cx| {
+            while let Some(request) = asked.recv().await {
+                cx.update(|cx| shell::handle(request, cx));
+            }
+        })
+        .detach();
+        shell::show(cx);
+    });
 }
 
 #[cfg(test)]

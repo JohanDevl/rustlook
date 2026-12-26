@@ -19,6 +19,7 @@ driver = ["gpui-kit/driver"]
 [dependencies]
 anyhow.workspace = true
 gpui-kit.workspace = true
+image = { version = "0.25", default-features = false, features = ["png"] }
 jiff.workspace = true
 rustlook-core.workspace = true
 sys-locale.workspace = true
@@ -30,6 +31,12 @@ ureq.workspace = true
 # it. Linux has no web view GPUI can host: mail is drawn with native widgets there.
 [target.'cfg(any(target_os = "macos", windows))'.dependencies]
 wry = { version = "0.58", default-features = false, features = ["os-webview"] }
+tray-icon = { version = "0.27", default-features = false }
+
+# The tray icon of Linux, over D-Bus: no GTK, and an error when no desktop shows it, which
+# `tray-icon` does not give.
+[target.'cfg(target_os = "linux")'.dependencies]
+ksni = { version = "0.3", features = ["blocking"] }
 
 # The logo in the Dock when the app is not run from its bundle.
 [target.'cfg(target_os = "macos")'.dependencies]

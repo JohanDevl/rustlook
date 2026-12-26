@@ -302,7 +302,7 @@ travail locales, non versionnées.
     donc c'est lu avec le corps (colonnes `sender_internal` et `sender_checked_at`,
     migrations 5 et 6) ; les corps déjà en cache sont redemandés une fois à l'ouverture.
 34. **Fenêtre Réglages** (`Cmd+,` / `Ctrl+,`, roue dentée de la barre de titre) : images du
-    web, thème, conversations ; chaque choix est enregistré dans `config.toml` et appliqué
+    web, thème, conversations, fermeture ; chaque choix est enregistré dans `config.toml` et appliqué
     tout de suite. **Images du web** : `[images] remote = "organization"` par défaut (sûr :
     seuls les collègues chargent les leurs sans demander), `"ask"` ou `"always"` (comme
     Outlook) ; jamais dans le courrier indésirable ; les images jointes au mail
@@ -340,6 +340,20 @@ travail locales, non versionnées.
     `write-check --drafts --attachments --send-to-self --replies --moves`, lancé par
     l'utilisateur sur sa boîte (macOS, 2026-12-18) : toutes les étapes ont passé.
 
+38. **Fermer la fenêtre laisse Rustlook actif, une seule instance.** La fenêtre est vraiment
+    fermée, sur les trois OS ; `AppState` reste, et une nouvelle fenêtre le reprend (dossier,
+    recherche, message ouvert). Un seul mécanisme, testé sans écran, plutôt que cacher la
+    fenêtre, ce que Wayland ne permet pas. Elle revient par l'icône système, un second
+    lancement ou, sur macOS, le Dock. Sans icône, ou avec `[general] close_to_tray = false`,
+    fermer quitte : rien ne doit tourner sans moyen de le retrouver. C'est pourquoi Linux
+    passe par `ksni`, qui signale l'absence de zone de notification, et non par `tray-icon`,
+    qui la tait. Un message en cours est d'abord enregistré ; si c'est impossible, la fenêtre
+    (ou le panneau, avec Échap) reste et le dit, et fermer à nouveau abandonne. **Instance
+    unique** : un verrou dans le dossier de données dit qui tourne ; le second lancement
+    demande la fenêtre par une socket Unix ou un tube nommé, puis s'arrête. Pendant la
+    fermeture du premier, il attend puis prend la suite. Un échec ici n'empêche jamais
+    l'application de démarrer. La démo n'est pas concernée.
+
 ## Problèmes ouverts
 
 - **Windows sans « Rester connecté » ni compte Windows d'entreprise** : avec WebView2,
@@ -375,6 +389,10 @@ travail locales, non versionnées.
   antérieur ne chargent plus les proc-macros (éditeur de liens du système trop récent).
   D'où la toolchain épinglée.
 
+- **Icône système à essayer à la main** sur les trois OS : les tests couvrent la fermeture,
+  le retour de la fenêtre et le passage de relais entre deux lancements, pas l'icône
+  elle-même ni la mise au premier plan.
+
 ## Prochaine étape
 
 Ce qui dépend de l'utilisateur :
@@ -385,8 +403,8 @@ Ce qui dépend de l'utilisateur :
 
 Sans attendre :
 
-3. La suite est dans [ROADMAP.md](ROADMAP.md), section « Next » : icône système et instance
-   unique, notifications puis temps réel (M6), serveur MCP (M8), calendrier (M7). M8 passe
+3. La suite est dans [ROADMAP.md](ROADMAP.md), section « Next » : notifications,
+   démarrage avec la session, puis temps réel (M6), serveur MCP (M8), calendrier (M7). M8 passe
    avant M7 : il s'appuie sur le cache et les brouillons, alors que les appels du calendrier
    restent à découvrir. Une release se publie en montant la version de `Cargo.toml`, puis en
    fusionnant `develop` dans `main`.
