@@ -8,7 +8,7 @@ use rustlook_bridge::engine::BoxFuture;
 pub use rustlook_bridge::settings::{Area, Key, Kind, Settings, Value};
 use rustlook_store::{NewAttachment, NewFolder, NewMessage, Recipient};
 
-use crate::compose::OutgoingMessage;
+use crate::compose::{CarriedFile, OutgoingMessage};
 
 /// Why a call to the mailbox failed, from the point of view of what to do next.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -204,10 +204,15 @@ pub struct FoundMessage {
 }
 
 /// A draft as the server keeps it.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct SavedDraft {
     pub remote_id: String,
     pub change_key: Option<String>,
+    /// Whether this save made the draft as an answer to its original, which the server then
+    /// keeps in the same conversation.
+    pub threaded: bool,
+    /// The files of the original the server put in the draft when this save made it.
+    pub carried: Vec<CarriedFile>,
 }
 
 /// The connection to the mailbox: is there a session, and how to get one.
@@ -287,7 +292,8 @@ pub trait MailSource: Send + Sync {
         })
     }
 
-    /// Saves the message as a draft: a new one, or the one it names.
+    /// Saves the message as a draft: a new one, or the one it names. A new one that replies
+    /// to or forwards a message is made from it when the source can.
     fn save_draft<'a>(
         &'a self,
         message: &'a OutgoingMessage,

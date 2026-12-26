@@ -1526,10 +1526,16 @@ impl AppState {
         })
     }
 
-    /// Sends the draft. Only ever called after the user confirmed.
-    pub fn send_draft(&self, mut draft: Draft, cx: &Context<Self>) -> Task<Result<(), String>> {
+    /// Sends the draft. Only ever called after the user confirmed. Hands the draft back with
+    /// the outcome: it was saved on the way, even when it could not be sent.
+    pub fn send_draft(
+        &self,
+        mut draft: Draft,
+        cx: &Context<Self>,
+    ) -> Task<Result<(Draft, EngineResult<()>), String>> {
         self.draft_task(cx, async move |engine, account_id| {
-            engine.send_draft(account_id, &mut draft).await
+            let outcome = engine.send_draft(account_id, &mut draft).await;
+            Ok((draft, outcome))
         })
     }
 

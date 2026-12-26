@@ -7,7 +7,7 @@
 
 use rustlook_store::{FolderKind, NewMessage, Recipient};
 
-use crate::compose::{Draft, Problem};
+use crate::compose::{ComposeKind, Draft, Problem};
 use crate::engine::{EngineError, EngineResult, MailEngine, now_millis};
 use crate::html::{Document, sanitize};
 use crate::source::WriteKind;
@@ -32,13 +32,17 @@ impl MailEngine {
             .ok_or(EngineError::UnknownAccount(account_id))?;
         let outgoing = draft.outgoing(now_millis());
         let saved = self.source.save_draft(&outgoing).await?;
-        if draft.remote_id.as_deref() != Some(saved.remote_id.as_str())
-            && let Some(old) = draft.remote_id.take()
-        {
-            // The server made a new draft: the old one is gone.
-            self.store
-                .forget_remote_ids(account_id, std::slice::from_ref(&old))?;
-            self.store.remove_meta(&source_key(account_id, &old))?;
+        if draft.remote_id.as_deref() != Some(saved.remote_id.as_str()) {
+            draft.carried = saved.carried;
+            draft.files_left_out = draft.kind == ComposeKind::Forward
+                && !saved.threaded
+                && self.has_files(account_id, draft.reference.as_deref())?;
+            if let Some(old) = draft.remote_id.take() {
+                // The server made a new draft: the old one is gone.
+                self.store
+                    .forget_remote_ids(account_id, std::slice::from_ref(&old))?;
+                self.store.remove_meta(&source_key(account_id, &old))?;
+            }
         }
         draft.remote_id = Some(saved.remote_id.clone());
         draft.change_key = saved.change_key.clone();
@@ -56,7 +60,7 @@ impl MailEngine {
                 received_at: Some(outgoing.composed_at),
                 is_read: true,
                 is_draft: true,
-                has_attachments: !outgoing.attachments.is_empty(),
+                has_attachments: !outgoing.attachments.is_empty() || !draft.carried.is_empty(),
                 size: outgoing.html.len() as i64,
                 change_key: saved.change_key,
                 ..NewMessage::default()
@@ -76,9 +80,20 @@ impl MailEngine {
         Ok(message.id)
     }
 
+    /// Whether the message with this server id has files, as far as the cache knows.
+    fn has_files(&self, account_id: i64, remote_id: Option<&str>) -> EngineResult<bool> {
+        let Some(remote_id) = remote_id else {
+            return Ok(false);
+        };
+        let message = self.store.message_by_remote_id(account_id, remote_id)?;
+        Ok(message.is_some_and(|message| message.has_attachments))
+    }
+
     /// Sends the draft: saves what is written, then asks the server to send it. Refuses a
     /// message that cannot be sent (no recipient, a wrong address, files too large) before
-    /// anything goes to the server.
+    /// anything goes to the server. Stops once, with [`EngineError::FilesLeftOut`], when the
+    /// save finds that a forward goes without the files of its original: the caller tells the
+    /// user, and calling again sends it.
     ///
     /// This is the only way mail leaves Rustlook. The caller asks the user first.
     pub async fn send_draft(&self, account_id: i64, draft: &mut Draft) -> EngineResult<()> {
@@ -94,7 +109,11 @@ impl MailEngine {
         if !blocking.is_empty() {
             return Err(EngineError::NotSendable(blocking));
         }
+        let told = draft.files_left_out;
         self.save_draft(account_id, draft).await?;
+        if draft.files_left_out && !told {
+            return Err(EngineError::FilesLeftOut);
+        }
         let remote_id = draft
             .remote_id
             .clone()

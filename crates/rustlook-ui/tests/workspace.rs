@@ -1134,6 +1134,51 @@ fn a_and_f_reply_to_all_and_forward(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn a_forward_shows_the_files_of_its_original_once_it_is_saved(cx: &mut TestAppContext) {
+    let app = App::start(cx);
+    app.press(cx, &["j", "j"]);
+    assert_eq!(app.selected(cx).as_deref(), Some("demo-02"));
+    app.press(cx, &["f"]);
+    app.type_text(cx, "alan.turing@example.com");
+    app.press(cx, &["tab", "tab", "tab"]);
+    app.type_text(cx, "For you");
+    assert!(app.draft(cx).carried.is_empty(), "not saved yet");
+
+    cx.executor().advance_clock(Duration::from_secs(2));
+    cx.run_until_parked();
+    let carried = app.draft(cx).carried;
+    assert_eq!(carried.len(), 1);
+    assert_eq!(carried[0].name, "settings.png");
+
+    app.press(cx, &["secondary-enter", "enter"]);
+    let sent = app.written("sent");
+    assert_eq!(sent.len(), 1);
+    assert!(sent[0].has_attachments, "the file went with the message");
+}
+
+#[gpui_kit::test]
+fn a_forward_without_the_files_of_its_original_says_so_before_it_is_sent(cx: &mut TestAppContext) {
+    let app = App::start(cx);
+    app.source.refuse_threading();
+    app.press(cx, &["j", "j", "f"]);
+    app.type_text(cx, "alan.turing@example.com");
+    app.press(cx, &["tab", "tab", "tab"]);
+    app.type_text(cx, "For you");
+    // Sent before the draft was ever saved: only the save finds out.
+    app.press(cx, &["secondary-enter", "enter"]);
+    assert!(app.written("sent").is_empty(), "nothing left yet");
+    assert!(app.composing(cx));
+    assert!(app.draft(cx).files_left_out);
+    assert!(app.compose(cx, |compose, _| compose.notice().is_some()));
+
+    // The user was told: sending again sends the same draft.
+    assert_eq!(app.written("drafts").len(), 1);
+    app.press(cx, &["secondary-enter", "enter"]);
+    assert_eq!(app.written("sent").len(), 1);
+    assert!(app.written("drafts").is_empty(), "no second draft");
+}
+
+#[gpui_kit::test]
 fn escape_keeps_the_draft_which_opens_again_from_the_drafts_folder(cx: &mut TestAppContext) {
     let app = App::start(cx);
     app.press(cx, &["c"]);

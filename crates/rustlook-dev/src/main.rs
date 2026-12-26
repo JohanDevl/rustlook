@@ -131,12 +131,16 @@ enum Command {
         /// must add nothing); with --send-to-self it goes with the message.
         #[arg(long)]
         attachments: bool,
+        /// With --send-to-self: replies to the message that arrived, to its sender and to
+        /// all, and forwards it, to yourself only. Sends the reply, throws the others away.
+        #[arg(long)]
+        replies: bool,
         /// Changes one harmless setting of Outlook in each area, and puts it back.
         #[arg(long)]
         settings: bool,
         /// The same for the automatic replies, which have to be off and stay so.
         #[arg(long)]
-        replies: bool,
+        automatic_replies: bool,
         /// Only counts what earlier checks left in the mailbox. Changes nothing.
         #[arg(long)]
         leftovers: bool,
@@ -282,6 +286,7 @@ fn main() -> anyhow::Result<()> {
             attachments,
             settings,
             replies,
+            automatic_replies,
             leftovers,
             clean,
             no_sign_in,
@@ -291,6 +296,7 @@ fn main() -> anyhow::Result<()> {
             profile_dir: session.profile_dir()?,
             sign_in_timeout: session.sign_in_timeout(),
             sign_in: !no_sign_in,
+            threaded_replies: replies,
             leftovers,
             clean,
             writes: rustlook_core::owa_source::Writes {
@@ -300,7 +306,7 @@ fn main() -> anyhow::Result<()> {
                 send: send_to_self,
                 attachments,
                 settings,
-                replies,
+                replies: automatic_replies,
             },
         })),
         Command::RenderPage {

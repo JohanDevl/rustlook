@@ -71,8 +71,9 @@ with WebView2 this is not possible; see the README.
 **Nothing is sent without you.** A message only leaves after you confirm it in a dialog. A
 send that failed is never retried by itself.
 
-**Agents cannot send.** The local MCP server is off by default. Its tools read, search and
-create drafts. They never send, delete or move mail.
+**Agents will not be able to send.** The local MCP server is not built yet: nothing listens
+today. It will be off by default, and its tools will read, search and create drafts, never
+send, delete or move mail.
 
 ## What Rustlook does not protect against
 

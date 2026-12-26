@@ -163,6 +163,9 @@ texts! {
     Cancel: "Cancel", "Annuler";
     NoRecipient: "Add at least one recipient.", "Ajoutez au moins un destinataire.";
     InvalidAddress: "is not an address", "n'est pas une adresse";
+    FilesLeftOut: "The files of the original message are not in this forward. Attach them if they are needed.", "Les fichiers du message d'origine ne sont pas dans ce transfert. Joignez-les s'ils sont utiles.";
+    NotSentYet: "Not sent yet. Send again to go on.", "Pas encore envoyé. Envoyez de nouveau pour continuer.";
+    CarriedFile: "from the original message", "du message d'origine";
     AttachmentsTooLarge: "The attachments are too large", "Les pièces jointes sont trop volumineuses";
     AttachmentMissing: "This file can no longer be read", "Ce fichier n'est plus lisible";
     AttachmentUnreadable: "This file cannot be attached", "Ce fichier ne peut pas être joint";

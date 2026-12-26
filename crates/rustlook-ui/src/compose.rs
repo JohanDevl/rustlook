@@ -27,6 +27,7 @@ use rustlook_core::compose::{
     ATTACHMENTS_LIMIT, ComposeKind, Draft, DraftAttachment, Problem, format_recipient,
     format_recipients, format_size, parse_recipients,
 };
+use rustlook_core::engine::EngineError;
 use rustlook_core::source::WriteKind;
 use rustlook_core::store::Recipient;
 
@@ -512,8 +513,7 @@ impl ComposeView {
                         this.busy = false;
                         match outcome {
                             Ok(saved) => {
-                                this.draft.remote_id = saved.remote_id;
-                                this.draft.change_key = saved.change_key;
+                                this.take_saved(saved);
                                 // What was typed during the save is saved by the next one.
                                 if this.status == Status::Saving {
                                     this.status = Status::Saved;
@@ -542,12 +542,24 @@ impl ComposeView {
                         this.busy = false;
                         this.next = None;
                         match outcome {
-                            Ok(()) => this.finish(ComposeEvent::Sent, cx),
+                            Ok((_, Ok(()))) => this.finish(ComposeEvent::Sent, cx),
+                            // The draft may have been saved before the send failed: sending
+                            // again goes on with that one.
+                            Ok((saved, Err(error))) => {
+                                this.take_saved(saved);
+                                if matches!(error, EngineError::FilesLeftOut) {
+                                    this.status = Status::Saved;
+                                    this.notice = Some(t(Text::NotSentYet).to_owned());
+                                } else {
+                                    let reason = error.to_string();
+                                    this.status = Status::NotSaved(reason.clone());
+                                    this.notice = Some(reason);
+                                }
+                                this.state.update(cx, |state, cx| state.drafts_changed(cx));
+                            }
                             Err(reason) => {
                                 this.status = Status::NotSaved(reason.clone());
                                 this.notice = Some(reason);
-                                // The draft may have been saved before the send failed.
-                                this.state.update(cx, |state, cx| state.drafts_changed(cx));
                             }
                         }
                         cx.notify();
@@ -577,6 +589,14 @@ impl ComposeView {
             }
         }
         cx.notify();
+    }
+
+    /// Keeps what the server said of the draft. The text is the one in the fields.
+    fn take_saved(&mut self, saved: Draft) {
+        self.draft.remote_id = saved.remote_id;
+        self.draft.change_key = saved.change_key;
+        self.draft.carried = saved.carried;
+        self.draft.files_left_out = saved.files_left_out;
     }
 
     fn run_next(&mut self, cx: &mut Context<Self>) {
@@ -658,6 +678,10 @@ impl ComposeView {
         for warning in problems.iter().filter(|problem| !problem.is_blocking()) {
             description.push(' ');
             description.push_str(&problem_text(warning));
+        }
+        if self.draft.files_left_out {
+            description.push(' ');
+            description.push_str(t(Text::FilesLeftOut));
         }
         let description = SharedString::from(description);
         let owner = cx.entity().downgrade();
@@ -783,6 +807,25 @@ impl ComposeView {
         h_flex()
             .flex_wrap()
             .gap_2()
+            // The files of a forwarded message go with it. They are the server's copies:
+            // nothing here takes them out.
+            .children(self.draft.carried.iter().map(|file| {
+                h_flex()
+                    .gap_1()
+                    .px_2()
+                    .py_1()
+                    .rounded_md()
+                    .border_1()
+                    .border_color(cx.theme().border)
+                    .text_xs()
+                    .child(Icon::new(gpui_kit::assets::IconName::Paperclip).xsmall())
+                    .child(file.name.clone())
+                    .child(div().text_color(cx.theme().muted_foreground).child(format!(
+                        "{} · {}",
+                        format_size(file.size),
+                        t(Text::CarriedFile)
+                    )))
+            }))
             .children(
                 self.draft
                     .attachments
@@ -815,21 +858,23 @@ impl ComposeView {
                             )
                     }),
             )
-            .child(
-                div()
-                    .text_xs()
-                    .text_color(if over {
-                        cx.theme().danger
-                    } else {
-                        cx.theme().muted_foreground
-                    })
-                    .child(format!(
-                        "{} / {} {}",
-                        format_size(total),
-                        t(Text::Limit),
-                        format_size(ATTACHMENTS_LIMIT)
-                    )),
-            )
+            .when(!self.draft.attachments.is_empty(), |files| {
+                files.child(
+                    div()
+                        .text_xs()
+                        .text_color(if over {
+                            cx.theme().danger
+                        } else {
+                            cx.theme().muted_foreground
+                        })
+                        .child(format!(
+                            "{} / {} {}",
+                            format_size(total),
+                            t(Text::Limit),
+                            format_size(ATTACHMENTS_LIMIT)
+                        )),
+                )
+            })
     }
 }
 
@@ -942,8 +987,18 @@ impl Render for ComposeView {
                         fields.child(self.render_field(Field::Bcc, t(Text::Bcc), cx))
                     })
                     .child(self.render_field(Field::Subject, t(Text::Subject), cx))
-                    .when(!self.draft.attachments.is_empty(), |fields| {
-                        fields.child(self.render_attachments(cx))
+                    .when(
+                        !(self.draft.attachments.is_empty() && self.draft.carried.is_empty()),
+                        |fields| fields.child(self.render_attachments(cx)),
+                    )
+                    .when(self.draft.files_left_out, |fields| {
+                        fields.child(
+                            div()
+                                .id("compose-files-left-out")
+                                .text_xs()
+                                .text_color(cx.theme().danger)
+                                .child(t(Text::FilesLeftOut)),
+                        )
                     })
                     .when_some(self.notice.clone(), |fields, notice| {
                         fields.child(
