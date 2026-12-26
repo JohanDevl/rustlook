@@ -2,7 +2,10 @@
 # Builds Rustlook for macOS and packages it: Rustlook.app in a .dmg and a .zip, and the
 # developer tool in a .zip of its own. Needs the Xcode command line tools only.
 #
-#   scripts/package/macos.sh [version]      version defaults to the one of Cargo.toml
+#   scripts/package/macos.sh [version [name]]
+#
+# version defaults to the one of Cargo.toml. name is what the file names carry, the version by
+# default: a nightly passes nightly-<date>-<time>, which is no valid package version.
 #
 # MACOS_TARGET=x86_64-apple-darwin builds for Intel Macs (aarch64-apple-darwin by default).
 # With MACOS_CODESIGN_IDENTITY ("Developer ID Application: ...") the app is signed with it,
@@ -12,6 +15,7 @@ set -euo pipefail
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 version="${1:-$(sed -n 's/^version = "\(.*\)"/\1/p' "$root/Cargo.toml" | head -1)}"
 version="${version#v}"
+name="${2:-$version}"
 target="${MACOS_TARGET:-aarch64-apple-darwin}"
 case "$target" in
   aarch64-apple-darwin) arch=arm64 ;;
@@ -74,12 +78,12 @@ else
 fi
 codesign --verify --deep --strict "$app"
 
-name="rustlook-$version-macos-$arch"
-ditto -c -k --keepParent "$app" "$dist/$name.zip"
+file="rustlook-$name-macos-$arch"
+ditto -c -k --keepParent "$app" "$dist/$file.zip"
 if [ -n "${MACOS_CODESIGN_IDENTITY:-}" ] && [ -n "${MACOS_NOTARY_PROFILE:-}" ]; then
-  xcrun notarytool submit "$dist/$name.zip" --keychain-profile "$MACOS_NOTARY_PROFILE" --wait
+  xcrun notarytool submit "$dist/$file.zip" --keychain-profile "$MACOS_NOTARY_PROFILE" --wait
   xcrun stapler staple "$app"
-  ditto -c -k --keepParent "$app" "$dist/$name.zip"
+  ditto -c -k --keepParent "$app" "$dist/$file.zip"
 fi
 
 # The disk image: the app beside a link to Applications, to drag it there.
@@ -87,12 +91,12 @@ stage="$work/dmg"
 mkdir -p "$stage"
 cp -R "$app" "$stage/"
 ln -s /Applications "$stage/Applications"
-rm -f "$dist/$name.dmg"
-hdiutil create -quiet -volname "Rustlook $version" -srcfolder "$stage" -fs HFS+ \
-  -format UDZO "$dist/$name.dmg"
+rm -f "$dist/$file.dmg"
+hdiutil create -quiet -volname "Rustlook $name" -srcfolder "$stage" -fs HFS+ \
+  -format UDZO "$dist/$file.dmg"
 
 # The developer tool (read-check, write-check, engine-check), on its own.
 codesign --force --sign - "$built/rustlook-dev" 2>/dev/null || true
-ditto -c -k "$built/rustlook-dev" "$dist/rustlook-dev-$version-macos-$arch.zip"
+ditto -c -k "$built/rustlook-dev" "$dist/rustlook-dev-$name-macos-$arch.zip"
 
-ls -la "$dist"/*"$version"-macos-"$arch"*
+ls -la "$dist"/*"$name"-macos-"$arch"*

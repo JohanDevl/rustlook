@@ -1,12 +1,15 @@
 //! The calls that change the mailbox: drafts, sending, read and flag marks, moves, deletes.
 //!
-//! **None of these has been run against a real mailbox yet.** Creating, updating and sending
-//! a draft follow the shapes captured from Outlook Web (`CreateItem`, `UpdateItem`). The
-//! per-message marks, moves and deletes are the plain Exchange Web Services operations:
-//! Outlook Web itself uses conversation-wide actions for these, which would touch more
-//! messages than the one the user picked. The Outlook Web source only calls this module for
-//! the kinds of writes it was explicitly allowed, and the app allows none until each request
-//! has been tried on a real mailbox with its owner watching.
+//! Creating, updating and sending a draft follow the shapes captured from Outlook Web
+//! (`CreateItem`, `UpdateItem`). The per-message marks, moves and deletes are the plain
+//! Exchange Web Services operations: Outlook Web itself uses conversation-wide actions for
+//! these, which would touch more messages than the one the user picked. Replies and forwards
+//! are the response objects of Exchange Web Services, which Outlook Web lists on each message
+//! (`ResponseObjects`).
+//!
+//! The Outlook Web source only calls this module for the kinds of writes it was explicitly
+//! allowed, and the app only allows a request once it has been tried on a real mailbox with
+//! its owner watching (`PROVEN` and `THREADED_REPLIES_PROVEN` in `rustlook-core`).
 
 use serde_json::{Value, json};
 
@@ -75,7 +78,50 @@ fn id_only() -> Value {
 
 /// Saves a new draft in the Drafts folder. Never sends: the disposition is `SaveOnly`.
 pub fn create_draft_request(message: &Outgoing) -> Request {
-    let mut item = json!({"__type": "Message:#Exchange"});
+    save_new_item(json!({"__type": "Message:#Exchange"}), message)
+}
+
+/// How a message answers another one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ResponseKind {
+    Reply,
+    ReplyAll,
+    Forward,
+}
+
+impl ResponseKind {
+    fn item_type(self) -> &'static str {
+        match self {
+            ResponseKind::Reply => "ReplyToItem:#Exchange",
+            ResponseKind::ReplyAll => "ReplyAllToItem:#Exchange",
+            ResponseKind::Forward => "ForwardItem:#Exchange",
+        }
+    }
+}
+
+/// Saves a new draft that answers or forwards `original`: the server files it in the
+/// conversation of the original, marks the original as answered once it is sent, and puts the
+/// files of the original in a forward. Never sends: the disposition is `SaveOnly`.
+///
+/// `message` says everything the draft holds, quoted original included: its `Body` takes the
+/// place of the one the server would write (`NewBodyContent` would be put above that one).
+/// `original` needs its current version: take it from a `GetItem` made just before, since a
+/// read mark is enough to change it.
+///
+/// Once created, the draft is updated and sent like any other.
+pub fn create_response_request(
+    kind: ResponseKind,
+    original: &ItemRef,
+    message: &Outgoing,
+) -> Request {
+    let item = json!({
+        "__type": kind.item_type(),
+        "ReferenceItemId": versioned_item_id(original),
+    });
+    save_new_item(item, message)
+}
+
+fn save_new_item(mut item: Value, message: &Outgoing) -> Request {
     for (name, value) in fields(message) {
         item[name] = value;
     }
@@ -215,7 +261,7 @@ pub fn delete_items_request(ids: &[String]) -> Request {
     service_request("DeleteItem", envelope("DeleteItem", body), false)
 }
 
-/// The item a `CreateItem` or an `UpdateItem` answers with: its id and its new version.
+/// The item a `CreateItem`, an `UpdateItem` or a `GetItem` answers with: its id and version.
 /// `None` when the answer has no item, as after a send.
 pub fn parse_written_item(answer: &Value) -> Result<Option<ItemRef>, BridgeError> {
     let message = response_message(answer)?;
@@ -305,6 +351,37 @@ mod tests {
             "no name: the address"
         );
         assert_eq!(item["BccRecipients"], json!([]));
+    }
+
+    #[test]
+    fn a_response_names_its_original_and_is_saved_without_being_sent() {
+        let original = ItemRef {
+            id: "ORIGINAL".into(),
+            change_key: Some("CK-original".into()),
+        };
+        for (kind, item_type) in [
+            (ResponseKind::Reply, "ReplyToItem:#Exchange"),
+            (ResponseKind::ReplyAll, "ReplyAllToItem:#Exchange"),
+            (ResponseKind::Forward, "ForwardItem:#Exchange"),
+        ] {
+            let request = create_response_request(kind, &original, &message());
+            assert_eq!(request.headers["Action"], "CreateItem");
+            assert!(!request.idempotent, "{item_type}: never created twice");
+            let body = body_of(&request);
+            assert_eq!(body["MessageDisposition"], "SaveOnly");
+            let item = &body["Items"][0];
+            assert_eq!(item["__type"], item_type);
+            assert_eq!(item["ReferenceItemId"]["Id"], "ORIGINAL");
+            assert_eq!(item["ReferenceItemId"]["ChangeKey"], "CK-original");
+            // Said in full, empty lists included: the server adds nobody and quotes nothing.
+            assert_eq!(item["Body"]["Value"], "<p>Bonjour</p>");
+            assert!(item.get("NewBodyContent").is_none());
+            assert_eq!(
+                item["ToRecipients"][0]["EmailAddress"],
+                "ada.lovelace@example.com"
+            );
+            assert_eq!(item["BccRecipients"], json!([]));
+        }
     }
 
     #[test]

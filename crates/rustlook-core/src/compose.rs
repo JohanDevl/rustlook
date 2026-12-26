@@ -97,6 +97,13 @@ impl DraftAttachment {
     }
 }
 
+/// A file of a forwarded message, which the server put in the draft by itself.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CarriedFile {
+    pub name: String,
+    pub size: u64,
+}
+
 /// The type of a file from its extension, for the common attachments.
 pub fn mime_type_of(name: &str) -> &'static str {
     let extension = name
@@ -184,7 +191,12 @@ pub struct Draft {
     pub body: String,
     /// The quoted original, as HTML, placed under the body.
     pub quote: Option<String>,
+    /// The files the user added.
     pub attachments: Vec<DraftAttachment>,
+    /// The files of the forwarded message, known once the draft was saved.
+    pub carried: Vec<CarriedFile>,
+    /// Whether the forwarded message has files that the server did not put in the draft.
+    pub files_left_out: bool,
 }
 
 /// What a source saves as a draft or sends.
@@ -202,7 +214,11 @@ pub struct OutgoingMessage {
     pub html: String,
     /// The start of the body as plain text, for message lists.
     pub preview: String,
+    /// The files to add to the draft.
     pub attachments: Vec<DraftAttachment>,
+    /// The files the draft has from the message it forwards: not to be taken for ones of
+    /// `attachments` that were already added.
+    pub carried: Vec<CarriedFile>,
     /// The time of the device, Unix milliseconds.
     pub composed_at: i64,
 }
@@ -587,6 +603,7 @@ impl Draft {
             html: self.html(),
             preview: self.preview(),
             attachments: self.attachments.clone(),
+            carried: self.carried.clone(),
             composed_at,
         }
     }

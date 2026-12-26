@@ -14,7 +14,7 @@ use rustlook_store::{Account, Folder, FolderKind, MessageBody, NewMessage, Store
 
 use crate::config;
 use crate::html::{Document, sanitize, sanitize_rich};
-use crate::source::{BodyContent, MailSource, SourceError, WriteKind, Writes};
+use crate::source::{Area, BodyContent, MailSource, Settings, SourceError, WriteKind, Writes};
 
 #[derive(Debug, thiserror::Error)]
 pub enum EngineError {
@@ -47,6 +47,9 @@ pub enum EngineError {
     /// The message has no recipient, a wrong address or files that are too large.
     #[error("the message cannot be sent as it is")]
     NotSendable(Vec<crate::compose::Problem>),
+    /// The forward was saved without the files of its original, which nobody was told yet.
+    #[error("the files of the original message are not in this forward")]
+    FilesLeftOut,
     /// This kind of change is not allowed on this mailbox.
     #[error("this change is not enabled for this mailbox")]
     ReadOnly,
@@ -196,6 +199,11 @@ impl MailEngine {
         self.writes == Writes::NONE
     }
 
+    /// The changes of the mailbox this engine may make.
+    pub fn writes(&self) -> Writes {
+        self.writes
+    }
+
     /// Whether this kind of change is allowed.
     pub fn may(&self, kind: WriteKind) -> bool {
         self.writes.allows(kind)
@@ -212,6 +220,19 @@ impl MailEngine {
 
     pub fn store(&self) -> &Arc<Store> {
         &self.store
+    }
+
+    /// The settings of the mailbox kept in `area`, as the server has them now.
+    pub async fn settings(&self, area: Area) -> EngineResult<Settings> {
+        Ok(self.source.settings(area).await?)
+    }
+
+    /// Changes some settings of `area`, and reads them back: what the server kept is what
+    /// counts, not what was asked.
+    pub async fn change_settings(&self, area: Area, changes: &Settings) -> EngineResult<Settings> {
+        self.check_writable(WriteKind::of_settings(area))?;
+        self.source.change_settings(area, changes).await?;
+        self.settings(area).await
     }
 
     /// Asks the mailbox who it belongs to and records the account as signed in.

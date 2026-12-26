@@ -10,11 +10,14 @@ use std::sync::Mutex;
 use rustlook_bridge::engine::BoxFuture;
 use rustlook_store::{FolderKind, Importance, NewAttachment, NewFolder, NewMessage, Recipient};
 
-use crate::compose::OutgoingMessage;
+use crate::compose::{CarriedFile, ComposeKind, OutgoingMessage};
 use crate::source::{
-    BodyContent, FetchedBody, FoundMessage, MailSource, Mailbox, MessagePage, SavedDraft, Session,
-    SourceError, SourceResult,
+    Area, BodyContent, FetchedBody, FoundMessage, Key, Kind, MailSource, Mailbox, MessagePage,
+    SavedDraft, Session, Settings, SourceError, SourceResult, Value,
 };
+
+/// What the ids of the files added to a draft start with, unlike those of a forwarded message.
+const ADDED_FILE: &str = "file-";
 
 const MINUTE: i64 = 60_000;
 const HOUR: i64 = 60 * MINUTE;
@@ -39,6 +42,9 @@ struct State {
     offline: bool,
     signed_out: bool,
     refusal: Option<String>,
+    /// Whether replies and forwards are saved as new messages, as when Outlook Web refuses to
+    /// make them from their original.
+    plain_replies: bool,
     new_ids_on_move: bool,
     calls: Vec<String>,
     revision: u64,
@@ -47,6 +53,8 @@ struct State {
     drafts_made: u64,
     /// The content of the attachments, by attachment id.
     files: HashMap<String, Vec<u8>>,
+    /// The settings of the mailbox, all areas together.
+    settings: Settings,
 }
 
 impl State {
@@ -96,6 +104,62 @@ impl State {
     }
 }
 
+/// The settings a demo mailbox starts with.
+fn initial_settings() -> Settings {
+    let on = Value::Toggle(true);
+    let off = Value::Toggle(false);
+    let mut settings: Settings = Key::ALL
+        .iter()
+        .map(|key| {
+            let value = match key.kind() {
+                Kind::Toggle => off.clone(),
+                Kind::Choice(words) => Value::Choice(words[0]),
+                Kind::Number { min, .. } => Value::Number(min),
+                Kind::Text => Value::Text(String::new()),
+                Kind::List => Value::List(Vec::new()),
+                Kind::Moment => Value::Moment(crate::engine::now_millis() / HOUR * HOUR),
+            };
+            (*key, value)
+        })
+        .collect();
+    for key in [
+        Key::SenderFirst,
+        Key::MessagePreview,
+        Key::AttachmentPreviews,
+        Key::LinkPreviews,
+        Key::ForgottenAttachments,
+        Key::ActionConfirmations,
+        Key::SuggestedReplies,
+        Key::DateHeaders,
+        Key::SenderPictures,
+        Key::ShowFavorites,
+        Key::WorksMonday,
+        Key::WorksTuesday,
+        Key::WorksWednesday,
+        Key::WorksThursday,
+        Key::WorksFriday,
+        Key::DeleteAnsweredInvitations,
+        Key::Weather,
+    ] {
+        settings.insert(key, on.clone());
+    }
+    settings.extend([
+        (Key::Grouping, Value::Choice("messages")),
+        (Key::SwipeLeft, Value::Choice("delete")),
+        (Key::SwipeRight, Value::Choice("read")),
+        (Key::WorkStarts, Value::Number(8 * 60)),
+        (Key::WorkEnds, Value::Number(17 * 60)),
+        (Key::DefaultReminder, Value::Number(15)),
+        (Key::DefaultDuration, Value::Number(30)),
+        (
+            Key::BlockedSenders,
+            Value::List(vec!["prizes@example.net".into()]),
+        ),
+        (Key::SafeSenders, Value::List(vec!["example.org".into()])),
+    ]);
+    settings
+}
+
 /// An in-memory mailbox.
 #[derive(Default)]
 pub struct DemoSource {
@@ -106,10 +170,13 @@ impl DemoSource {
     /// A mailbox without folders or messages.
     pub fn empty(address: &str, display_name: &str) -> Self {
         let source = DemoSource::default();
-        source.lock().mailbox = Mailbox {
+        let mut state = source.lock();
+        state.mailbox = Mailbox {
             address: address.to_owned(),
             display_name: display_name.to_owned(),
         };
+        state.settings = initial_settings();
+        drop(state);
         source
     }
 
@@ -125,6 +192,12 @@ impl DemoSource {
             kind,
             ..NewFolder::default()
         });
+    }
+
+    /// Saves the next replies and forwards as new messages instead of making them from their
+    /// original.
+    pub fn refuse_threading(&self) {
+        self.lock().plain_replies = true;
     }
 
     /// Puts a message on the "server".
@@ -213,6 +286,16 @@ impl DemoSource {
     /// Every call fails as if the session had expired.
     pub fn set_signed_out(&self, signed_out: bool) {
         self.lock().signed_out = signed_out;
+    }
+
+    /// Changes settings as Outlook on the web would.
+    pub fn set_settings(&self, changes: impl IntoIterator<Item = (Key, Value)>) {
+        self.lock().settings.extend(changes);
+    }
+
+    /// The settings as the "server" has them.
+    pub fn server_settings(&self) -> Settings {
+        self.lock().settings.clone()
     }
 
     /// The next change (not a read) is refused by the "server" with `reason`.
@@ -504,6 +587,33 @@ impl MailSource for DemoSource {
                 "save_draft {}",
                 message.remote_id.as_deref().unwrap_or("new")
             ))?;
+            // As Outlook does: an answer joins the conversation of its original, and a
+            // forward takes the files of the original along.
+            let original = message
+                .reference
+                .as_deref()
+                .filter(|_| existing.is_none() && message.kind != ComposeKind::New)
+                .filter(|_| !state.plain_replies)
+                .and_then(|reference| state.position(reference));
+            let carried: Vec<NewAttachment> = match (existing, original) {
+                (Some(index), _) => state.messages[index]
+                    .attachments
+                    .iter()
+                    .filter(|file| !file.remote_id.starts_with(ADDED_FILE))
+                    .cloned()
+                    .collect(),
+                (None, Some(index)) if message.kind == ComposeKind::Forward => state.messages
+                    [index]
+                    .attachments
+                    .iter()
+                    .filter(|file| !file.is_inline)
+                    .cloned()
+                    .collect(),
+                _ => Vec::new(),
+            };
+            let conversation_id = existing
+                .or(original)
+                .and_then(|index| state.messages[index].header.conversation_id.clone());
             let header = NewMessage {
                 sender: Recipient::new(&state.mailbox.display_name, &state.mailbox.address),
                 to: message.to.clone(),
@@ -514,23 +624,23 @@ impl MailSource for DemoSource {
                 received_at: Some(message.composed_at),
                 is_read: true,
                 is_draft: true,
-                has_attachments: !message.attachments.is_empty(),
+                has_attachments: !(message.attachments.is_empty() && carried.is_empty()),
                 size: message.html.len() as i64,
                 ..NewMessage::default()
             };
-            let attachments = message
+            let added = message
                 .attachments
                 .iter()
                 .enumerate()
                 .map(|(index, file)| NewAttachment {
-                    remote_id: format!("file-{index}"),
+                    remote_id: format!("{ADDED_FILE}{index}"),
                     name: file.name.clone(),
                     mime_type: file.mime_type.clone(),
                     size: file.size as i64,
                     is_inline: false,
                     content_id: None,
-                })
-                .collect();
+                });
+            let attachments = carried.iter().cloned().chain(added).collect();
             let index = match existing {
                 Some(index) => index,
                 None => {
@@ -553,7 +663,7 @@ impl MailSource for DemoSource {
             let draft = &mut state.messages[index];
             draft.header = NewMessage {
                 remote_id: draft.header.remote_id.clone(),
-                conversation_id: draft.header.conversation_id.clone(),
+                conversation_id,
                 ..header
             };
             draft.body = BodyContent::Html(message.html.clone());
@@ -562,6 +672,14 @@ impl MailSource for DemoSource {
             Ok(SavedDraft {
                 remote_id: state.messages[index].header.remote_id.clone(),
                 change_key: state.messages[index].header.change_key.clone(),
+                threaded: original.is_some(),
+                carried: carried
+                    .into_iter()
+                    .map(|file| CarriedFile {
+                        name: file.name,
+                        size: u64::try_from(file.size).unwrap_or_default(),
+                    })
+                    .collect(),
             })
         })
     }
@@ -682,6 +800,42 @@ impl MailSource for DemoSource {
                 .iter()
                 .find(|(name, _)| person(name).address.eq_ignore_ascii_case(address))
                 .map(|(_, photo)| photo.to_vec()))
+        })
+    }
+
+    fn settings(&self, area: Area) -> BoxFuture<'_, SourceResult<Settings>> {
+        Box::pin(async move {
+            let mut state = self.lock();
+            state.enter(format!("settings {}", area.name()))?;
+            Ok(state
+                .settings
+                .iter()
+                .filter(|(key, _)| key.area() == area)
+                .map(|(key, value)| (*key, value.clone()))
+                .collect())
+        })
+    }
+
+    fn change_settings<'a>(
+        &'a self,
+        area: Area,
+        changes: &'a Settings,
+    ) -> BoxFuture<'a, SourceResult<()>> {
+        Box::pin(async move {
+            let mut state = self.lock();
+            let names: Vec<&str> = changes.keys().map(|key| key.name()).collect();
+            state.enter_change(format!(
+                "change_settings {} {}",
+                area.name(),
+                names.join(",")
+            ))?;
+            for (key, value) in changes.iter().filter(|(key, _)| key.area() == area) {
+                if !key.kind().accepts(value) {
+                    return Err(SourceError::Refused(format!("bad value: {}", key.name())));
+                }
+                state.settings.insert(*key, value.clone());
+            }
+            Ok(())
         })
     }
 }

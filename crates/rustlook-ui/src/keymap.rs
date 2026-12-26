@@ -6,7 +6,7 @@
 
 use std::collections::BTreeMap;
 
-use gpui_kit::{Action, App, KeyBinding, Keystroke, OperatingSystem, actions};
+use gpui_kit::{Action, App, KeyBinding, Keystroke, Menu, MenuItem, OperatingSystem, actions};
 
 use crate::i18n::Text;
 
@@ -48,6 +48,7 @@ actions!(
         NewerInConversation,
         OpenInOutlook,
         ToggleTheme,
+        UpdateRustlook,
         ScrollDown,
         ScrollUp,
         ScrollPageDown,
@@ -203,6 +204,7 @@ pub const COMMANDS: &[Command] = &[
     ),
     command!("open_in_outlook", OpenInOutlook, OpenInOutlook, ["o"]),
     command!("toggle_theme", ToggleTheme, ToggleTheme, []),
+    command!("update", UpdateRustlook, UpdateRustlook, []),
     command!(
         "settings",
         Settings,
@@ -305,6 +307,17 @@ pub fn display_keys(keys: &str, mac: bool) -> String {
         .map(|stroke| gpui_kit::component::kbd::Kbd::format(&stroke))
         .collect::<Vec<_>>()
         .join(" ")
+}
+
+/// Lets the app quit while no window is there to take the key: on macOS Rustlook can be in
+/// front with its window closed, and its menu then answers. To be called after [`init`],
+/// whose keys the menu shows.
+pub fn quit_without_a_window(cx: &mut App) {
+    cx.on_action(|_: &Quit, cx| cx.quit());
+    if cfg!(target_os = "macos") {
+        cx.set_menus([Menu::new(rustlook_core::APP_NAME)
+            .items([MenuItem::action(crate::i18n::t(Text::Quit), Quit)])]);
+    }
 }
 
 /// Installs the key bindings. Returns what was wrong in the user's overrides.

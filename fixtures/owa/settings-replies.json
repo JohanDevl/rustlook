@@ -1,0 +1,20 @@
+{
+  "ErrorCode": 0,
+  "ErrorMessage": null,
+  "WasSuccessful": true,
+  "Options": {
+    "AutoDeclineFutureRequestsWhenOOF": false,
+    "AutoReplyState": 0,
+    "CreateOOFEvent": false,
+    "DeclineEventsForScheduledOOF": false,
+    "EndTime": "2026-12-21T08:00:00Z",
+    "ExternalAudience": 1,
+    "ExternalMessage": "",
+    "ExternalMessageText": "",
+    "InternalMessage": "<html><body><div>I am away.</div><div>Back on Monday.</div></body></html>",
+    "InternalMessageText": "",
+    "OOFEventSubject": null,
+    "SomethingNew": 3,
+    "StartTime": "2026-12-20T08:00:00Z"
+  }
+}

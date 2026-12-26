@@ -3,7 +3,10 @@
 # the developer tool. Run it on the oldest distribution to support: the binaries need the
 # glibc they were built against (the release workflow uses Ubuntu 22.04).
 #
-#   scripts/package/linux.sh [version]      version defaults to the one of Cargo.toml
+#   scripts/package/linux.sh [version [name]]
+#
+# version defaults to the one of Cargo.toml. name is what the file names carry, the version by
+# default: a nightly passes nightly-<date>-<time>, which is no valid package version.
 #
 # Needs dpkg-deb and curl. appimagetool and its runtime are downloaded at pinned versions
 # and checked against their SHA-256.
@@ -11,6 +14,7 @@ set -euo pipefail
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 version="${1:-$(sed -n 's/^version = "\(.*\)"/\1/p' "$root/Cargo.toml" | head -1)}"
 version="${version#v}"
+name="${2:-$version}"
 # Debian orders 0.2.0~rc.1 before 0.2.0, as a pre-release should be.
 deb_version="$(printf '%s' "$version" | tr '-' '~')"
 target_dir="${CARGO_TARGET_DIR:-$root/target}"
@@ -61,7 +65,7 @@ Description: Native, keyboard-first client for Outlook (Microsoft 365)
  Rustlook reads, searches and writes mail through Outlook on the web, in a
  Chromium browser of its own, without any app registration in the tenant.
 CONTROL
-dpkg-deb --root-owner-group --build "$deb" "$dist/rustlook_${deb_version}_amd64.deb" >/dev/null
+dpkg-deb --root-owner-group --build "$deb" "$dist/rustlook_${name}_amd64.deb" >/dev/null
 
 # AppImage
 curl -fsSL -o "$work/appimagetool" "$APPIMAGETOOL_URL"
@@ -81,12 +85,12 @@ APPRUN
 chmod +x "$appdir/AppRun"
 # appimagetool is an AppImage itself: extracting it avoids needing FUSE on the build machine.
 APPIMAGE_EXTRACT_AND_RUN=1 ARCH=x86_64 "$work/appimagetool" --no-appstream \
-  --runtime-file "$work/runtime" "$appdir" "$dist/rustlook-$version-linux-x86_64.AppImage" >/dev/null
+  --runtime-file "$work/runtime" "$appdir" "$dist/rustlook-$name-linux-x86_64.AppImage" >/dev/null
 
 # .tar.gz: the app, the developer tool, the desktop entry and icons.
-tree="$work/rustlook-$version"
+tree="$work/rustlook-$name"
 install_tree "$tree"
 install -Dm755 "$built/rustlook-dev" "$tree/bin/rustlook-dev"
-tar -czf "$dist/rustlook-$version-linux-x86_64.tar.gz" -C "$work" "rustlook-$version"
+tar -czf "$dist/rustlook-$name-linux-x86_64.tar.gz" -C "$work" "rustlook-$name"
 
-ls -la "$dist"/*rustlook*"${deb_version}"* "$dist"/*"$version"-linux* 2>/dev/null || ls -la "$dist"
+ls -la "$dist"/*"$name"*

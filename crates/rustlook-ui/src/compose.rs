@@ -27,6 +27,7 @@ use rustlook_core::compose::{
     ATTACHMENTS_LIMIT, ComposeKind, Draft, DraftAttachment, Problem, format_recipient,
     format_recipients, format_size, parse_recipients,
 };
+use rustlook_core::engine::EngineError;
 use rustlook_core::source::WriteKind;
 use rustlook_core::store::Recipient;
 
@@ -43,6 +44,8 @@ pub enum ComposeEvent {
     /// The pane is done: closed with its draft kept, discarded, or sent.
     Closed,
     Sent,
+    /// The pane stays although it was to close: the server did not take the draft.
+    Kept,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -96,6 +99,9 @@ pub struct ComposeView {
     notice: Option<String>,
     busy: bool,
     next: Option<Next>,
+    /// Closing was held back because the draft could not be saved, and nothing was typed
+    /// since: closing again gives the changes up.
+    close_held: bool,
     autosave: Option<Task<()>>,
     work: Option<Task<()>>,
     focus: FocusHandle,
@@ -184,8 +190,8 @@ impl ComposeView {
             }),
         ];
         let view = ComposeView {
+            show_bcc: !draft.bcc.is_empty() || state.read(cx).always_show_bcc(),
             state,
-            show_bcc: !draft.bcc.is_empty(),
             draft,
             to,
             cc,
@@ -199,6 +205,7 @@ impl ComposeView {
             notice: None,
             busy: false,
             next: None,
+            close_held: false,
             autosave: None,
             work: None,
             focus: cx.focus_handle(),
@@ -476,6 +483,7 @@ impl ComposeView {
     // -----------------------------------------------------------------------------------
 
     fn schedule_autosave(&mut self, cx: &mut Context<Self>) {
+        self.close_held = false;
         self.autosave = Some(cx.spawn(async move |this, cx| {
             cx.background_executor().timer(AUTOSAVE_DELAY).await;
             _ = this.update(cx, |this, cx| this.run(Next::Save, cx));
@@ -512,14 +520,26 @@ impl ComposeView {
                         this.busy = false;
                         match outcome {
                             Ok(saved) => {
-                                this.draft.remote_id = saved.remote_id;
-                                this.draft.change_key = saved.change_key;
+                                this.take_saved(saved);
                                 // What was typed during the save is saved by the next one.
                                 if this.status == Status::Saving {
                                     this.status = Status::Saved;
                                 }
                             }
-                            Err(reason) => this.status = Status::NotSaved(reason),
+                            Err(reason) => {
+                                this.status = Status::NotSaved(reason);
+                                if next == Next::Close && !this.close_held {
+                                    this.notice = Some(t(Text::NotSavedYet).to_owned());
+                                    this.close_held = true;
+                                    if this.next == Some(Next::Close) {
+                                        this.next = None;
+                                    }
+                                    cx.emit(ComposeEvent::Kept);
+                                    this.run_next(cx);
+                                    cx.notify();
+                                    return;
+                                }
+                            }
                         }
                         if next == Next::Close && this.next.is_none() {
                             this.finish(ComposeEvent::Closed, cx);
@@ -542,12 +562,26 @@ impl ComposeView {
                         this.busy = false;
                         this.next = None;
                         match outcome {
-                            Ok(()) => this.finish(ComposeEvent::Sent, cx),
+                            Ok((_, Ok(()))) => this.finish(ComposeEvent::Sent, cx),
+                            // The draft may have been saved before the send failed: sending
+                            // again goes on with that one.
+                            Ok((saved, Err(error))) => {
+                                this.take_saved(saved);
+                                if matches!(error, EngineError::FilesLeftOut) {
+                                    this.status = Status::Saved;
+                                    this.notice = Some(t(Text::NotSentYet).to_owned());
+                                } else {
+                                    let reason = error.to_string();
+                                    this.status = Status::NotSaved(reason.clone());
+                                    this.notice = Some(reason);
+                                }
+                                this.state.update(cx, |state, cx| state.drafts_changed(cx));
+                                cx.emit(ComposeEvent::Kept);
+                            }
                             Err(reason) => {
                                 this.status = Status::NotSaved(reason.clone());
                                 this.notice = Some(reason);
-                                // The draft may have been saved before the send failed.
-                                this.state.update(cx, |state, cx| state.drafts_changed(cx));
+                                cx.emit(ComposeEvent::Kept);
                             }
                         }
                         cx.notify();
@@ -569,6 +603,7 @@ impl ComposeView {
                             Err(reason) => {
                                 this.status = Status::NotSaved(reason.clone());
                                 this.notice = Some(reason);
+                                cx.emit(ComposeEvent::Kept);
                             }
                         }
                         cx.notify();
@@ -577,6 +612,14 @@ impl ComposeView {
             }
         }
         cx.notify();
+    }
+
+    /// Keeps what the server said of the draft. The text is the one in the fields.
+    fn take_saved(&mut self, saved: Draft) {
+        self.draft.remote_id = saved.remote_id;
+        self.draft.change_key = saved.change_key;
+        self.draft.carried = saved.carried;
+        self.draft.files_left_out = saved.files_left_out;
     }
 
     fn run_next(&mut self, cx: &mut Context<Self>) {
@@ -591,7 +634,8 @@ impl ComposeView {
         cx.emit(event);
     }
 
-    /// Closes the pane. What was written stays in the Drafts folder.
+    /// Closes the pane. What was written stays in the Drafts folder. When it cannot be saved
+    /// there, the pane stays and says so; closing again gives it up.
     pub fn close(&mut self, cx: &mut Context<Self>) {
         self.run(Next::Close, cx);
     }
@@ -658,6 +702,10 @@ impl ComposeView {
         for warning in problems.iter().filter(|problem| !problem.is_blocking()) {
             description.push(' ');
             description.push_str(&problem_text(warning));
+        }
+        if self.draft.files_left_out {
+            description.push(' ');
+            description.push_str(t(Text::FilesLeftOut));
         }
         let description = SharedString::from(description);
         let owner = cx.entity().downgrade();
@@ -783,6 +831,25 @@ impl ComposeView {
         h_flex()
             .flex_wrap()
             .gap_2()
+            // The files of a forwarded message go with it. They are the server's copies:
+            // nothing here takes them out.
+            .children(self.draft.carried.iter().map(|file| {
+                h_flex()
+                    .gap_1()
+                    .px_2()
+                    .py_1()
+                    .rounded_md()
+                    .border_1()
+                    .border_color(cx.theme().border)
+                    .text_xs()
+                    .child(Icon::new(gpui_kit::assets::IconName::Paperclip).xsmall())
+                    .child(file.name.clone())
+                    .child(div().text_color(cx.theme().muted_foreground).child(format!(
+                        "{} · {}",
+                        format_size(file.size),
+                        t(Text::CarriedFile)
+                    )))
+            }))
             .children(
                 self.draft
                     .attachments
@@ -815,21 +882,23 @@ impl ComposeView {
                             )
                     }),
             )
-            .child(
-                div()
-                    .text_xs()
-                    .text_color(if over {
-                        cx.theme().danger
-                    } else {
-                        cx.theme().muted_foreground
-                    })
-                    .child(format!(
-                        "{} / {} {}",
-                        format_size(total),
-                        t(Text::Limit),
-                        format_size(ATTACHMENTS_LIMIT)
-                    )),
-            )
+            .when(!self.draft.attachments.is_empty(), |files| {
+                files.child(
+                    div()
+                        .text_xs()
+                        .text_color(if over {
+                            cx.theme().danger
+                        } else {
+                            cx.theme().muted_foreground
+                        })
+                        .child(format!(
+                            "{} / {} {}",
+                            format_size(total),
+                            t(Text::Limit),
+                            format_size(ATTACHMENTS_LIMIT)
+                        )),
+                )
+            })
     }
 }
 
@@ -942,8 +1011,18 @@ impl Render for ComposeView {
                         fields.child(self.render_field(Field::Bcc, t(Text::Bcc), cx))
                     })
                     .child(self.render_field(Field::Subject, t(Text::Subject), cx))
-                    .when(!self.draft.attachments.is_empty(), |fields| {
-                        fields.child(self.render_attachments(cx))
+                    .when(
+                        !(self.draft.attachments.is_empty() && self.draft.carried.is_empty()),
+                        |fields| fields.child(self.render_attachments(cx)),
+                    )
+                    .when(self.draft.files_left_out, |fields| {
+                        fields.child(
+                            div()
+                                .id("compose-files-left-out")
+                                .text_xs()
+                                .text_color(cx.theme().danger)
+                                .child(t(Text::FilesLeftOut)),
+                        )
                     })
                     .when_some(self.notice.clone(), |fields, notice| {
                         fields.child(

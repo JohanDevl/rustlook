@@ -67,6 +67,9 @@ pub struct General {
     /// Whether the message list shows one line per conversation instead of one per message.
     pub conversations: bool,
     pub mail_view: MailView,
+    /// Whether closing the window leaves Rustlook running, where the desktop shows an icon
+    /// that brings the window back. Closing quits otherwise.
+    pub close_to_tray: bool,
 }
 
 impl Default for General {
@@ -77,6 +80,7 @@ impl Default for General {
             font_size: 14.0,
             conversations: false,
             mail_view: MailView::default(),
+            close_to_tray: true,
         }
     }
 }
@@ -115,6 +119,36 @@ pub enum Write {
     Send,
     /// Sending files with a message.
     Attachments,
+    /// Changing the settings of the mailbox, except its automatic replies.
+    Settings,
+    /// Changing the automatic replies.
+    Replies,
+}
+
+impl Write {
+    pub const ALL: [Write; 7] = [
+        Write::Marks,
+        Write::Moves,
+        Write::Drafts,
+        Write::Send,
+        Write::Attachments,
+        Write::Settings,
+        Write::Replies,
+    ];
+
+    /// What the engine calls this kind of change.
+    pub fn kind(self) -> crate::source::WriteKind {
+        use crate::source::WriteKind;
+        match self {
+            Write::Marks => WriteKind::Marks,
+            Write::Moves => WriteKind::Moves,
+            Write::Drafts => WriteKind::Drafts,
+            Write::Send => WriteKind::Send,
+            Write::Attachments => WriteKind::Attachments,
+            Write::Settings => WriteKind::Settings,
+            Write::Replies => WriteKind::Replies,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -130,19 +164,33 @@ pub struct Mailbox {
 impl Mailbox {
     /// The permissions these settings give.
     pub fn permissions(&self) -> crate::source::Writes {
-        use crate::source::{WriteKind, Writes};
+        use crate::source::Writes;
         let Some(writes) = &self.writes else {
             return Writes::ALL;
         };
-        writes.iter().fold(Writes::NONE, |allowed, kind| {
-            allowed.with(match kind {
-                Write::Marks => WriteKind::Marks,
-                Write::Moves => WriteKind::Moves,
-                Write::Drafts => WriteKind::Drafts,
-                Write::Send => WriteKind::Send,
-                Write::Attachments => WriteKind::Attachments,
+        writes
+            .iter()
+            .fold(Writes::NONE, |allowed, write| allowed.with(write.kind()))
+    }
+
+    /// Whether these settings allow `write`.
+    pub fn allows(&self, write: Write) -> bool {
+        self.writes
+            .as_ref()
+            .is_none_or(|writes| writes.contains(&write))
+    }
+
+    /// Allows `write`, or not. Everything allowed is written as the default is: not at all,
+    /// so that kinds of changes a later version learns are allowed too.
+    pub fn allow(&mut self, write: Write, allowed: bool) {
+        let writes: Vec<Write> = Write::ALL
+            .into_iter()
+            .filter(|kind| match *kind == write {
+                true => allowed,
+                false => self.allows(*kind),
             })
-        })
+            .collect();
+        self.writes = (writes.len() < Write::ALL.len()).then_some(writes);
     }
 }
 
@@ -174,6 +222,7 @@ impl Default for Sync {
     }
 }
 
+/// Read, and without effect until notifications are built (milestone M6).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Notifications {
@@ -216,11 +265,40 @@ pub struct Images {
     pub remote: RemotePictures,
 }
 
+/// Read, and without effect until the MCP server is built (milestone M8).
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Mcp {
     /// Whether the local MCP server for AI agents runs. Off unless the user turns it on.
     pub enabled: bool,
+}
+
+/// Which builds are offered as updates.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum UpdateChannel {
+    /// The releases.
+    #[default]
+    Stable,
+    /// The pre-releases, built from each change of the development branch.
+    Nightly,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Updates {
+    pub channel: UpdateChannel,
+    /// Whether Rustlook looks for a newer build by itself. It never installs one by itself.
+    pub check: bool,
+}
+
+impl Default for Updates {
+    fn default() -> Self {
+        Updates {
+            channel: UpdateChannel::default(),
+            check: true,
+        }
+    }
 }
 
 /// Everything in `config.toml`.
@@ -233,6 +311,7 @@ pub struct Config {
     pub sync: Sync,
     pub notifications: Notifications,
     pub images: Images,
+    pub updates: Updates,
     pub mcp: Mcp,
     /// Keyboard shortcuts that differ from the defaults: action name to keystroke, e.g.
     /// `archive = "e"`. The UI knows the actions and their defaults.
@@ -350,6 +429,7 @@ mod tests {
         assert_eq!(config, Config::default());
         assert_eq!(config.general.theme, Theme::System);
         assert_eq!(config.general.language, Language::Auto);
+        assert!(config.general.close_to_tray);
         assert!(config.notifications.enabled);
         assert!(
             !config.mcp.enabled,
@@ -367,6 +447,7 @@ mod tests {
             theme = "light"
             language = "fr"
             font_size = 16
+            close_to_tray = false
 
             [engine]
             kind = "chromium"
@@ -397,6 +478,7 @@ mod tests {
         assert_eq!(config.general.theme, Theme::Light);
         assert_eq!(config.general.language, Language::Fr);
         assert_eq!(config.general.font_size, 16.0);
+        assert!(!config.general.close_to_tray);
         assert_eq!(config.engine.kind, EngineKind::Chromium);
         assert_eq!(
             config.engine.browser_path.as_deref(),
@@ -453,11 +535,38 @@ mod tests {
             }
         );
         let all = Config::parse(
-            "[mailbox]\nwrites = [\"marks\", \"moves\", \"drafts\", \"send\", \"attachments\"]",
+            "[mailbox]\nwrites = [\"marks\", \"moves\", \"drafts\", \"send\", \"attachments\", \"settings\", \"replies\"]",
         );
         assert_eq!(all.unwrap().mailbox.permissions(), Writes::ALL);
         // A word that is not a kind of write is an error, not a silent permission.
         assert!(Config::parse("[mailbox]\nwrites = [\"everything\"]").is_err());
+    }
+
+    #[test]
+    fn a_kind_of_write_is_taken_away_and_given_back() {
+        let mut mailbox = Mailbox::default();
+        mailbox.allow(Write::Send, false);
+        assert!(!mailbox.allows(Write::Send) && mailbox.allows(Write::Settings));
+        assert!(!mailbox.permissions().send && mailbox.permissions().replies);
+        mailbox.allow(Write::Send, true);
+        assert_eq!(mailbox, Mailbox::default(), "back to the default");
+    }
+
+    #[test]
+    fn updates_come_from_the_releases_unless_asked_otherwise() {
+        let default = Config::default().updates;
+        assert_eq!(default.channel, UpdateChannel::Stable);
+        assert!(default.check);
+        let nightly = Config::parse("[updates]\nchannel = \"nightly\"").unwrap();
+        assert_eq!(nightly.updates.channel, UpdateChannel::Nightly);
+        assert!(nightly.updates.check, "an unset key keeps its default");
+        assert!(
+            !Config::parse("[updates]\ncheck = false")
+                .unwrap()
+                .updates
+                .check
+        );
+        assert!(Config::parse("[updates]\nchannel = \"beta\"").is_err());
     }
 
     #[test]

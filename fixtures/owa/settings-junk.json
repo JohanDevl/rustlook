@@ -1,0 +1,13 @@
+{
+  "ErrorCode": 0,
+  "ErrorMessage": null,
+  "WasSuccessful": true,
+  "Options": {
+    "BlockedSendersAndDomains": ["spam.example.com"],
+    "ContactsTrusted": true,
+    "Enabled": true,
+    "TrustedListsOnly": false,
+    "TrustedRecipientsAndDomains": [],
+    "TrustedSendersAndDomains": ["ada.lovelace@example.com"]
+  }
+}
