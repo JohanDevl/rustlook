@@ -2363,17 +2363,20 @@ fn the_browser_goes_back_to_automatic_from_its_menu(cx: &mut TestAppContext) {
     let path = folder.path().join("config.toml");
     let mut config = Config::default();
     config.engine.kind = EngineKind::Chromium;
-    config.engine.browser_path = Some(folder.path().join("vivaldi"));
+    config.engine.browser_path = Some(folder.path().join("A browser whose name is rather long"));
     let mailbox = Mailbox {
         config_path: Some(path.clone()),
         ..Mailbox::default()
     };
     let app = App::start_on(cx, config, mailbox);
-    // Its path is long, and it is missing: the help still fits.
+    // Its name and its path are long, and it is missing: all of it still fits.
     walk_the_settings(&app, cx, &["Connection"]);
     app.open_settings(cx, "Connection");
     // The browser of the settings shows even though it is not among the installed ones.
-    app.click_label(cx, "Browser used by Rustlook: vivaldi");
+    app.click_label(
+        cx,
+        "Browser used by Rustlook: A browser whose name is rather long",
+    );
     // The menu opens on its first choice.
     app.press(cx, &["down", "enter"]);
     let saved = Config::load(&path).unwrap();

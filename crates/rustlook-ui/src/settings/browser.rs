@@ -3,7 +3,7 @@
 use std::path::{Path, PathBuf};
 
 use gpui_kit::component::setting::{SettingField, SettingItem};
-use gpui_kit::{App, Entity, PathPromptOptions, SharedString};
+use gpui_kit::{App, Axis, Entity, PathPromptOptions, SharedString};
 use rustlook_core::bridge::engine::locate::{self, InstalledBrowser};
 use rustlook_core::config::{Engine, EngineKind};
 
@@ -132,6 +132,8 @@ pub fn setting(state: &Entity<AppState>, browsers: &Entity<Browsers>, cx: &App) 
         ),
     )
     .description(help.join(" "))
+    // The names may be long: the menu has the whole width, under the help.
+    .layout(Axis::Vertical)
 }
 
 fn choose(
