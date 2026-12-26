@@ -205,7 +205,8 @@ to pass on Linux, Windows and macOS.
 
 An issue stays open until its fix is released. GitHub closes an issue as soon as `Fixes #12`
 reaches `develop`, so write `Fixes-in-release: #12` in the commit message instead, on one line
-for each issue: the release workflow closes it once the version is published.
+for each issue: the issue moves to In review on `develop`, and the release workflow closes it
+once the version is published.
 
 ## Security
 

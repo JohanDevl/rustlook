@@ -254,4 +254,4 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ needs.version.outputs.version }}
-        run: scripts/close-fixed-issues.sh "$VERSION" "$GITHUB_SHA"
+        run: scripts/fixed-issues.sh released "$VERSION" "$GITHUB_SHA"
