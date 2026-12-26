@@ -7036,7 +7036,7 @@ dependencies = [
 
 [[package]]
 name = "rustlook-bridge"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "base64 0.22.1",
  "futures-util",
@@ -7057,7 +7057,7 @@ dependencies = [
 
 [[package]]
 name = "rustlook-core"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "ammonia",
  "base64 0.22.1",
@@ -7081,7 +7081,7 @@ dependencies = [
 
 [[package]]
 name = "rustlook-dev"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "anyhow",
  "clap",
@@ -7097,7 +7097,7 @@ dependencies = [
 
 [[package]]
 name = "rustlook-mcp"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "anyhow",
  "rustlook-core",
@@ -7105,7 +7105,7 @@ dependencies = [
 
 [[package]]
 name = "rustlook-store"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "rusqlite",
  "serde",
@@ -7116,7 +7116,7 @@ dependencies = [
 
 [[package]]
 name = "rustlook-ui"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "anyhow",
  "gpui-kit",
