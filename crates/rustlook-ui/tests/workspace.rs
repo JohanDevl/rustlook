@@ -1376,6 +1376,89 @@ fn nothing_can_be_written_in_a_read_only_mailbox(cx: &mut TestAppContext) {
     assert!(!app.composing(cx));
 }
 
+/// Opens a message from Mary Jackson to twelve people, with Ada Lovelace in copy.
+fn open_a_message_to_many(app: &App, cx: &mut TestAppContext) {
+    use rustlook_core::store::Recipient;
+    app.source.add_message(
+        "inbox",
+        NewMessage {
+            remote_id: "to-many".into(),
+            subject: "To many".into(),
+            sender: Recipient::new("Mary Jackson", "mary.jackson@example.com"),
+            to: (0..12)
+                .map(|n| Recipient::new(format!("Guest {n}"), format!("guest.{n}@example.com")))
+                .collect(),
+            cc: vec![Recipient::new("Ada Lovelace", "ada.lovelace@example.com")],
+            received_at: Some(NOW + 60_000),
+            ..NewMessage::default()
+        },
+        BodyContent::Html("<p>Hello</p>".into()),
+    );
+    app.press(cx, &["secondary-r"]);
+    app.press(cx, &["j"]);
+    assert_eq!(app.selected(cx).as_deref(), Some("to-many"));
+}
+
+#[gpui_kit::test]
+fn a_click_on_anyone_of_the_message_opens_their_card(cx: &mut TestAppContext) {
+    let app = App::start(cx);
+    open_a_message_to_many(&app, cx);
+    let people = [
+        ("sender".into(), "mary.jackson@example.com"),
+        (("to", 1usize).into(), "guest.1@example.com"),
+        (("cc", 0usize).into(), "ada.lovelace@example.com"),
+    ];
+    for (id, address) in people {
+        let id: gpui_kit::ElementId = id;
+        app.in_window(cx, |window, cx| window.click(id, cx));
+        assert!(app.has_dialog(cx), "the card of {address} is open");
+        app.click(cx, "person-copy");
+        let copied = cx.read_from_clipboard().and_then(|item| item.text());
+        assert_eq!(copied.as_deref(), Some(address));
+        app.press(cx, &["escape"]);
+        assert!(!app.has_dialog(cx));
+    }
+
+    // From the card, a message to that person: what it lacks first is a subject.
+    app.in_window(cx, |window, cx| window.click(("to", 1usize), cx));
+    app.click(cx, "person-write");
+    assert!(!app.has_dialog(cx));
+    app.type_text(cx, "Lunch");
+    let draft = app.draft(cx);
+    assert_eq!(draft.subject, "Lunch");
+    let to: Vec<&str> = draft.to.iter().map(|to| to.address.as_str()).collect();
+    assert_eq!(to, ["guest.1@example.com"]);
+}
+
+#[gpui_kit::test]
+fn a_long_line_of_recipients_shows_the_others_on_request(cx: &mut TestAppContext) {
+    let app = App::start(cx);
+    open_a_message_to_many(&app, cx);
+    let last_is_shown = |cx: &mut TestAppContext| {
+        let mut shown = false;
+        app.in_window(cx, |window, _| {
+            shown = window.try_find(("to", 11usize)).is_some();
+        });
+        shown
+    };
+    assert!(!last_is_shown(cx));
+    app.in_window(cx, |window, cx| window.click(("to", 12usize), cx));
+    assert!(last_is_shown(cx));
+}
+
+#[gpui_kit::test]
+fn the_card_of_a_person_writes_nothing_in_a_read_only_mailbox(cx: &mut TestAppContext) {
+    let mailbox = Mailbox {
+        read_only: true,
+        ..Mailbox::default()
+    };
+    let app = App::start_on(cx, Config::default(), mailbox);
+    open_a_message_to_many(&app, cx);
+    app.click(cx, "sender");
+    app.click(cx, "person-write");
+    assert!(!app.composing(cx));
+}
+
 // ---------------------------------------------------------------------------------------
 // Search: marks and the server
 // ---------------------------------------------------------------------------------------

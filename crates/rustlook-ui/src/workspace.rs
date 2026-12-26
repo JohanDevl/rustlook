@@ -25,17 +25,17 @@ use gpui_kit::component::{
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    Anchor, App, AppContext as _, Context, Entity, FocusHandle, Focusable, FontWeight,
-    HighlightStyle, InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Render,
+    Anchor, App, AppContext as _, Context, ElementId, Entity, FocusHandle, Focusable, FontWeight,
+    HighlightStyle, InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Render, Role,
     ScrollHandle, ScrollStrategy, SharedString, StatefulInteractiveElement as _, Styled as _,
-    StyledText, Subscription, Window, canvas, div, point, px,
+    StyledText, Subscription, TestSupportExt as _, Window, canvas, div, point, px,
 };
 use jiff::tz::TimeZone;
 use rustlook_core::attachments::opens_safely;
 use rustlook_core::compose::{Draft, QuoteLabels};
 use rustlook_core::html::find_matches;
 use rustlook_core::source::WriteKind;
-use rustlook_core::store::{Folder, FolderKind, Message};
+use rustlook_core::store::{Folder, FolderKind, Message, Recipient};
 use rustlook_core::store::{HIGHLIGHT_END, HIGHLIGHT_START};
 
 use crate::compose::{ComposeEvent, ComposeView};
@@ -44,6 +44,7 @@ use crate::i18n::{Text, language, t};
 use crate::keymap::{self, *};
 use crate::mail_view::{MailView, ScrollBy};
 use crate::palette::{self, Entry, Mode};
+use crate::person;
 use crate::shell;
 use crate::state::{
     Activity, AppState, Body, Density, ListLook, Opened, ServerSearch, StateEvent, face_of,
@@ -504,6 +505,8 @@ pub struct Workspace {
     mail_view: Option<Rc<RefCell<MailView>>>,
     /// Whether the frame being drawn has a message for the web view.
     web_shown: Cell<bool>,
+    /// The message whose recipients are all shown, however many they are.
+    all_people_of: Option<i64>,
     /// Whether the welcome screen is shown in place of the panes.
     welcome_shown: bool,
     focus: FocusHandle,
@@ -588,6 +591,7 @@ impl Workspace {
             last_attachment: None,
             mail_view,
             web_shown: Cell::new(false),
+            all_people_of: None,
             welcome_shown: false,
             focus: cx.focus_handle(),
             folders_focus: cx.focus_handle(),
@@ -1124,6 +1128,27 @@ impl Workspace {
         }
     }
 
+    /// Starts a new message to `person`, with the same limits as any other new message.
+    pub(crate) fn write_to(
+        &mut self,
+        person: Recipient,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.state.read(cx).may(WriteKind::Drafts) {
+            window.push_notification(t(Text::ReadOnlyNotice), cx);
+            return;
+        }
+        if self.compose.is_some() {
+            return;
+        }
+        let draft = Draft {
+            to: vec![person],
+            ..Draft::new()
+        };
+        self.open_compose(draft, window, cx);
+    }
+
     /// Opens a message of the Drafts folder in the compose pane.
     fn edit_draft(&mut self, message_id: i64, window: &mut Window, cx: &mut Context<Self>) {
         if self.compose.is_some() {
@@ -1598,6 +1623,61 @@ impl Workspace {
         self.render_opened(opened, cx).into_any_element()
     }
 
+    /// A line of recipients under the sender. Each name opens the card of its person; past
+    /// [`PEOPLE_SHOWN`], a last entry brings the others.
+    fn render_people(
+        &self,
+        id: &'static str,
+        title: Text,
+        message_id: i64,
+        people: &[Recipient],
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let shown = if self.all_people_of == Some(message_id) {
+            people.len()
+        } else {
+            people.len().min(PEOPLE_SHOWN)
+        };
+        let hidden = people.len() - shown;
+        h_flex()
+            .id(id)
+            .w_full()
+            .flex_wrap()
+            .gap_x_1()
+            // Hundreds of recipients leave room for the message.
+            .max_h(px(120.))
+            .overflow_y_scroll()
+            .text_xs()
+            .text_color(cx.theme().muted_foreground)
+            .child(div().flex_none().child(format!("{} :", t(title))))
+            .children(people[..shown].iter().enumerate().map(|(index, person)| {
+                h_flex()
+                    .max_w_full()
+                    .child(person_name((id, index), person, cx))
+                    .when(index + 1 < people.len(), |entry| {
+                        entry.child(div().flex_none().child(","))
+                    })
+            }))
+            .when(hidden > 0, |line| {
+                line.child(
+                    div()
+                        .id((id, people.len()))
+                        .flex_none()
+                        .cursor_pointer()
+                        .text_color(cx.theme().link)
+                        .hover(|more| more.underline())
+                        .role(Role::Button)
+                        .aria_label(format!("+{hidden} {}", t(Text::MorePeople)))
+                        .child(format!("+{hidden} {}", t(Text::MorePeople)))
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.all_people_of = Some(message_id);
+                            cx.notify();
+                        }))
+                        .test_support(),
+                )
+            })
+    }
+
     fn render_opened(&self, opened: Opened, cx: &mut Context<Self>) -> impl IntoElement {
         let message = &opened.message;
         let zone = TimeZone::system();
@@ -1606,13 +1686,6 @@ impl Workspace {
             t(Text::NoSubject).to_owned()
         } else {
             message.subject.clone()
-        };
-        let people = |recipients: &[rustlook_core::store::Recipient]| {
-            recipients
-                .iter()
-                .map(|recipient| recipient.label().to_owned())
-                .collect::<Vec<_>>()
-                .join(", ")
         };
         let body = match &opened.body {
             Body::Loading => div()
@@ -1791,9 +1864,14 @@ impl Workspace {
                                             .gap_2()
                                             .child(
                                                 div()
+                                                    .min_w_0()
                                                     .text_sm()
                                                     .font_weight(FontWeight::SEMIBOLD)
-                                                    .child(sender_name),
+                                                    .child(person_name(
+                                                        "sender",
+                                                        &message.sender,
+                                                        cx,
+                                                    )),
                                             )
                                             .child(
                                                 div()
@@ -1803,34 +1881,22 @@ impl Workspace {
                                             ),
                                     )
                                     .when(!message.to.is_empty(), |header| {
-                                        header.child(
-                                            div()
-                                                .overflow_hidden()
-                                                .whitespace_nowrap()
-                                                .text_ellipsis()
-                                                .text_xs()
-                                                .text_color(muted)
-                                                .child(format!(
-                                                    "{} : {}",
-                                                    t(Text::To),
-                                                    people(&message.to)
-                                                )),
-                                        )
+                                        header.child(self.render_people(
+                                            "to",
+                                            Text::To,
+                                            message.id,
+                                            &message.to,
+                                            cx,
+                                        ))
                                     })
                                     .when(!message.cc.is_empty(), |header| {
-                                        header.child(
-                                            div()
-                                                .overflow_hidden()
-                                                .whitespace_nowrap()
-                                                .text_ellipsis()
-                                                .text_xs()
-                                                .text_color(muted)
-                                                .child(format!(
-                                                    "{} : {}",
-                                                    t(Text::Cc),
-                                                    people(&message.cc)
-                                                )),
-                                        )
+                                        header.child(self.render_people(
+                                            "cc",
+                                            Text::Cc,
+                                            message.id,
+                                            &message.cc,
+                                            cx,
+                                        ))
                                     }),
                             )
                             .child(
@@ -2153,6 +2219,33 @@ impl Workspace {
                     .child(format!("{unread} {}", t(Text::Unread))),
             )
     }
+}
+
+/// How many recipients a line of the open message shows before the user asks for the others.
+const PEOPLE_SHOWN: usize = 10;
+
+/// The name of someone on the open message. A click opens their card.
+fn person_name<I: Into<ElementId>>(
+    id: I,
+    person: &Recipient,
+    cx: &mut Context<Workspace>,
+) -> impl IntoElement + use<I> {
+    let opened = person.clone();
+    div()
+        .id(id)
+        .min_w_0()
+        .overflow_hidden()
+        .whitespace_nowrap()
+        .text_ellipsis()
+        .cursor_pointer()
+        .hover(|name| name.text_color(cx.theme().link).underline())
+        .role(Role::Button)
+        .aria_label(person.label().to_owned())
+        .child(person.label().to_owned())
+        .on_click(cx.listener(move |this, _, window, cx| {
+            person::open(this, opened.clone(), window, cx);
+        }))
+        .test_support()
 }
 
 /// What the window shows before there is a mailbox.
