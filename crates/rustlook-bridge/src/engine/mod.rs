@@ -100,6 +100,10 @@ pub trait Engine: Send + Sync {
     /// starts again without window, a new page runs on the start page.
     fn hide(&self) -> BoxFuture<'_, Result<(), BridgeError>>;
 
+    /// Whether the window the user signs in with is still there. `false` once the user
+    /// closed it.
+    fn is_shown(&self) -> BoxFuture<'_, bool>;
+
     /// Whether the engine process is alive and answers.
     fn is_running(&self) -> BoxFuture<'_, bool>;
 

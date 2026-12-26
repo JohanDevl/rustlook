@@ -480,6 +480,21 @@ impl Engine for ChromiumEngine {
         Box::pin(self.switch_mode(true))
     }
 
+    fn is_shown(&self) -> BoxFuture<'_, bool> {
+        Box::pin(async move {
+            // Asks the browser that runs, and never starts one: that would open the window
+            // the user just closed. On macOS the browser outlives its last window.
+            let browser = match self.running.lock().await.as_ref() {
+                Some(running) => running.browser.clone(),
+                None => return false,
+            };
+            browser
+                .call("Target.getTargets", json!({}))
+                .await
+                .is_ok_and(|targets| first_page_target(&targets).is_some())
+        })
+    }
+
     fn is_running(&self) -> BoxFuture<'_, bool> {
         Box::pin(async move {
             let mut slot = self.running.lock().await;
