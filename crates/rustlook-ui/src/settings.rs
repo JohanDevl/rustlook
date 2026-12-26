@@ -24,6 +24,7 @@ use crate::state::{AppState, Saved};
 use crate::updates::Status;
 use crate::workspace::Workspace;
 
+mod browser;
 mod catalogue;
 mod fields;
 mod outlook;
@@ -233,8 +234,10 @@ pub fn open(workspace: &mut Workspace, window: &mut Window, cx: &mut Context<Wor
     state.update(cx, |state, cx| state.read_settings(cx));
     let place = cx.new(|cx| SettingsState::new(window, cx));
     let search = place.clone();
+    let browsers = cx.new(|_| browser::Browsers::find());
     window.open_dialog(cx, move |dialog, window, _| {
         let (state, owner, place) = (state.clone(), owner.clone(), place.clone());
+        let browsers = browsers.clone();
         let closing = state.clone();
         let height = (window.viewport_size().height - px(150.)).clamp(px(320.), px(720.));
         dialog
@@ -247,7 +250,7 @@ pub fn open(workspace: &mut Workspace, window: &mut Window, cx: &mut Context<Wor
                     .state(&place)
                     .sidebar_width(px(270.))
                     .with_group_variant(GroupBoxVariant::Outline)
-                    .section(preferences::section(&state, &owner, cx));
+                    .section(preferences::section(&state, &owner, &browsers, cx));
                 let settings = outlook::sections(&state, cx)
                     .into_iter()
                     .fold(settings, Settings::section);

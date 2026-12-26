@@ -105,13 +105,16 @@ source does not update itself.
 Many organizations do not let a sign-in persist ("Stay signed in?" is off). A Chromium
 browser still keeps Rustlook's session from one start to the next. WebView2 does not: on
 Windows you are then signed in again at each start, silently when Windows itself is signed
-in to your organization, by hand otherwise. To avoid that, make Rustlook use Edge or Chrome
-on Windows too, in `config.toml`:
+in to your organization, by hand otherwise. To avoid that, choose Edge or Chrome on Windows
+too, in **Settings > Connection**, or in `config.toml`:
 
 ```toml
 [engine]
 kind = "chromium"
 ```
+
+That page lists the browsers installed on the computer. Another one based on Chromium can be
+chosen by its file. The choice applies the next time Rustlook starts.
 
 ## Using it
 
