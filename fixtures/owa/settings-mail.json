@@ -1,0 +1,19 @@
+{
+  "ErrorCode": 0,
+  "ErrorMessage": null,
+  "WasSuccessful": true,
+  "Options": {
+    "AfterMoveOrDeleteBehavior": 1,
+    "AlwaysShowBcc": false,
+    "AlwaysShowFrom": false,
+    "DefaultFormat": 0,
+    "EmptyDeletedItemsOnLogoff": false,
+    "PreviewMarkAsReadBehavior": "OnSelectionChange",
+    "PreviewMarkAsReadDelaytime": 5,
+    "ReadReceiptResponse": 2,
+    "MailSendUndoInterval": 10,
+    "ShowPreviewTextInListView": true,
+    "ShowSenderOnTopInListView": true,
+    "KeyboardShortcutsMode": 4
+  }
+}

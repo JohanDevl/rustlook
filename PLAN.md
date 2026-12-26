@@ -307,12 +307,30 @@ travail locales, non versionnées.
     `nightly` (les pré-releases), recherche au démarrage puis toutes les 6 h, installation et
     redémarrage au clic. Jamais de retour à une version plus ancienne, à cause du schéma du
     cache.
+36. **Les réglages d'Outlook dans Rustlook** (complète la décision 34). La même fenêtre a
+    ceux de Rustlook, enregistrés dans `config.toml` à chaque changement, et ceux de la boîte,
+    page par page comme dans Outlook sur le web, lus et enregistrés sur le serveur
+    (`owa::settings`). Rien ne part avant « Enregistrer » ; après l'écriture tout est relu, et
+    ce que le serveur n'a pas gardé est dit. Les réponses automatiques demandent une
+    confirmation.
+    - Rustlook suit la densité et les lignes de la liste, le moment où un message est marqué
+      comme lu, ce qui s'ouvre après un déplacement, le champ Cci. Les autres disent qu'ils
+      n'agissent que dans Outlook sur le web.
+    - Ce qui a son propre éditeur (règles, signatures, catégories…) a un lien vers Outlook.
+    - Deux familles d'écritures de plus (décision 17) : `settings`, dans `PROVEN` depuis
+      l'essai `write-check --settings` du 2026-12-26, et `replies`, **pas encore** : sur
+      Outlook Web les réponses automatiques sont en lecture seule.
+    - `GetOwaUserConfiguration` donnerait presque tout d'un coup, mais sa réponse porte des
+      jetons de téléchargement : jamais demandé.
 
 ## Problèmes ouverts
 
 - **Windows sans « Rester connecté » ni compte Windows d'entreprise** : avec WebView2,
   la connexion est redemandée à chaque démarrage (décision 18). Le README le dit et donne
   le réglage qui l'évite.
+- **Écriture des réponses automatiques à essayer** avec `rustlook-dev write-check --replies` et
+  l'accord du propriétaire de la boîte. L'essai refuse de démarrer tant qu'elles sont activées.
+  Ensuite seulement, `replies` passe à `true` dans `PROVEN`.
 - **Réponses non rattachées côté serveur.** Une réponse ou un transfert est un nouveau
   message avec l'original cité : sans `ReplyToItem`, Outlook peut ne pas le ranger dans la
   conversation d'origine ni marquer l'original comme répondu. À écrire (`CreateItem` avec

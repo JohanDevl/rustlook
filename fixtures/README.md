@@ -18,6 +18,10 @@ value comes from a real mailbox.
 |---|---|
 | `me.json` | `GET /api/beta/me` |
 | `get-account-information.json` | `POST /owa/service.svc?action=GetAccountInformation` |
+| `settings-mail.json` | `GetMailboxMessageConfiguration` |
+| `settings-display.json` | `GetUserConfiguration`, for `OWA.UserOptions` |
+| `settings-junk.json` | `GetMailboxJunkEmailConfiguration` |
+| `settings-replies.json` | `GetMailboxAutoReplyConfiguration` |
 
 ## `html/`
 

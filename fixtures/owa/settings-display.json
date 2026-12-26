@@ -1,0 +1,59 @@
+{
+  "Header": {},
+  "Body": {
+    "ResponseMessages": {
+      "Items": [
+        {
+          "ResponseClass": "Success",
+          "ResponseCode": "NoError",
+          "UserConfiguration": {
+            "Dictionary": [
+              {
+                "DictionaryKey": {
+                  "Type": "String",
+                  "Value": [
+                    "IsFocusedInboxEnabled"
+                  ]
+                },
+                "DictionaryValue": {
+                  "Type": "Boolean",
+                  "Value": [
+                    "True"
+                  ]
+                }
+              },
+              {
+                "DictionaryKey": {
+                  "Type": "String",
+                  "Value": [
+                    "DisplayDensityMode"
+                  ]
+                },
+                "DictionaryValue": {
+                  "Type": "String",
+                  "Value": [
+                    "Compact"
+                  ]
+                }
+              },
+              {
+                "DictionaryKey": {
+                  "Type": "String",
+                  "Value": [
+                    "ConversationSortOrderReact"
+                  ]
+                },
+                "DictionaryValue": {
+                  "Type": "Integer32",
+                  "Value": [
+                    "5"
+                  ]
+                }
+              }
+            ]
+          }
+        }
+      ]
+    }
+  }
+}

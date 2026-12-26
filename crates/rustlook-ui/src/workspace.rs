@@ -44,10 +44,20 @@ use crate::i18n::{Text, language, t};
 use crate::keymap::{self, *};
 use crate::mail_view::{MailView, ScrollBy};
 use crate::palette::{self, Entry, Mode};
-use crate::state::{Activity, AppState, Body, Opened, ServerSearch, StateEvent, face_of};
+use crate::state::{
+    Activity, AppState, Body, Density, ListLook, Opened, ServerSearch, StateEvent, face_of,
+};
 use crate::updates::{Announcement, Status};
 
-const ROW_HEIGHT: f32 = 68.;
+/// The height of a line of the message list, with the start of the message in it.
+fn row_height(look: ListLook) -> f32 {
+    let height = match look.density {
+        Density::Full => 68.,
+        Density::Medium => 62.,
+        Density::Compact => 57.,
+    };
+    if look.preview { height } else { height - 18. }
+}
 
 /// One line of the message list, ready to draw.
 #[derive(Clone)]
@@ -177,7 +187,9 @@ fn marked(text: SharedString, marks: &[Range<usize>], color: gpui_kit::Hsla) -> 
 
 /// The message list grouped by date.
 struct MessageListDelegate {
+    /// One section for all the messages when the list has no date headers.
     sections: Vec<(DateGroup, Vec<Row>)>,
+    look: ListLook,
     selected: Option<IndexPath>,
 }
 
@@ -199,7 +211,7 @@ impl MessageListDelegate {
             let mut row = Row::new(message, sent_folder, now, &zone, found, conversation);
             row.photo = photos.get(&message.id).cloned();
             match self.sections.last_mut() {
-                Some((last, rows)) if *last == group => rows.push(row),
+                Some((last, rows)) if *last == group || !self.look.date_headers => rows.push(row),
                 _ => self.sections.push((group, vec![row])),
             }
         }
@@ -239,6 +251,7 @@ impl ListDelegate for MessageListDelegate {
         cx: &mut Context<ListState<Self>>,
     ) -> Option<Self::Item> {
         let row = self.row(ix)?.clone();
+        let look = self.look;
         let selected = Some(ix) == self.selected;
         let muted = cx.theme().muted_foreground;
         let weight = if row.unread {
@@ -251,11 +264,106 @@ impl ListDelegate for MessageListDelegate {
         // What stands in the first column of an Outlook list: who the mail is from.
         let avatar_name = row
             .sender
-            .trim_start_matches(|c: char| !c.is_alphanumeric());
+            .trim_start_matches(|c: char| !c.is_alphanumeric())
+            .to_owned();
+        let line = |text: StyledText| {
+            div()
+                .flex_1()
+                .overflow_hidden()
+                .whitespace_nowrap()
+                .text_ellipsis()
+                .text_sm()
+                .child(text)
+        };
+        let sender = line(marked(row.sender, &row.sender_marks, mark)).font_weight(weight);
+        let subject = h_flex()
+            .flex_1()
+            .overflow_hidden()
+            .gap_2()
+            .when(row.draft, |line| {
+                line.child(
+                    div()
+                        .flex_none()
+                        .text_sm()
+                        .text_color(cx.theme().danger)
+                        .child(format!("[{}]", t(Text::Draft))),
+                )
+            })
+            .child(
+                line(marked(row.subject, &row.subject_marks, mark)).when(row.unread, |subject| {
+                    subject.font_weight(FontWeight::SEMIBOLD).text_color(accent)
+                }),
+            );
+        let (first, second) = if look.sender_first {
+            (sender.into_any_element(), subject.into_any_element())
+        } else {
+            (subject.into_any_element(), sender.into_any_element())
+        };
+        let date = div()
+            .flex_none()
+            .text_xs()
+            .when(row.unread, |date| {
+                date.font_weight(FontWeight::SEMIBOLD).text_color(accent)
+            })
+            .when(!row.unread, |date| date.text_color(muted))
+            .child(row.date);
+        let top = h_flex()
+            .w_full()
+            .gap_2()
+            .child(first)
+            .when(row.count > 1, |line| {
+                line.child(
+                    div()
+                        .flex_none()
+                        .px_1()
+                        .rounded_sm()
+                        .bg(cx.theme().muted)
+                        .text_xs()
+                        .text_color(muted)
+                        .child(row.count.to_string()),
+                )
+            })
+            .when(row.has_attachments, |line| {
+                line.child(
+                    Icon::new(gpui_kit::assets::IconName::Paperclip)
+                        .xsmall()
+                        .text_color(muted),
+                )
+            })
+            .when(row.flagged, |line| {
+                line.child(
+                    Icon::new(gpui_kit::assets::IconName::Flag)
+                        .xsmall()
+                        .text_color(cx.theme().danger),
+                )
+            });
+        let texts = v_flex()
+            .flex_1()
+            .overflow_hidden()
+            .pr_3()
+            .map(|texts| match look.density {
+                Density::Full => texts.pt_1p5().gap_0p5(),
+                Density::Medium => texts.pt(px(4.)),
+                Density::Compact => texts.pt(px(1.)),
+            })
+            .when(!look.pictures, |texts| texts.pl_2())
+            .child(top)
+            .child(h_flex().w_full().gap_2().child(second).child(date))
+            .when(look.preview, |texts| {
+                texts.child(
+                    div()
+                        .overflow_hidden()
+                        .whitespace_nowrap()
+                        .text_ellipsis()
+                        .text_xs()
+                        .text_color(muted)
+                        .child(marked(row.preview, &row.preview_marks, mark)),
+                )
+            });
         Some(
             ListItem::new(("message", row.id as u64))
                 .selected(selected)
-                .h(px(ROW_HEIGHT))
+                .h(px(row_height(look)))
                 .p_0()
                 .child(
                     h_flex()
@@ -273,115 +381,19 @@ impl ListDelegate for MessageListDelegate {
                                 .h_full()
                                 .when(row.unread, |edge| edge.bg(accent)),
                         )
-                        .child(
-                            div().flex_none().pl_2().pr_2().pt_2().child(
-                                Avatar::new()
-                                    .name(avatar_name.to_owned())
-                                    .when_some(row.photo.clone(), |avatar, photo| avatar.src(photo))
-                                    .small(),
-                            ),
-                        )
-                        .child(
-                            v_flex()
-                                .flex_1()
-                                .overflow_hidden()
-                                .pr_3()
-                                .pt_1p5()
-                                .gap_0p5()
-                                .child(
-                                    h_flex()
-                                        .w_full()
-                                        .gap_2()
-                                        .child(
-                                            div()
-                                                .flex_1()
-                                                .overflow_hidden()
-                                                .whitespace_nowrap()
-                                                .text_ellipsis()
-                                                .text_sm()
-                                                .font_weight(weight)
-                                                .child(marked(row.sender, &row.sender_marks, mark)),
-                                        )
-                                        .when(row.count > 1, |line| {
-                                            line.child(
-                                                div()
-                                                    .flex_none()
-                                                    .px_1()
-                                                    .rounded_sm()
-                                                    .bg(cx.theme().muted)
-                                                    .text_xs()
-                                                    .text_color(muted)
-                                                    .child(row.count.to_string()),
-                                            )
+                        .when(look.pictures, |line| {
+                            line.child(
+                                div().flex_none().pl_2().pr_2().pt_2().child(
+                                    Avatar::new()
+                                        .name(avatar_name)
+                                        .when_some(row.photo.clone(), |avatar, photo| {
+                                            avatar.src(photo)
                                         })
-                                        .when(row.has_attachments, |line| {
-                                            line.child(
-                                                Icon::new(gpui_kit::assets::IconName::Paperclip)
-                                                    .xsmall()
-                                                    .text_color(muted),
-                                            )
-                                        })
-                                        .when(row.flagged, |line| {
-                                            line.child(
-                                                Icon::new(gpui_kit::assets::IconName::Flag)
-                                                    .xsmall()
-                                                    .text_color(cx.theme().danger),
-                                            )
-                                        }),
-                                )
-                                .child(
-                                    h_flex()
-                                        .w_full()
-                                        .gap_2()
-                                        .when(row.draft, |line| {
-                                            line.child(
-                                                div()
-                                                    .flex_none()
-                                                    .text_sm()
-                                                    .text_color(cx.theme().danger)
-                                                    .child(format!("[{}]", t(Text::Draft))),
-                                            )
-                                        })
-                                        .child(
-                                            div()
-                                                .flex_1()
-                                                .overflow_hidden()
-                                                .whitespace_nowrap()
-                                                .text_ellipsis()
-                                                .text_sm()
-                                                .when(row.unread, |subject| {
-                                                    subject
-                                                        .font_weight(FontWeight::SEMIBOLD)
-                                                        .text_color(accent)
-                                                })
-                                                .child(marked(
-                                                    row.subject,
-                                                    &row.subject_marks,
-                                                    mark,
-                                                )),
-                                        )
-                                        .child(
-                                            div()
-                                                .flex_none()
-                                                .text_xs()
-                                                .when(row.unread, |date| {
-                                                    date.font_weight(FontWeight::SEMIBOLD)
-                                                        .text_color(accent)
-                                                })
-                                                .when(!row.unread, |date| date.text_color(muted))
-                                                .child(row.date),
-                                        ),
-                                )
-                                .child(
-                                    div()
-                                        .overflow_hidden()
-                                        .whitespace_nowrap()
-                                        .text_ellipsis()
-                                        .text_xs()
-                                        .text_color(muted)
-                                        .child(marked(row.preview, &row.preview_marks, mark)),
+                                        .small(),
                                 ),
-                        ),
+                            )
+                        })
+                        .child(texts),
                 ),
         )
     }
@@ -392,7 +404,10 @@ impl ListDelegate for MessageListDelegate {
         _: &mut Window,
         cx: &mut Context<ListState<Self>>,
     ) -> Option<impl IntoElement> {
-        let (group, _) = self.sections.get(section)?;
+        let (group, _) = self
+            .sections
+            .get(section)
+            .filter(|_| self.look.date_headers)?;
         Some(
             div()
                 .px_3()
@@ -499,6 +514,7 @@ impl Workspace {
     pub fn new(state: Entity<AppState>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let delegate = MessageListDelegate {
             sections: Vec::new(),
+            look: state.read(cx).list_look(),
             selected: None,
         };
         let list = cx.new(|cx| ListState::new(delegate, window, cx));
@@ -573,6 +589,7 @@ impl Workspace {
             && state
                 .folder()
                 .is_some_and(|folder| matches!(folder.kind, FolderKind::Sent | FolderKind::Drafts));
+        let look = state.list_look();
         let selected = state.selected;
         let listed: Vec<Message> = state.listed().into_iter().cloned().collect();
         let terms = state.highlight_terms();
@@ -607,6 +624,7 @@ impl Workspace {
                 terms: terms.iter().map(String::as_str).collect(),
                 excerpts,
             });
+            list.delegate_mut().look = look;
             list.delegate_mut().set_messages(
                 &references,
                 sent_folder,

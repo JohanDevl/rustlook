@@ -23,6 +23,7 @@ pub mod items;
 pub mod people;
 pub mod photos;
 pub mod search;
+pub mod settings;
 pub mod write;
 
 use crate::bridge::{Bridge, BridgeExt};
