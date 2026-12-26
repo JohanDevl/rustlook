@@ -50,6 +50,8 @@ const WM_DRAIN: u32 = WM_APP;
 const WINDOW_WIDTH: i32 = 1100;
 const WINDOW_HEIGHT: i32 = 800;
 const START_TIMEOUT: Duration = Duration::from_secs(30);
+/// How many times a WebView2 that is not ready in time is started.
+const START_ATTEMPTS: u32 = 2;
 const STOP_TIMEOUT: Duration = Duration::from_secs(10);
 /// How long the browser process gets to write its profile and exit once the WebView is closed.
 const BROWSER_EXIT_TIMEOUT: Duration = Duration::from_secs(8);
@@ -150,6 +152,21 @@ impl WebView2Engine {
                 self.config.user_data_dir.display()
             ))
         })?;
+        for attempt in 1..=START_ATTEMPTS {
+            if let Some(host) = self.start_host().await? {
+                *slot = Some(host);
+                return Ok(());
+            }
+            tracing::warn!(attempt, "WebView2 did not start in time");
+        }
+        Err(BridgeError::NoEngine(
+            "WebView2 did not start in time".into(),
+        ))
+    }
+
+    /// Starts WebView2 on a thread of its own. `None` when it is not ready in time: should it
+    /// be ready later, its thread closes it.
+    async fn start_host(&self) -> Result<Option<Host>, BridgeError> {
         let (requests, receiver) = mpsc::channel();
         let (ready_sender, ready) = tokio::sync::oneshot::channel::<Result<isize, String>>();
         let config = self.config.clone();
@@ -157,17 +174,17 @@ impl WebView2Engine {
             .name("rustlook-webview2".into())
             .spawn(move || run(config, receiver, ready_sender))
             .map_err(|error| BridgeError::NoEngine(format!("no WebView2 thread: {error}")))?;
-        let window = tokio::time::timeout(START_TIMEOUT, ready)
-            .await
-            .map_err(|_| BridgeError::NoEngine("WebView2 did not start in time".into()))?
+        let Ok(ready) = tokio::time::timeout(START_TIMEOUT, ready).await else {
+            return Ok(None);
+        };
+        let window = ready
             .map_err(|_| BridgeError::NoEngine("the WebView2 thread stopped".into()))?
             .map_err(BridgeError::NoEngine)?;
-        *slot = Some(Host {
+        Ok(Some(Host {
             requests,
             window,
             thread: Some(thread),
-        });
-        Ok(())
+        }))
     }
 
     async fn request(&self, request: UiRequest) -> Result<(), BridgeError> {
@@ -308,8 +325,10 @@ fn run(
         Ok(ui) => {
             let window = ui.window;
             UI.with(|slot| *slot.borrow_mut() = Some(ui));
-            let _ = ready.send(Ok(window.0 as isize));
-            message_loop();
+            // Nobody waits any more when it took too long: it is closed at once.
+            if ready.send(Ok(window.0 as isize)).is_ok() {
+                message_loop();
+            }
             // Closing the WebView closes its browser processes.
             if let Some(ui) = UI.with(|slot| slot.borrow_mut().take()) {
                 let browser = ui.browser;
