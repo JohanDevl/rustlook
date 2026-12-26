@@ -21,6 +21,7 @@
 /discover-output/
 
 # Éditeurs / OS
+/t3.json
 .DS_Store
 Thumbs.db
 .idea/
