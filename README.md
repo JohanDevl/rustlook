@@ -13,8 +13,9 @@ A native, keyboard-first client for Outlook (Microsoft 365), written in Rust wit
 
 > [!NOTE]
 > Early development. Rustlook reads, searches, files and writes mail on a Microsoft 365
-> mailbox, on Windows, Linux and macOS; every kind of request it makes was tried on a real
-> one. [PLAN.md](PLAN.md) tracks the milestones and the open problems.
+> mailbox, on Windows, Linux and macOS; every kind of change it makes was tried on a real one
+> first. The automatic replies can only be looked at, until saving them was tried too.
+> [PLAN.md](PLAN.md) tracks the milestones and the open problems.
 
 ## Why
 
@@ -139,7 +140,7 @@ Everything is reachable from the keyboard. `Ctrl` is `Cmd` on macOS.
 | `Ctrl+K` | Command palette: every command and every folder |
 | `Ctrl+1` / `2` / `3` | Focus the folders, the list, the reading pane |
 | `i` / `Shift+I` | Show the remote pictures of the open message / always for this sender (by default only colleagues' load by themselves; see Settings) |
-| `Cmd+,` / `Ctrl+,` | Settings: pictures from the web, theme, conversations |
+| `Cmd+,` / `Ctrl+,` | Settings: those of Rustlook and those of Outlook |
 | `p` | Open an attachment with the app your OS has for it; programs and scripts are only shown in their folder |
 | `o` | Open Outlook on the web in your browser |
 | `Ctrl+R` | Check for new mail now |
@@ -163,8 +164,27 @@ The text of a message is typed in Markdown (`**bold**`, `*italic*`, `- list`,
 mailbox while you write, and `Enter` on a draft opens it again. Nothing is sent before you
 confirm.
 
-Keys can be changed in the `[keys]` table of `config.toml`; `rustlook-dev paths` prints where
-that file, the cache and the browser profile live.
+## Settings
+
+`Cmd+,` or `Ctrl+,` opens two sets of settings in one window. Its search finds a setting by its
+name, its page or its description.
+
+**Rustlook** has the settings of the app on this computer: appearance, language, reading, what
+Rustlook may change in the mailbox, synchronization, browser, keys, updates. They are saved in
+`config.toml` as you change them. `rustlook-dev paths` prints where that file, the cache and the
+browser profile live.
+
+**Outlook** has the settings of the mailbox, on the pages Outlook on the web has them. They are
+read from the mailbox and saved there, so they are the same in both. Nothing changes before
+**Save**, and automatic replies ask for a confirmation.
+
+- Rustlook follows those that make sense in it: the look of the message list, when a message is
+  marked as read, what opens after a message was moved or deleted, the Bcc field. The others say
+  that they only act in Outlook on the web.
+- What has an editor of its own there (rules, signatures, categories, conditional formatting,
+  quick steps and the like) is listed with a button that opens it in your browser.
+- The automatic replies are only shown for now, with a button to change them in Outlook: saving
+  them was not tried on a real mailbox yet. `rustlook --demo` has them working.
 
 Rustlook can be kept from changing the mailbox, entirely or in part:
 
@@ -172,7 +192,7 @@ Rustlook can be kept from changing the mailbox, entirely or in part:
 [mailbox]
 writes = []                    # only read: no mark, no move, no draft, nothing sent
 # writes = ["marks", "moves"]  # read and file, but never write or send
-# kinds: "marks", "moves", "drafts", "send", "attachments"
+# kinds: "marks", "moves", "drafts", "send", "attachments", "settings", "replies"
 ```
 
 Left out, the default, Rustlook does what a mail client does. Sending always asks first.
@@ -211,6 +231,7 @@ cargo run -p rustlook-ui                   # the app (binary `rustlook`)
 cargo run -p rustlook-ui -- --demo         # the app on an invented mailbox
 cargo run -p rustlook-dev -- engine-check  # checks the web engine, no account needed
 cargo run -p rustlook-dev -- read-check    # reads your mailbox like the app, reports numbers
+cargo run -p rustlook-dev -- settings-check  # reads its settings, reports names only
 cargo run -p rustlook-dev -- --help        # the other developer tools
 cargo test --workspace
 ```

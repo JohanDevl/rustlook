@@ -1,22 +1,35 @@
-//! The settings window: what most people change without opening `config.toml`. Each
-//! change is saved to the file and applied at once.
+//! The settings window: those of Rustlook itself, then those of the mailbox, which it
+//! shares with Outlook on the web.
+//!
+//! A setting of Rustlook is saved to `config.toml` and applied as it is changed. One of the
+//! mailbox is sent to the server when the user saves, as in Outlook.
 
-use gpui_kit::component::radio::{Radio, RadioGroup};
-use gpui_kit::component::switch::Switch;
+use gpui_kit::component::button::ButtonVariants as _;
+use gpui_kit::component::group_box::GroupBoxVariant;
+use gpui_kit::component::setting::{SettingItem, Settings, SettingsState};
 use gpui_kit::component::theme::{Theme, ThemeMode};
 use gpui_kit::component::{
-    ActiveTheme as _, Sizable as _, WindowExt as _, button::Button, h_flex, v_flex,
+    ActiveTheme as _, Disableable as _, Sizable as _, WindowExt as _, button::Button, h_flex,
+    v_flex,
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    App, Context, Entity, FontWeight, IntoElement, ParentElement as _, Styled as _, Window, div, px,
+    App, AppContext as _, Context, Entity, Focusable as _, IntoElement, ParentElement as _,
+    SharedString, Styled as _, Window, div, px,
 };
 use rustlook_core::config::{self, RemotePictures, UpdateChannel};
 
 use crate::i18n::{Text, t};
-use crate::state::AppState;
-use crate::updates::{Status, Updates};
+use crate::state::{AppState, Saved};
+use crate::updates::Status;
 use crate::workspace::Workspace;
+
+mod catalogue;
+mod fields;
+mod outlook;
+mod preferences;
+
+const SAVE_BAR: f32 = 48.;
 
 /// The choices for pictures from the web, in the order they are shown.
 pub const REMOTE_PICTURES: [RemotePictures; 3] = [
@@ -67,21 +80,6 @@ pub fn apply_theme(theme: config::Theme, window: &mut Window, cx: &mut App) {
     }
 }
 
-fn section(title: Text, cx: &App) -> impl IntoElement {
-    div()
-        .text_sm()
-        .font_weight(FontWeight::SEMIBOLD)
-        .text_color(cx.theme().foreground)
-        .child(t(title))
-}
-
-fn help(text: Text, cx: &App) -> impl IntoElement {
-    div()
-        .text_xs()
-        .text_color(cx.theme().muted_foreground)
-        .child(t(text))
-}
-
 /// What the settings say of the update. The button of the status bar acts on it.
 pub(crate) fn update_status(status: &Status) -> String {
     match status {
@@ -108,164 +106,162 @@ pub(crate) fn update_status(status: &Status) -> String {
     }
 }
 
-/// The version that runs, the channel, and when to look for a newer one.
-fn update_settings(
-    state: &Entity<AppState>,
-    updates: &Entity<Updates>,
-    cx: &App,
-) -> impl IntoElement {
-    let settings = state.read(cx).config().updates.clone();
-    let current = updates.read(cx);
-    let status = update_status(current.status());
-    let channels = {
-        let state = state.clone();
-        RadioGroup::vertical("settings-update-channel")
-            .children(CHANNELS.iter().enumerate().map(|(index, channel)| {
-                Radio::new(("update-channel", index)).label(t(channel_label(*channel)))
-            }))
-            .selected_index(CHANNELS.iter().position(|it| *it == settings.channel))
-            .on_click(move |index, _, cx| {
-                if let Some(channel) = CHANNELS.get(*index).copied() {
-                    state.update(cx, |state, cx| state.set_update_channel(channel, cx));
-                }
-            })
+/// Lets the search find `item` by the names of the page and the group it is on, too.
+fn also_named(
+    mut item: SettingItem,
+    names: impl IntoIterator<Item = impl Into<SharedString>>,
+) -> SettingItem {
+    let (SettingItem::Item { keywords, .. } | SettingItem::Element { keywords, .. }) = &mut item;
+    keywords.extend(names.into_iter().map(Into::into));
+    item
+}
+
+/// What there is to save, how the last save went, and the buttons.
+fn save_bar(state: &Entity<AppState>, cx: &App) -> impl IntoElement + use<> {
+    let settings = state.read(cx).outlook();
+    let edits = settings.edits().len();
+    let saving = settings.is_saving();
+    let muted = cx.theme().muted_foreground;
+    let (text, color) = match settings.saved() {
+        _ if saving => (t(Text::SettingsSaving).to_owned(), muted),
+        Some(Saved::Failed(reason)) => (
+            format!("{}: {reason}", t(Text::SettingsNotSaved)),
+            cx.theme().danger,
+        ),
+        Some(Saved::Changed(keys)) => {
+            let titles: Vec<&str> = keys.iter().map(|key| catalogue::title(*key)).collect();
+            (
+                format!("{}: {}", t(Text::SettingsNotKept), titles.join(", ")),
+                cx.theme().warning,
+            )
+        }
+        _ if edits > 0 => (format!("{}: {edits}", t(Text::SettingsUnsaved)), muted),
+        Some(Saved::Kept) => (t(Text::SettingsKept).to_owned(), muted),
+        None => (String::new(), muted),
     };
-    let automatic = {
-        let state = state.clone();
-        Switch::new("settings-update-check")
-            .checked(settings.check)
-            .label(t(Text::UpdateCheckAutomatically))
-            .on_click(move |check, _, cx| {
-                state.update(cx, |state, cx| state.set_update_check(*check, cx));
-            })
-    };
-    let check_now = {
-        let updates = updates.clone();
-        Button::new("settings-update-now")
-            .xsmall()
-            .label(t(Text::UpdateCheckNow))
-            .on_click(move |_, _, cx| updates.update(cx, |updates, cx| updates.check(cx)))
-    };
-    v_flex()
+    let (discard, save) = (state.clone(), state.clone());
+    h_flex()
+        .h(px(SAVE_BAR))
+        .px_4()
         .gap_2()
-        .child(help(Text::UpdatesHelp, cx))
-        .child(channels)
-        .child(help(Text::ChannelHelp, cx))
-        .child(automatic)
+        .border_t_1()
+        .border_color(cx.theme().border)
         .child(
-            h_flex()
-                .gap_2()
-                .text_xs()
-                .child(format!("{} {}", t(Text::UpdateRunning), current.running()))
-                .child(check_now),
+            div()
+                .flex_1()
+                .overflow_hidden()
+                .whitespace_nowrap()
+                .text_ellipsis()
+                .text_sm()
+                .text_color(color)
+                .child(text),
         )
-        .when(!status.is_empty(), |section| {
-            section.child(
-                div()
-                    .text_xs()
-                    .text_color(cx.theme().muted_foreground)
-                    .child(status),
+        .when(edits > 0, |bar| {
+            bar.child(
+                Button::new("settings-discard")
+                    .small()
+                    .outline()
+                    .label(t(Text::Cancel))
+                    .disabled(saving)
+                    .on_click(move |_, _, cx| {
+                        discard.update(cx, |state, cx| state.discard_settings(cx));
+                    }),
+            )
+            .child(
+                Button::new("settings-save")
+                    .small()
+                    .primary()
+                    .label(t(Text::SettingsSave))
+                    .disabled(saving)
+                    .on_click(move |_, window, cx| save_edits(&save, window, cx)),
             )
         })
 }
 
-/// The content of the window, read from the state each time it is drawn.
-fn content(
-    state: &Entity<AppState>,
-    workspace: &gpui_kit::WeakEntity<Workspace>,
-    cx: &App,
-) -> impl IntoElement {
-    let current = state.read(cx);
-    let remote = current.config().images.remote;
-    let theme = current.config().general.theme;
-    let grouped = current.by_conversation;
-
-    let pictures = {
+/// Saves what was changed. Automatic replies write to other people: they are confirmed.
+fn save_edits(state: &Entity<AppState>, window: &mut Window, cx: &mut App) {
+    if !state.read(cx).outlook().sends_replies() {
+        state.update(cx, |state, cx| state.save_settings(cx));
+        return;
+    }
+    let state = state.clone();
+    window.open_alert_dialog(cx, move |alert, _, _| {
         let state = state.clone();
-        RadioGroup::vertical("settings-remote-pictures")
-            .children(REMOTE_PICTURES.iter().enumerate().map(|(index, policy)| {
-                Radio::new(("remote-pictures", index)).label(t(remote_label(*policy)))
-            }))
-            .selected_index(REMOTE_PICTURES.iter().position(|policy| *policy == remote))
-            .on_click(move |index, _, cx| {
-                if let Some(policy) = REMOTE_PICTURES.get(*index).copied() {
-                    state.update(cx, |state, cx| state.set_remote_pictures(policy, cx));
-                }
+        alert
+            .title(t(Text::RepliesConfirmTitle))
+            .description(t(Text::RepliesConfirmHelp))
+            .confirm()
+            .ok_text(t(Text::RepliesConfirm))
+            .cancel_text(t(Text::Cancel))
+            .on_ok(move |_, _, cx| {
+                state.update(cx, |state, cx| state.save_settings(cx));
+                true
             })
-    };
-    let themes =
-        {
+    });
+}
+
+/// Whether the window may close: not over changes that were not saved, before asking.
+fn may_close(state: &Entity<AppState>, window: &mut Window, cx: &mut App) -> bool {
+    if state.read(cx).outlook().edits().is_empty() {
+        return true;
+    }
+    let state = state.clone();
+    window.defer(cx, move |window, cx| {
+        window.open_alert_dialog(cx, move |alert, _, _| {
             let state = state.clone();
-            let workspace = workspace.clone();
-            RadioGroup::horizontal("settings-theme")
-                .children(THEMES.iter().enumerate().map(|(index, theme)| {
-                    Radio::new(("theme", index)).label(t(theme_label(*theme)))
-                }))
-                .selected_index(THEMES.iter().position(|choice| *choice == theme))
-                .on_click(move |index, window, cx| {
-                    if let Some(theme) = THEMES.get(*index).copied() {
-                        state.update(cx, |state, cx| state.set_theme(theme, cx));
-                        apply_theme(theme, window, cx);
-                        // The message drawn by the web view follows.
-                        _ = workspace.update(cx, |workspace, cx| workspace.tell_appearance(cx));
-                    }
+            alert
+                .title(t(Text::SettingsLeaveTitle))
+                .description(t(Text::SettingsLeaveHelp))
+                .confirm()
+                .ok_text(t(Text::SettingsLeave))
+                .cancel_text(t(Text::Cancel))
+                .on_ok(move |_, window, cx| {
+                    state.update(cx, |state, cx| state.discard_settings(cx));
+                    window.defer(cx, |window, cx| window.close_all_dialogs(cx));
+                    true
                 })
-        };
-    let conversations = {
-        let state = state.clone();
-        Switch::new("settings-conversations")
-            .checked(grouped)
-            .label(t(Text::GroupConversations))
-            .on_click(move |_, _, cx| {
-                state.update(cx, |state, cx| state.toggle_conversations(cx));
-            })
-    };
-
-    v_flex()
-        .gap_5()
-        .pb_2()
-        .child(
-            v_flex()
-                .gap_2()
-                .child(section(Text::RemotePicturesTitle, cx))
-                .child(help(Text::RemotePicturesHelp, cx))
-                .child(pictures)
-                .child(help(Text::RemotePicturesAskHelp, cx)),
-        )
-        .child(
-            v_flex()
-                .gap_2()
-                .child(section(Text::AppearanceTitle, cx))
-                .child(themes),
-        )
-        .child(
-            v_flex()
-                .gap_2()
-                .child(section(Text::ListTitle, cx))
-                .child(conversations),
-        )
-        .child(
-            v_flex()
-                .gap_2()
-                .child(section(Text::UpdatesTitle, cx))
-                .child(match current.updates() {
-                    Some(updates) => update_settings(state, updates, cx).into_any_element(),
-                    None => help(Text::UpdatesNotHere, cx).into_any_element(),
-                }),
-        )
-        .child(help(Text::SettingsSaved, cx))
+        });
+    });
+    false
 }
 
 /// Opens the settings over the window.
 pub fn open(workspace: &mut Workspace, window: &mut Window, cx: &mut Context<Workspace>) {
     let state = workspace.state().clone();
     let owner = cx.entity().downgrade();
-    window.open_dialog(cx, move |dialog, _, _| {
-        let state = state.clone();
-        let owner = owner.clone();
+    // What another device changed since shows as soon as it is read.
+    state.update(cx, |state, cx| state.read_settings(cx));
+    let place = cx.new(|cx| SettingsState::new(window, cx));
+    let search = place.clone();
+    window.open_dialog(cx, move |dialog, window, _| {
+        let (state, owner, place) = (state.clone(), owner.clone(), place.clone());
+        let closing = state.clone();
+        let height = (window.viewport_size().height - px(150.)).clamp(px(320.), px(720.));
         dialog
             .title(t(Text::Settings))
-            .w(px(520.))
-            .content(move |body, _, cx| body.child(content(&state, &owner, cx)))
+            .w(px(1040.))
+            .margin_top(px(48.))
+            .on_cancel(move |_, window, cx| may_close(&closing, window, cx))
+            .content(move |body, _, cx| {
+                let settings = Settings::new("settings")
+                    .state(&place)
+                    .sidebar_width(px(270.))
+                    .with_group_variant(GroupBoxVariant::Outline)
+                    .section(preferences::section(&state, &owner, cx));
+                let settings = outlook::sections(&state, cx)
+                    .into_iter()
+                    .fold(settings, Settings::section);
+                body.child(
+                    v_flex()
+                        .h(height)
+                        .child(div().flex_1().overflow_hidden().child(settings))
+                        .child(save_bar(&state, cx)),
+                )
+            })
+    });
+    // The keyboard starts in the search box.
+    window.defer(cx, move |window, cx| {
+        let focus = search.focus_handle(cx);
+        window.focus(&focus, cx);
     });
 }

@@ -12,7 +12,11 @@
 //!   (to the deleted items, never for good);
 //! - `--send-to-self`: sends that draft, to the owner of the mailbox only;
 //! - `--attachments`: adds a small text file the check writes to that draft, twice (the
-//!   second time must add nothing); with `--send-to-self` it goes with the message.
+//!   second time must add nothing); with `--send-to-self` it goes with the message;
+//! - `--settings`: changes one harmless setting of Outlook in each area, and puts it back;
+//! - `--replies`: the same for the automatic replies, which have to be off and stay so.
+//!
+//! The last two work without the draft.
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -25,6 +29,8 @@ use rustlook_core::compose::{Draft, DraftAttachment};
 use rustlook_core::owa_source::{OwaSource, Writes};
 use rustlook_core::source::MailSource;
 use rustlook_core::store::{FolderKind, NewFolder, NewMessage, Recipient};
+
+use crate::settings_trial;
 
 pub struct Options {
     pub kind: EngineKind,
@@ -194,8 +200,17 @@ pub async fn run(options: Options) -> anyhow::Result<()> {
         "--clean moves messages to the deleted items: --moves is needed"
     );
     ensure!(
-        writes.drafts || options.leftovers || options.clean,
-        "every check works on a draft the tool creates: --drafts is needed"
+        writes.drafts
+            || options.leftovers
+            || options.clean
+            || writes
+                == Writes {
+                    settings: writes.settings,
+                    replies: writes.replies,
+                    ..Writes::NONE
+                }
+                && writes != Writes::NONE,
+        "this check works on a draft the tool creates: --drafts is needed"
     );
     let mut config = EngineConfig::new(options.profile_dir);
     config.kind = options.kind;
@@ -219,9 +234,17 @@ pub async fn run(options: Options) -> anyhow::Result<()> {
         } else if options.clean {
             clean(bridge.clone(), writes).await
         } else {
-            checks(bridge.clone(), writes)
-                .await
-                .map(|()| println!("write check passed"))
+            if writes.drafts {
+                checks(bridge.clone(), writes).await?;
+            }
+            let keys = settings_trial::keys(writes.settings, writes.replies);
+            if !keys.is_empty() {
+                println!("settings: one of each area is changed, then put back.");
+                let source = OwaSource::new(bridge.clone()).allowing(writes);
+                settings_trial::run(&*bridge, &source, &keys).await?;
+            }
+            println!("write check passed");
+            Ok(())
         }
     }
     .await;
