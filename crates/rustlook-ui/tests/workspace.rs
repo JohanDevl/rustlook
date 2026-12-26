@@ -41,6 +41,8 @@ struct Mailbox {
     writes: Option<Writes>,
     /// Where the settings changed from the window are saved.
     config_path: Option<std::path::PathBuf>,
+    /// How many short messages the inbox has on top of the demo ones, to need scrolling.
+    filler: usize,
 }
 
 struct App {
@@ -68,7 +70,7 @@ impl App {
             gpui_kit::init(cx);
             keymap::init(cx, &BTreeMap::new());
         });
-        let source = Arc::new(DemoSource::sample(NOW, 0));
+        let source = Arc::new(DemoSource::sample(NOW, mailbox.filler));
         let store = Arc::new(Store::open_in_memory().unwrap());
         let files = tempfile::tempdir().unwrap();
         let mut engine = MailEngine::new(store, source.clone(), SyncOptions::default())
@@ -267,6 +269,52 @@ fn j_and_k_walk_the_list_and_open_what_they_select(cx: &mut TestAppContext) {
         Some("demo-01"),
         "the list does not wrap"
     );
+}
+
+/// Where a message of the list is drawn, top and bottom, if it is drawn.
+fn place_of(app: &App, cx: &mut TestAppContext, id: i64) -> Option<(f32, f32)> {
+    let mut place = None;
+    app.in_window(cx, |window, _| {
+        place = window.try_find(("message", id as u64)).map(|row| {
+            let bounds = row.bounds();
+            (f32::from(bounds.top()), f32::from(bounds.bottom()))
+        });
+    });
+    place
+}
+
+#[gpui_kit::test]
+fn the_list_only_scrolls_to_show_a_message_that_is_out_of_view(cx: &mut TestAppContext) {
+    let mailbox = Mailbox {
+        filler: 100,
+        ..Mailbox::default()
+    };
+    let app = App::start_on(cx, Config::default(), mailbox);
+    let ids: Vec<i64> = app.read(cx, |state| {
+        state.listed().iter().map(|message| message.id).collect()
+    });
+
+    // Low in the window, with room for the whole row: a click there moves nothing.
+    let (clicked, before) = ids
+        .iter()
+        .filter_map(|id| Some((*id, place_of(&app, cx, *id)?)))
+        .filter(|(_, (_, bottom))| *bottom < 700.)
+        .last()
+        .unwrap();
+    assert!(before.0 > 500., "the row is in the lower half: {before:?}");
+    app.in_window(cx, |window, cx| {
+        window.click(("message", clicked as u64), cx)
+    });
+    assert_eq!(app.read(cx, |state| state.selected), Some(clicked));
+    assert_eq!(place_of(&app, cx, clicked), Some(before));
+
+    // The keyboard goes past the last row in view: the list follows.
+    for _ in 0..20 {
+        app.press(cx, &["j"]);
+    }
+    let selected = app.read(cx, |state| state.selected).unwrap();
+    let (top, bottom) = place_of(&app, cx, selected).expect("the selected row is drawn");
+    assert!(top >= 0. && bottom <= 820., "in view: {top} to {bottom}");
 }
 
 #[gpui_kit::test]

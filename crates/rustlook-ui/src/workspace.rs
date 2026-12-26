@@ -625,7 +625,8 @@ impl Workspace {
                         list.set_selected_index(index, window, cx);
                     }
                     if let Some(index) = index {
-                        list.scroll_to_item(index, ScrollStrategy::Center, window, cx);
+                        // A row already in view stays where it is.
+                        list.scroll_to_item(index, ScrollStrategy::Nearest, window, cx);
                     }
                 });
                 // A new message starts at its top.
