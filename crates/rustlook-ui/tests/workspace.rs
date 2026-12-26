@@ -6,23 +6,25 @@
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::rc::Rc;
-use std::sync::Arc;
+use std::sync::{Arc, PoisonError, RwLock, RwLockReadGuard, RwLockWriteGuard};
 use std::time::Duration;
 
 use gpui_kit::base::Root;
-use gpui_kit::test::TestWindowExt;
+use gpui_kit::test::{ElementSnapshot, TestEventExt, TestQueryExt, TestWindowExt};
 use gpui_kit::{AppContext as _, Entity, TestAppContext, Window, WindowHandle, px, size};
 use rustlook_core::compose::Draft;
 use rustlook_core::config::Config;
-use rustlook_core::config::RemotePictures;
+use rustlook_core::config::{RemotePictures, UpdateChannel, Write};
 use rustlook_core::demo::DemoSource;
 use rustlook_core::engine::{MailEngine, SyncOptions};
-use rustlook_core::source::{BodyContent, Writes};
+use rustlook_core::source::{BodyContent, Key, Value, Writes};
 use rustlook_core::store::{FolderKind, NewMessage, Store};
+use rustlook_core::update::{Asset, Build, Package, Release};
 use rustlook_ui::compose::{ComposeView, Status};
 use rustlook_ui::i18n::{self, Lang};
 use rustlook_ui::keymap;
-use rustlook_ui::state::{Activity, AppState, Body, ServerSearch};
+use rustlook_ui::state::{Activity, AppState, Body, Density, EngineRuntime, Saved, ServerSearch};
+use rustlook_ui::updates::{Source, Status as UpdateStatus, Updates};
 use rustlook_ui::workspace::Workspace;
 
 /// 2027-01-15T12:00:00Z
@@ -31,6 +33,8 @@ const NOW: i64 = 1_800_014_400_000;
 /// How the mailbox of a test differs from the plain demo mailbox.
 #[derive(Default)]
 struct Mailbox {
+    /// The window is in French, not in English.
+    french: bool,
     /// The mailbox has a connection to open first, as the real one has.
     with_session: bool,
     /// That connection has no session yet: the user has to sign in.
@@ -41,9 +45,35 @@ struct Mailbox {
     writes: Option<Writes>,
     /// Where the settings changed from the window are saved.
     config_path: Option<std::path::PathBuf>,
+    /// How many short messages the inbox has on top of the demo ones, to need scrolling.
+    filler: usize,
+    /// How Rustlook is installed and where its updates come from, when it has any.
+    updates: Option<(Package, Arc<Published>)>,
+}
+
+/// The language is one for the whole process, and the tests share it: those in English run
+/// together, one in French runs alone.
+static LANGUAGE: RwLock<()> = RwLock::new(());
+
+enum LanguageGuard {
+    Shared(#[allow(dead_code)] RwLockReadGuard<'static, ()>),
+    Alone(#[allow(dead_code)] RwLockWriteGuard<'static, ()>),
+}
+
+impl LanguageGuard {
+    fn take(french: bool) -> Self {
+        let guard = if french {
+            LanguageGuard::Alone(LANGUAGE.write().unwrap_or_else(PoisonError::into_inner))
+        } else {
+            LanguageGuard::Shared(LANGUAGE.read().unwrap_or_else(PoisonError::into_inner))
+        };
+        i18n::set_language(if french { Lang::Fr } else { Lang::En });
+        guard
+    }
 }
 
 struct App {
+    _language: LanguageGuard,
     window: WindowHandle<Root>,
     workspace: Entity<Workspace>,
     /// Where the attachments the tests open are downloaded. Gone with the test.
@@ -63,12 +93,12 @@ impl App {
     }
 
     fn start_on(cx: &mut TestAppContext, config: Config, mailbox: Mailbox) -> App {
-        i18n::set_language(Lang::En);
+        let language = LanguageGuard::take(mailbox.french);
         cx.update(|cx| {
             gpui_kit::init(cx);
             keymap::init(cx, &BTreeMap::new());
         });
-        let source = Arc::new(DemoSource::sample(NOW, 0));
+        let source = Arc::new(DemoSource::sample(NOW, mailbox.filler));
         let store = Arc::new(Store::open_in_memory().unwrap());
         let files = tempfile::tempdir().unwrap();
         let mut engine = MailEngine::new(store, source.clone(), SyncOptions::default())
@@ -82,8 +112,21 @@ impl App {
         source.set_signed_out(mailbox.signed_out);
         let with_session = mailbox.with_session || mailbox.signed_out;
         let session = source.clone();
+        let updates = mailbox.updates.map(|(package, source)| {
+            let build = Build::new("v0.2.0", "2026-12-17T14:30:55Z").unwrap();
+            let settings = config.updates.clone();
+            cx.new(|cx| {
+                let runtime = EngineRuntime::Gpui;
+                let mut updates = Updates::new(build, package, source, runtime, &settings);
+                updates.start(cx);
+                updates
+            })
+        });
         let state = cx.new(|cx| {
             let mut state = AppState::new(engine, config, true);
+            if let Some(updates) = updates {
+                state = state.with_updates(updates);
+            }
             if with_session {
                 state = state.with_session(session);
             }
@@ -106,6 +149,7 @@ impl App {
         cx.run_until_parked();
         let workspace = mounted.borrow_mut().take().expect("the window was built");
         App {
+            _language: language,
             window,
             workspace,
             files,
@@ -267,6 +311,52 @@ fn j_and_k_walk_the_list_and_open_what_they_select(cx: &mut TestAppContext) {
         Some("demo-01"),
         "the list does not wrap"
     );
+}
+
+/// Where a message of the list is drawn, top and bottom, if it is drawn.
+fn place_of(app: &App, cx: &mut TestAppContext, id: i64) -> Option<(f32, f32)> {
+    let mut place = None;
+    app.in_window(cx, |window, _| {
+        place = window.try_find(("message", id as u64)).map(|row| {
+            let bounds = row.bounds();
+            (f32::from(bounds.top()), f32::from(bounds.bottom()))
+        });
+    });
+    place
+}
+
+#[gpui_kit::test]
+fn the_list_only_scrolls_to_show_a_message_that_is_out_of_view(cx: &mut TestAppContext) {
+    let mailbox = Mailbox {
+        filler: 100,
+        ..Mailbox::default()
+    };
+    let app = App::start_on(cx, Config::default(), mailbox);
+    let ids: Vec<i64> = app.read(cx, |state| {
+        state.listed().iter().map(|message| message.id).collect()
+    });
+
+    // Low in the window, with room for the whole row: a click there moves nothing.
+    let (clicked, before) = ids
+        .iter()
+        .filter_map(|id| Some((*id, place_of(&app, cx, *id)?)))
+        .filter(|(_, (_, bottom))| *bottom < 700.)
+        .last()
+        .unwrap();
+    assert!(before.0 > 500., "the row is in the lower half: {before:?}");
+    app.in_window(cx, |window, cx| {
+        window.click(("message", clicked as u64), cx)
+    });
+    assert_eq!(app.read(cx, |state| state.selected), Some(clicked));
+    assert_eq!(place_of(&app, cx, clicked), Some(before));
+
+    // The keyboard goes past the last row in view: the list follows.
+    for _ in 0..20 {
+        app.press(cx, &["j"]);
+    }
+    let selected = app.read(cx, |state| state.selected).unwrap();
+    let (top, bottom) = place_of(&app, cx, selected).expect("the selected row is drawn");
+    assert!(top >= 0. && bottom <= 820., "in view: {top} to {bottom}");
 }
 
 #[gpui_kit::test]
@@ -853,7 +943,10 @@ fn a_read_only_mailbox_is_read_and_never_changed(cx: &mut TestAppContext) {
     for call in app.source.calls() {
         let name = call.split(' ').next().unwrap_or_default();
         assert!(
-            ["mailbox", "folders", "messages", "body", "photo"].contains(&name),
+            [
+                "mailbox", "folders", "messages", "body", "photo", "settings"
+            ]
+            .contains(&name),
             "{call} is not a read"
         );
     }
@@ -1680,4 +1773,680 @@ fn with_drafts_but_not_sending_a_message_is_written_and_stays(cx: &mut TestAppCo
     app.press(cx, &["escape"]);
     assert_eq!(app.written("drafts").len(), 1, "the draft is kept");
     assert!(app.written("sent").is_empty());
+}
+
+/// Releases that are not on GitHub.
+#[derive(Default)]
+struct Published {
+    releases: Vec<Release>,
+    /// What every file holds. Its checksum is the one of "new".
+    content: &'static str,
+    offline: std::sync::atomic::AtomicBool,
+    asked: std::sync::Mutex<Vec<String>>,
+}
+
+impl Source for Published {
+    fn releases(&self, channel: UpdateChannel) -> anyhow::Result<Vec<Release>> {
+        self.asked.lock().unwrap().push(format!("{channel:?}"));
+        if self.offline.load(std::sync::atomic::Ordering::Relaxed) {
+            anyhow::bail!("no network");
+        }
+        Ok(self.releases.clone())
+    }
+
+    fn download(
+        &self,
+        asset: &Asset,
+        path: &std::path::Path,
+        progress: &mut dyn FnMut(u64),
+    ) -> anyhow::Result<()> {
+        self.asked.lock().unwrap().push(asset.name.clone());
+        std::fs::write(path, self.content)?;
+        progress(self.content.len() as u64);
+        Ok(())
+    }
+}
+
+/// The running v0.2.0, a release and a nightly after it, and Rustlook installed as a single
+/// file in `folder`.
+fn published(folder: &std::path::Path, content: &'static str) -> (Package, Arc<Published>) {
+    let release = |tag: &str, prerelease, created_at: &str| {
+        let name = tag.trim_start_matches('v');
+        Release {
+            tag: tag.into(),
+            draft: false,
+            prerelease,
+            created_at: created_at.parse().unwrap(),
+            page: format!("https://example.com/{tag}"),
+            assets: vec![Asset {
+                name: format!("rustlook-{name}-windows-x64.exe"),
+                url: "https://example.com/file".into(),
+                size: 3,
+                // printf new | sha256sum
+                digest: Some(
+                    "sha256:11507a0e2f5e69d5dfa40a62a1bd7b6ee57e6bcd85c67c9b8431b36fff21c437"
+                        .into(),
+                ),
+            }],
+        }
+    };
+    let program = folder.join("rustlook.exe");
+    std::fs::write(&program, "old").unwrap();
+    let source = Published {
+        releases: vec![
+            release("nightly-20270102-0900", true, "2027-01-02T09:00:00Z"),
+            release("v0.3.0", false, "2027-01-01T09:00:00Z"),
+            release("v0.2.0", false, "2026-12-17T14:40:50Z"),
+        ],
+        content,
+        ..Published::default()
+    };
+    (Package::WindowsExe(program), Arc::new(source))
+}
+
+impl App {
+    fn start_updating(
+        cx: &mut TestAppContext,
+        config: Config,
+        updates: (Package, Arc<Published>),
+    ) -> App {
+        let mailbox = Mailbox {
+            updates: Some(updates),
+            ..Mailbox::default()
+        };
+        App::start_on(cx, config, mailbox)
+    }
+
+    /// Runs the command of the updates, as the palette and the buttons do.
+    fn update(&self, cx: &mut TestAppContext) {
+        self.in_window(cx, |window, cx| {
+            self.workspace
+                .update(cx, |workspace, cx| workspace.perform("update", window, cx));
+        });
+    }
+
+    fn update_status(&self, cx: &mut TestAppContext) -> UpdateStatus {
+        cx.update(|cx| {
+            let updates = self.state.read(cx).updates().unwrap();
+            updates.read(cx).status().clone()
+        })
+    }
+
+    fn notifications(&self, cx: &mut TestAppContext) -> usize {
+        use gpui_kit::component::WindowExt as _;
+        let mut count = 0;
+        self.in_window(cx, |window, cx| count = window.notifications(cx).len());
+        count
+    }
+}
+
+#[gpui_kit::test]
+fn an_update_is_announced_then_installed_only_when_asked(cx: &mut TestAppContext) {
+    let folder = tempfile::tempdir().unwrap();
+    let updates = published(folder.path(), "new");
+    let source = updates.1.clone();
+    let program = folder.path().join("rustlook.exe");
+    let app = App::start_updating(cx, Config::default(), updates);
+
+    let UpdateStatus::Available(offer) = app.update_status(cx) else {
+        panic!("nothing is offered: {:?}", app.update_status(cx));
+    };
+    assert_eq!(
+        offer.tag, "v0.3.0",
+        "a nightly is not for the stable channel"
+    );
+    assert_eq!(app.notifications(cx), 1);
+    assert_eq!(*source.asked.lock().unwrap(), ["Stable"]);
+    assert_eq!(std::fs::read_to_string(&program).unwrap(), "old");
+
+    app.update(cx);
+    assert_eq!(app.update_status(cx), UpdateStatus::Installed(offer));
+    assert_eq!(std::fs::read_to_string(&program).unwrap(), "new");
+    assert_eq!(app.notifications(cx), 1, "the next step replaces the first");
+
+    // Starting again would lose what is being written.
+    app.press(cx, &["c"]);
+    assert!(app.composing(cx));
+    app.update(cx);
+    assert!(app.composing(cx));
+    assert_eq!(app.notifications(cx), 2);
+}
+
+#[gpui_kit::test]
+fn a_damaged_update_leaves_rustlook_as_it_was(cx: &mut TestAppContext) {
+    let folder = tempfile::tempdir().unwrap();
+    let app = App::start_updating(cx, Config::default(), published(folder.path(), "bad"));
+    app.update(cx);
+    let UpdateStatus::Failed { offer, .. } = app.update_status(cx) else {
+        panic!("{:?}", app.update_status(cx));
+    };
+    let program = folder.path().join("rustlook.exe");
+    assert_eq!(std::fs::read_to_string(program).unwrap(), "old");
+    // The page of the release is what remains.
+    assert_eq!(offer.unwrap().tag, "v0.3.0");
+    app.update(cx);
+    assert_eq!(
+        cx.opened_url().as_deref(),
+        Some("https://example.com/v0.3.0")
+    );
+}
+
+#[gpui_kit::test]
+fn an_install_rustlook_cannot_replace_leads_to_the_page(cx: &mut TestAppContext) {
+    let folder = tempfile::tempdir().unwrap();
+    let (_, source) = published(folder.path(), "new");
+    let app = App::start_updating(cx, Config::default(), (Package::Other, source.clone()));
+    app.update(cx);
+    assert_eq!(
+        cx.opened_url().as_deref(),
+        Some("https://example.com/v0.3.0")
+    );
+    assert_eq!(
+        *source.asked.lock().unwrap(),
+        ["Stable"],
+        "nothing downloaded"
+    );
+}
+
+#[gpui_kit::test]
+fn the_channel_and_the_automatic_check_are_chosen_and_saved(cx: &mut TestAppContext) {
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("config.toml");
+    let updates = published(folder.path(), "new");
+    let source = updates.1.clone();
+    let mut config = Config::default();
+    config.updates.check = false;
+    let mailbox = Mailbox {
+        config_path: Some(path.clone()),
+        updates: Some(updates),
+        ..Mailbox::default()
+    };
+    let app = App::start_on(cx, config, mailbox);
+    cx.executor().advance_clock(Duration::from_secs(13 * 3600));
+    cx.run_until_parked();
+    assert_eq!(app.update_status(cx), UpdateStatus::Unknown);
+    assert!(source.asked.lock().unwrap().is_empty(), "no request");
+
+    app.state.update(cx, |state, cx| {
+        state.set_update_channel(UpdateChannel::Nightly, cx)
+    });
+    cx.run_until_parked();
+    assert!(matches!(
+        app.update_status(cx),
+        UpdateStatus::Available(offer) if offer.tag == "nightly-20270102-0900"
+    ));
+    let saved = || Config::load(&path).unwrap().updates;
+    assert_eq!(saved().channel, UpdateChannel::Nightly);
+    assert!(!saved().check);
+
+    app.state
+        .update(cx, |state, cx| state.set_update_check(true, cx));
+    assert!(saved().check);
+    cx.executor().advance_clock(Duration::from_secs(7 * 3600));
+    cx.run_until_parked();
+    assert_eq!(*source.asked.lock().unwrap(), ["Nightly", "Nightly"]);
+    assert_eq!(app.notifications(cx), 1, "the same build is announced once");
+    // The settings draw what the updates say.
+    app.press(cx, &["secondary-,"]);
+}
+
+#[gpui_kit::test]
+fn a_failed_check_is_only_told_to_who_asked(cx: &mut TestAppContext) {
+    let folder = tempfile::tempdir().unwrap();
+    let updates = published(folder.path(), "new");
+    updates
+        .1
+        .offline
+        .store(true, std::sync::atomic::Ordering::Relaxed);
+    let app = App::start_updating(cx, Config::default(), updates);
+    assert_eq!(app.update_status(cx), UpdateStatus::Unknown);
+    assert_eq!(app.notifications(cx), 0);
+    app.update(cx);
+    assert!(matches!(
+        app.update_status(cx),
+        UpdateStatus::Failed { offer: None, .. }
+    ));
+    assert_eq!(app.notifications(cx), 1);
+}
+
+#[gpui_kit::test]
+fn a_build_that_was_not_published_says_that_it_has_no_updates(cx: &mut TestAppContext) {
+    let app = App::start(cx);
+    app.update(cx);
+    assert_eq!(app.notifications(cx), 1);
+    app.press(cx, &["secondary-,"]);
+}
+
+// ---------------------------------------------------------------------------------------
+// The settings shared with Outlook on the web
+// ---------------------------------------------------------------------------------------
+
+impl App {
+    /// Clicks what a screen reader calls `label`. Of several, the lowest in the window.
+    fn click_label(&self, cx: &mut TestAppContext, label: &str) {
+        self.click_lowest(cx, label, |_| true);
+    }
+
+    fn click_lowest(
+        &self,
+        cx: &mut TestAppContext,
+        label: &str,
+        wanted: impl Fn(&ElementSnapshot) -> bool,
+    ) {
+        self.in_window(cx, |window, cx| {
+            let found = window.find_all_by_label(label);
+            let Some(element) = found.iter().rfind(|it| it.visible() && wanted(it)) else {
+                panic!("{label} is not in the window");
+            };
+            let at = element.bounds().center();
+            window.pointer_move(at, None, cx);
+            window.pointer_down(at, gpui_kit::MouseButton::Left, cx);
+            window.pointer_up(at, gpui_kit::MouseButton::Left, cx);
+        });
+    }
+
+    /// Opens the settings, on one of their pages. The search only leaves in the side bar
+    /// those with something of that name.
+    fn open_settings(&self, cx: &mut TestAppContext, page: &str) {
+        self.press(cx, &["secondary-,"]);
+        self.type_text(cx, page);
+        let in_the_side_bar = |element: &ElementSnapshot| {
+            element.bounds().right() < px(430.) && element.bounds().top() > px(100.)
+        };
+        self.click_lowest(cx, page, in_the_side_bar);
+    }
+
+    fn click(&self, cx: &mut TestAppContext, id: &'static str) {
+        self.in_window(cx, |window, cx| window.click(id, cx));
+    }
+
+    fn is_shown(&self, cx: &mut TestAppContext, id: &'static str) -> bool {
+        let mut shown = false;
+        self.in_window(cx, |window, _| shown = window.try_find(id).is_some());
+        shown
+    }
+
+    fn has_dialog(&self, cx: &mut TestAppContext) -> bool {
+        use gpui_kit::component::WindowExt as _;
+        let mut open = false;
+        self.in_window(cx, |window, cx| open = window.has_active_dialog(cx));
+        open
+    }
+
+    /// Changes a setting of the mailbox and saves it.
+    fn set(&self, cx: &mut TestAppContext, key: Key, value: Value) {
+        self.state.update(cx, |state, cx| {
+            state.edit_setting(key, value, cx);
+            state.save_settings(cx);
+        });
+        cx.run_until_parked();
+        assert_eq!(
+            self.read(cx, |state| state.outlook().saved().cloned()),
+            Some(Saved::Kept)
+        );
+    }
+
+    fn edits(&self, cx: &mut TestAppContext) -> usize {
+        self.read(cx, |state| state.outlook().edits().len())
+    }
+
+    fn is_read_on_the_server(&self, id: &str) -> bool {
+        self.source.server_message(id).unwrap().1.is_read
+    }
+
+    /// The writes of settings the server was asked for.
+    fn settings_written(&self) -> Vec<String> {
+        let mut calls = self.source.calls();
+        calls.retain(|call| call.starts_with("change_settings"));
+        calls
+    }
+}
+
+#[gpui_kit::test]
+fn a_setting_of_outlook_is_changed_in_the_window_and_saved_when_asked(cx: &mut TestAppContext) {
+    let app = App::start(cx);
+    assert!(app.read(cx, |state| state.list_look().sender_first));
+    app.open_settings(cx, "Layout");
+    assert!(!app.is_shown(cx, "settings-save"), "nothing to save yet");
+
+    app.click_label(cx, "Sender above the subject");
+    assert_eq!(app.edits(cx), 1);
+    assert!(app.settings_written().is_empty(), "not before it is saved");
+    // Changed back, there is nothing left to save.
+    app.click_label(cx, "Sender above the subject");
+    assert!(!app.is_shown(cx, "settings-save"));
+
+    app.click_label(cx, "Sender above the subject");
+    app.click(cx, "settings-save");
+    assert_eq!(app.settings_written(), ["change_settings mail SenderFirst"]);
+    assert_eq!(
+        app.source.server_settings()[&Key::SenderFirst],
+        Value::Toggle(false)
+    );
+    assert_eq!(app.edits(cx), 0);
+    assert!(
+        !app.read(cx, |state| state.list_look().sender_first),
+        "the message list follows"
+    );
+}
+
+#[gpui_kit::test]
+fn the_settings_show_what_was_changed_in_outlook_since(cx: &mut TestAppContext) {
+    let app = App::start(cx);
+    app.source
+        .set_settings([(Key::Density, Value::Choice("compact"))]);
+    assert_eq!(
+        app.read(cx, |state| state.list_look().density),
+        Density::Full
+    );
+    let id = app.read(cx, |state| state.listed()[0].id);
+    let height = |place: Option<(f32, f32)>| place.map(|(top, bottom)| bottom - top).unwrap();
+    let roomy = height(place_of(&app, cx, id));
+    app.press(cx, &["secondary-,"]);
+    assert_eq!(
+        app.read(cx, |state| state.list_look().density),
+        Density::Compact
+    );
+    app.press(cx, &["escape"]);
+    assert!(!app.has_dialog(cx));
+    assert!(
+        height(place_of(&app, cx, id)) < roomy,
+        "the lines are lower"
+    );
+}
+
+#[gpui_kit::test]
+fn closing_the_settings_over_unsaved_changes_asks_first(cx: &mut TestAppContext) {
+    let app = App::start(cx);
+    app.open_settings(cx, "Layout");
+    app.click_label(cx, "Group by date");
+    app.press(cx, &["escape"]);
+    assert!(app.has_dialog(cx));
+    assert_eq!(app.edits(cx), 1);
+
+    // Declined: the settings are still there, with the change.
+    app.press(cx, &["escape"]);
+    assert!(app.is_shown(cx, "settings-save"));
+    assert_eq!(app.edits(cx), 1);
+
+    app.press(cx, &["escape"]);
+    app.click_label(cx, "Leave");
+    assert!(!app.has_dialog(cx), "both windows are closed");
+    assert_eq!(app.edits(cx), 0);
+    assert!(app.settings_written().is_empty());
+}
+
+#[gpui_kit::test]
+fn automatic_replies_are_only_turned_on_after_a_confirmation(cx: &mut TestAppContext) {
+    let app = App::start(cx);
+    app.open_settings(cx, "Automatic replies");
+    app.state.update(cx, |state, cx| {
+        state.edit_setting(Key::ReplyState, Value::Choice("on"), cx)
+    });
+    app.click(cx, "settings-save");
+    assert!(app.settings_written().is_empty(), "it asks first");
+    app.click_label(cx, "Turn on and save");
+    assert_eq!(
+        app.source.server_settings()[&Key::ReplyState],
+        Value::Choice("on")
+    );
+
+    // Turning them off writes to nobody: nothing to confirm.
+    app.state.update(cx, |state, cx| {
+        state.edit_setting(Key::ReplyState, Value::Choice("off"), cx)
+    });
+    app.click(cx, "settings-save");
+    assert_eq!(
+        app.source.server_settings()[&Key::ReplyState],
+        Value::Choice("off")
+    );
+}
+
+#[gpui_kit::test]
+fn a_refused_save_keeps_the_changes_and_says_why(cx: &mut TestAppContext) {
+    let app = App::start(cx);
+    app.open_settings(cx, "Layout");
+    app.click_label(cx, "Group by date");
+    app.source.refuse_next("not allowed here");
+    app.click(cx, "settings-save");
+    let saved = app.read(cx, |state| state.outlook().saved().cloned());
+    assert!(
+        matches!(&saved, Some(Saved::Failed(reason)) if reason.contains("not allowed here")),
+        "{saved:?}"
+    );
+    assert_eq!(app.edits(cx), 1);
+    app.click(cx, "settings-save");
+    assert_eq!(
+        app.source.server_settings()[&Key::DateHeaders],
+        Value::Toggle(false)
+    );
+}
+
+#[gpui_kit::test]
+fn where_settings_may_not_be_changed_they_are_only_shown(cx: &mut TestAppContext) {
+    let mailbox = Mailbox {
+        writes: Some(Writes {
+            settings: false,
+            replies: false,
+            ..Writes::ALL
+        }),
+        ..Mailbox::default()
+    };
+    let app = App::start_on(cx, Config::default(), mailbox);
+    app.open_settings(cx, "Layout");
+    app.click_label(cx, "Sender above the subject");
+    app.state.update(cx, |state, cx| {
+        state.edit_setting(Key::ReplyState, Value::Choice("on"), cx)
+    });
+    assert_eq!(app.edits(cx), 0);
+    assert!(!app.is_shown(cx, "settings-save"));
+    assert!(app.settings_written().is_empty());
+}
+
+#[gpui_kit::test]
+fn a_right_taken_away_in_the_settings_applies_at_once(cx: &mut TestAppContext) {
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("config.toml");
+    let mailbox = Mailbox {
+        config_path: Some(path.clone()),
+        ..Mailbox::default()
+    };
+    let app = App::start_on(cx, Config::default(), mailbox);
+    app.open_settings(cx, "What Rustlook may do");
+    app.click_label(cx, "Move, archive and delete");
+    app.press(cx, &["escape", "j", "e"]);
+    assert_eq!(app.listed(cx).len(), 7, "nothing was archived");
+    assert!(!Config::load(&path).unwrap().mailbox.allows(Write::Moves));
+
+    app.open_settings(cx, "What Rustlook may do");
+    app.click_label(cx, "Move, archive and delete");
+    app.press(cx, &["escape", "e"]);
+    assert_eq!(app.listed(cx).len(), 6);
+}
+
+#[gpui_kit::test]
+fn a_message_is_marked_as_read_when_the_settings_of_outlook_say(cx: &mut TestAppContext) {
+    let app = App::start(cx);
+    app.set(cx, Key::MarkAsReadDelay, Value::Number(5));
+    app.press(cx, &["j"]);
+    assert_eq!(app.selected(cx).as_deref(), Some("demo-01"));
+    cx.executor().advance_clock(Duration::from_secs(4));
+    cx.run_until_parked();
+    assert!(!app.is_read_on_the_server("demo-01"));
+    cx.executor().advance_clock(Duration::from_secs(2));
+    cx.run_until_parked();
+    assert!(app.is_read_on_the_server("demo-01"));
+
+    // Marked as unread by hand, it stays so while it is open.
+    app.press(cx, &["u"]);
+    cx.executor().advance_clock(Duration::from_secs(10));
+    cx.run_until_parked();
+    assert!(!app.is_read_on_the_server("demo-01"));
+}
+
+#[gpui_kit::test]
+fn a_message_can_be_marked_as_read_when_it_is_left_or_never(cx: &mut TestAppContext) {
+    let app = App::start(cx);
+    app.set(cx, Key::MarkAsRead, Value::Choice("on_leaving"));
+    app.press(cx, &["j"]);
+    assert!(!app.is_read_on_the_server("demo-01"));
+    app.press(cx, &["j"]);
+    assert!(app.is_read_on_the_server("demo-01"));
+
+    app.set(cx, Key::MarkAsRead, Value::Choice("never"));
+    app.press(cx, &["k", "u"]);
+    assert!(!app.is_read_on_the_server("demo-01"));
+    app.press(cx, &["j", "k", "j"]);
+    assert!(!app.is_read_on_the_server("demo-01"));
+}
+
+#[gpui_kit::test]
+fn what_is_open_after_a_removal_follows_the_settings_of_outlook(cx: &mut TestAppContext) {
+    let app = App::start(cx);
+    app.press(cx, &["j", "j", "j"]);
+    let before = app.listed(cx);
+    app.press(cx, &["e"]);
+    assert_eq!(app.selected(cx).as_ref(), Some(&before[3]), "the next one");
+
+    app.set(cx, Key::AfterRemoval, Value::Choice("previous"));
+    app.press(cx, &["e"]);
+    assert_eq!(app.selected(cx).as_ref(), Some(&before[1]));
+
+    app.set(cx, Key::AfterRemoval, Value::Choice("list"));
+    app.press(cx, &["e"]);
+    assert_eq!(app.selected(cx), None);
+    assert!(app.read(cx, |state| state.opened.is_none()));
+}
+
+#[gpui_kit::test]
+fn the_bcc_field_shows_from_the_start_when_outlook_shows_it(cx: &mut TestAppContext) {
+    let app = App::start(cx);
+    app.press(cx, &["c"]);
+    // The button that adds the field is there as long as the field is not.
+    assert!(app.is_shown(cx, "show-bcc"));
+    app.press(cx, &["escape"]);
+    app.set(cx, Key::AlwaysShowBcc, Value::Toggle(true));
+    app.press(cx, &["c"]);
+    assert!(app.composing(cx) && !app.is_shown(cx, "show-bcc"));
+}
+
+#[gpui_kit::test]
+fn a_key_changed_in_the_settings_is_saved_once_it_is_one(cx: &mut TestAppContext) {
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("config.toml");
+    let mailbox = Mailbox {
+        config_path: Some(path.clone()),
+        ..Mailbox::default()
+    };
+    let app = App::start_on(cx, Config::default(), mailbox);
+    app.open_settings(cx, "Keys");
+    app.click_label(cx, "Next message");
+    app.type_text(cx, "ctrl-");
+    assert!(app.read(cx, |state| state.config().keys.is_empty()));
+    app.type_text(cx, "n");
+    let saved = Config::load(&path).unwrap();
+    assert_eq!(
+        saved.keys.values().collect::<Vec<_>>(),
+        ["ctrl-n"],
+        "{:?}",
+        saved.keys
+    );
+}
+
+/// Where the frame around the settings of a page ends, in a window as wide as in the tests.
+const FRAME: gpui_kit::Pixels = px(1129.);
+
+/// Opens each page of the settings, and checks that what is on it fits.
+fn walk_the_settings(app: &App, cx: &mut TestAppContext, pages: &[&str]) {
+    for page in pages {
+        app.open_settings(cx, page);
+        assert!(app.has_dialog(cx), "{page}");
+        app.in_window(cx, |window, _| {
+            let settings = gpui_kit::ElementId::from("settings");
+            let mut elements = window.elements();
+            elements.retain(|element| element.path().contains(&settings));
+            assert!(!elements.is_empty(), "{page}");
+            for element in elements {
+                assert!(
+                    element.bounds().right() < FRAME,
+                    "{page}: {:?} goes out of its frame: {:?} {:?}",
+                    element.label(),
+                    element.bounds(),
+                    element.path()
+                );
+            }
+        });
+        app.press(cx, &["escape"]);
+        assert!(!app.has_dialog(cx), "{page}");
+    }
+}
+
+#[gpui_kit::test]
+fn every_page_of_the_settings_fits_in_english(cx: &mut TestAppContext) {
+    let app = App::start(cx);
+    walk_the_settings(
+        &app,
+        cx,
+        &[
+            "Appearance",
+            "Reading",
+            "What Rustlook may do",
+            "Synchronization",
+            "Connection",
+            "Keys",
+            "Updates",
+            "Notifications",
+            "Accessibility and keys",
+            "More general settings",
+            "Layout",
+            "Compose and reply",
+            "Message handling",
+            "Junk email",
+            "Automatic replies",
+            "More mail settings",
+            "View",
+            "Work hours and location",
+            "Events and invitations",
+            "Weather",
+            "More calendar settings",
+            "People and sharing",
+        ],
+    );
+}
+
+#[gpui_kit::test]
+fn every_page_of_the_settings_fits_in_french(cx: &mut TestAppContext) {
+    let mailbox = Mailbox {
+        french: true,
+        ..Mailbox::default()
+    };
+    let app = App::start_on(cx, Config::default(), mailbox);
+    walk_the_settings(
+        &app,
+        cx,
+        &[
+            "Apparence",
+            "Lecture",
+            "Ce que Rustlook peut faire",
+            "Synchronisation",
+            "Connexion",
+            "Touches",
+            "Mises à jour",
+            "Notifications",
+            "Accessibilité et clavier",
+            "Autres réglages généraux",
+            "Disposition",
+            "Composer et répondre",
+            "Gestion des messages",
+            "Courrier indésirable",
+            "Réponses automatiques",
+            "Autres réglages du courrier",
+            "Affichage",
+            "Horaires et lieu de travail",
+            "Événements et invitations",
+            "Météo",
+            "Autres réglages du calendrier",
+            "Contacts et partage",
+        ],
+    );
 }

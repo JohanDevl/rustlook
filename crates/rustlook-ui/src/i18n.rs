@@ -29,6 +29,11 @@ pub fn resolve(setting: Language, system_locale: Option<&str>) -> Lang {
 
 pub fn set_language(lang: Lang) {
     CURRENT.store(lang as u8, Ordering::Relaxed);
+    // The widgets have a few texts of their own.
+    gpui_kit::component::set_locale(match lang {
+        Lang::En => "en",
+        Lang::Fr => "fr",
+    });
 }
 
 pub fn language() -> Lang {
@@ -202,19 +207,106 @@ texts! {
     ToggleTheme: "Switch between light and dark", "Basculer entre clair et sombre";
     Settings: "Settings", "Réglages";
     FilesNotYetNotice: "Rustlook cannot send files through Outlook Web on this mailbox yet: remove them to send the message, or keep it as a draft. See [mailbox] writes in the settings.", "Rustlook ne peut pas encore envoyer de fichiers par Outlook Web sur cette boîte : retirez-les pour envoyer le message, ou gardez-le en brouillon. Voir [mailbox] writes dans les réglages.";
-    SettingsSaved: "Saved in config.toml, applied at once.", "Enregistré dans config.toml, appliqué tout de suite.";
+    SettingsShared: "Shared with Outlook on the web: a change here is a change there. Nothing is changed before you save.", "Partagés avec Outlook sur le web : les modifier ici les modifie là-bas. Rien ne change avant l'enregistrement.";
+    SettingsClosed: "Shown as Outlook has them. Rustlook may not change them in this mailbox: change them in Outlook on the web.", "Affichés tels qu'Outlook les a. Rustlook ne peut pas les modifier dans cette boîte : modifiez-les dans Outlook sur le web.";
+    SettingsLoading: "Reading the settings from Outlook…", "Lecture des réglages depuis Outlook…";
+    SettingsNotRead: "Outlook did not give these settings", "Outlook n'a pas donné ces réglages";
+    SettingsWebOnly: "Only acts in Outlook on the web.", "N'agit que dans Outlook sur le web.";
+    SettingsOpenOutlook: "Open in Outlook", "Ouvrir dans Outlook";
+    SettingsAlsoInOutlook: "Also in Outlook on the web", "Aussi dans Outlook sur le web";
+    SettingsLinksHelp: "These have an editor of their own, which opens in your browser.", "Ils ont leur propre éditeur, qui s'ouvre dans votre navigateur.";
+    SettingsBadMoment: "Not a date and time, like 2026-12-24 18:00", "Pas une date et une heure, comme 2026-12-24 18:00";
+    SettingsUnsaved: "Changes not saved", "Modifications non enregistrées";
+    SettingsSave: "Save", "Enregistrer";
+    SettingsSaving: "Saving the settings…", "Enregistrement des réglages…";
+    SettingsKept: "Saved in Outlook", "Enregistré dans Outlook";
+    SettingsNotKept: "Outlook kept its own value for", "Outlook a gardé sa valeur pour";
+    SettingsNotSaved: "The settings could not be saved", "Les réglages n'ont pas pu être enregistrés";
+    SettingsLeaveTitle: "Leave without saving?", "Quitter sans enregistrer ?";
+    SettingsLeaveHelp: "The settings you changed go back to what Outlook has.", "Les réglages modifiés reviennent à ce qu'Outlook a.";
+    SettingsLeave: "Leave", "Quitter";
+    RepliesConfirmTitle: "Answer mail automatically?", "Répondre automatiquement aux mails ?";
+    RepliesConfirmHelp: "Outlook will send your reply by itself to people who write to you.", "Outlook enverra de lui-même votre réponse aux personnes qui vous écrivent.";
+    RepliesConfirm: "Turn on and save", "Activer et enregistrer";
     RemotePicturesTitle: "Pictures from the web", "Images du web";
     RemotePicturesHelp: "Loading a picture from the web tells its sender that you opened the mail, and from where. Pictures sent inside the mail always show; junk mail never loads any by itself.", "Charger une image du web dit à son expéditeur que vous avez ouvert le mail, et d'où. Les images envoyées dans le mail s'affichent toujours ; le courrier indésirable n'en charge jamais de lui-même.";
     RemotePicturesAlways: "Always, as Outlook does", "Toujours, comme Outlook";
     RemotePicturesOrganization: "From my organization only (recommended)", "Seulement de mon organisation (recommandé)";
     RemotePicturesAsk: "Ask each time", "Demander à chaque fois";
-    RemotePicturesAskHelp: "Press i to show them in a message, Shift+I to always show those of its sender.", "i les affiche dans un message, Maj+I toujours pour son expéditeur.";
+    RemotePicturesAskHelp: "Press i to show them in a message, Shift+I to always show those of its sender.", "Dans un message, i les affiche une fois, Maj+I toujours pour son expéditeur.";
     AppearanceTitle: "Appearance", "Apparence";
+    ThemeTitle: "Theme", "Thème";
     ThemeSystem: "Like the system", "Comme le système";
     ThemeLight: "Light", "Clair";
     ThemeDark: "Dark", "Sombre";
     ListTitle: "Message list", "Liste des messages";
     GroupConversations: "Group messages by conversation", "Grouper les messages par conversation";
+    PreferencesTitle: "Rustlook", "Rustlook";
+    PreferencesHelp: "Only in Rustlook, on this computer. Kept in config.toml, and applied at once unless said otherwise.", "Seulement dans Rustlook, sur cet ordinateur. Gardés dans config.toml, et appliqués tout de suite sauf mention contraire.";
+    PreferencesFile: "Show config.toml", "Afficher config.toml";
+    FromNextStart: "From the next start.", "Au prochain démarrage.";
+    LanguageTitle: "Language", "Langue";
+    LanguageEnglish: "English", "Anglais (English)";
+    LanguageFrench: "French (Français)", "Français";
+    LanguageAuto: "Like the system", "Comme le système";
+    FontSizeTitle: "Size of the text", "Taille du texte";
+    ReadingTitle: "Reading", "Lecture";
+    MailViewTitle: "Drawing of the messages", "Affichage des messages";
+    MailViewWeb: "As the sender made them", "Tels que l'expéditeur les a faits";
+    MailViewNative: "Simplified, by Rustlook", "Simplifié, par Rustlook";
+    TrustedTitle: "Always show the pictures of", "Toujours afficher les images de";
+    TrustedHelp: "One address per line, or @domain for everybody there", "Une adresse par ligne, ou @domaine pour tous ses expéditeurs";
+    WritesTitle: "What Rustlook may do", "Ce que Rustlook peut faire";
+    WritesHelp: "Changes Rustlook may make in your mailbox. Taking a right away applies at once.", "Les changements que Rustlook peut faire dans votre boîte. Retirer un droit s'applique tout de suite.";
+    WritesUntried: "Rustlook still refuses this on a real mailbox: it was not tried there yet.", "Rustlook le refuse encore sur une vraie boîte : cela n'y a pas encore été essayé.";
+    WriteMarks: "Mark as read, flag", "Marquer comme lu, assurer le suivi";
+    WriteMoves: "Move, archive and delete", "Déplacer, archiver et supprimer";
+    WriteDrafts: "Save drafts", "Enregistrer des brouillons";
+    WriteSend: "Send mail, after a confirmation", "Envoyer des mails, après confirmation";
+    WriteAttachments: "Send files", "Envoyer des fichiers";
+    WriteSettings: "Change the settings of Outlook", "Modifier les réglages d'Outlook";
+    WriteReplies: "Change the automatic replies", "Modifier les réponses automatiques";
+    SyncTitle: "Synchronization", "Synchronisation";
+    PollFocused: "Seconds between two checks, in front", "Secondes entre deux vérifications, au premier plan";
+    PollBackground: "Seconds between two checks, in the background", "Secondes entre deux vérifications, en arrière-plan";
+    FirstInbox: "Messages fetched from the inbox the first time", "Messages de la boîte de réception lus la première fois";
+    FirstFolders: "Messages fetched from each other folder the first time", "Messages de chaque autre dossier lus la première fois";
+    KeepBodies: "Months the text of messages is kept", "Mois de conservation du texte des messages";
+    KeepBodiesHelp: "On this computer only. 0 keeps it forever.", "Sur cet ordinateur seulement. 0 le garde toujours.";
+    BrowserTitle: "Connection", "Connexion";
+    BrowserHelp: "Rustlook reaches Outlook through a browser of its own, where you sign in.", "Rustlook atteint Outlook par un navigateur à lui, où vous vous connectez.";
+    BrowserKind: "Browser", "Navigateur";
+    BrowserAuto: "The best one here", "Le meilleur ici";
+    BrowserChromium: "An installed Chromium browser", "Un navigateur Chromium installé";
+    BrowserPath: "Path of the browser", "Chemin du navigateur";
+    BrowserPathHelp: "Empty: the first one found among Chrome, Edge, Chromium and Brave", "Vide : le premier trouvé parmi Chrome, Edge, Chromium et Brave";
+    BrowserPathWrong: "There is no file there", "Il n'y a pas de fichier à cet endroit";
+    KeysTitle: "Keys", "Touches";
+    KeysHelp: "Type another key to replace the ones of a command, such as e, shift-i, g i or secondary-k (Command on a Mac, Control elsewhere).", "Tapez une autre touche pour remplacer celles d'une commande, comme e, shift-i, g i ou secondary-k (Commande sur Mac, Contrôle ailleurs).";
+    KeysWrong: "Not a key", "Pas une touche";
+    UpdatesTitle: "Updates", "Mises à jour";
+    UpdateRustlook: "Look for an update, or install the one found", "Rechercher une mise à jour, ou installer celle trouvée";
+    UpdatesHelp: "Rustlook asks GitHub for its latest version. Nothing is installed before you say so.", "Rustlook demande à GitHub sa dernière version. Rien n'est installé sans votre accord.";
+    UpdatesNotHere: "This copy of Rustlook was built from source: it does not update itself.", "Cette copie de Rustlook a été compilée depuis les sources : elle ne se met pas à jour.";
+    ChannelTitle: "Versions to offer", "Versions à proposer";
+    ChannelStable: "Stable: the releases (recommended)", "Stable : les versions publiées (recommandé)";
+    ChannelNightly: "Nightly: each change as soon as it is made, may be broken", "Nightly : chaque changement dès qu'il est fait, peut être cassé";
+    ChannelHelp: "Rustlook never goes back to an older version: from nightly to stable, the change comes with the next release.", "Rustlook ne revient jamais à une version plus ancienne : de nightly à stable, le changement se fait à la prochaine version publiée.";
+    UpdateCheckAutomatically: "Look for updates by itself", "Rechercher les mises à jour automatiquement";
+    UpdateCheckNow: "Check now", "Vérifier maintenant";
+    UpdateRunning: "Installed version:", "Version installée :";
+    UpdateChecking: "Looking for an update…", "Recherche d'une mise à jour…";
+    UpdateNone: "Rustlook is up to date", "Rustlook est à jour";
+    UpdateAvailable: "A new version of Rustlook is available:", "Une nouvelle version de Rustlook est disponible :";
+    UpdateTo: "Update to", "Passer à";
+    UpdateDownload: "Download", "Télécharger";
+    UpdateDownloading: "Downloading", "Téléchargement de";
+    UpdateInstalling: "Installing", "Installation de";
+    UpdateInstalled: "Restart Rustlook to finish the update to", "Redémarrez Rustlook pour finir le passage à";
+    UpdateRestart: "Restart to update", "Redémarrer pour mettre à jour";
+    UpdateCheckFailed: "Could not look for an update", "Recherche de mise à jour impossible";
+    UpdateFailed: "The update could not be installed", "La mise à jour n'a pas pu être installée";
+    UpdateCloseMessage: "Send or close the message you are writing first.", "Envoyez ou fermez d'abord le message en cours d'écriture.";
     Quit: "Quit Rustlook", "Quitter Rustlook";
     NotYet: "Not available yet", "Pas encore disponible";
     ActionFailed: "The server refused an action", "Le serveur a refusé une action";
@@ -226,6 +318,24 @@ texts! {
     ServerSearchFailed: "the server could not be searched", "recherche sur le serveur impossible";
     Messages: "Messages", "Messages";
     CloseSearch: "Close search", "Fermer la recherche";
+}
+
+/// A text that is used in one place only, in English and in French. The settings have many.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Pair(pub &'static str, pub &'static str);
+
+impl Pair {
+    pub fn in_language(self, lang: Lang) -> &'static str {
+        match lang {
+            Lang::En => self.0,
+            Lang::Fr => self.1,
+        }
+    }
+
+    /// The text in the current language.
+    pub fn t(self) -> &'static str {
+        self.in_language(language())
+    }
 }
 
 /// The text in the current language.
@@ -265,5 +375,12 @@ mod tests {
         assert_eq!(resolve(Language::Auto, Some("FR")), Lang::Fr);
         assert_eq!(resolve(Language::Auto, Some("de-DE")), Lang::En);
         assert_eq!(resolve(Language::Auto, None), Lang::En);
+    }
+
+    #[test]
+    fn a_pair_has_its_two_languages() {
+        let pair = Pair("Save", "Enregistrer");
+        assert_eq!(pair.in_language(Lang::En), "Save");
+        assert_eq!(pair.in_language(Lang::Fr), "Enregistrer");
     }
 }

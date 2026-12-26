@@ -15,6 +15,8 @@ mod discover;
 mod engine_check;
 mod eval;
 mod read_check;
+mod settings_check;
+mod settings_trial;
 mod shape;
 mod write_check;
 
@@ -97,6 +99,15 @@ enum Command {
         #[arg(long)]
         no_sign_in: bool,
     },
+    /// Reads the settings of the signed-in mailbox and reports which ones Rustlook
+    /// understands: names and types only. Changes nothing in the mailbox.
+    SettingsCheck {
+        #[command(flatten)]
+        session: SessionArgs,
+        /// Gives up when there is no session, instead of showing the sign-in window.
+        #[arg(long)]
+        no_sign_in: bool,
+    },
     /// Tries the requests that change a mailbox, on a draft the check creates itself and
     /// addressed to you, and verifies each effect. Each kind of write needs its own flag:
     /// that flag is your consent for it.
@@ -124,6 +135,12 @@ enum Command {
         /// all, and forwards it, to yourself only. Sends the reply, throws the others away.
         #[arg(long)]
         replies: bool,
+        /// Changes one harmless setting of Outlook in each area, and puts it back.
+        #[arg(long)]
+        settings: bool,
+        /// The same for the automatic replies, which have to be off and stay so.
+        #[arg(long)]
+        automatic_replies: bool,
         /// Only counts what earlier checks left in the mailbox. Changes nothing.
         #[arg(long)]
         leftovers: bool,
@@ -250,6 +267,16 @@ fn main() -> anyhow::Result<()> {
             messages: messages.clamp(1, 200),
             sign_in: !no_sign_in,
         })),
+        Command::SettingsCheck {
+            session,
+            no_sign_in,
+        } => runtime.block_on(settings_check::run(settings_check::Options {
+            kind: session.engine.into(),
+            browser_path: session.browser.clone(),
+            profile_dir: session.profile_dir()?,
+            sign_in_timeout: session.sign_in_timeout(),
+            sign_in: !no_sign_in,
+        })),
         Command::WriteCheck {
             session,
             drafts,
@@ -257,7 +284,9 @@ fn main() -> anyhow::Result<()> {
             moves,
             send_to_self,
             attachments,
+            settings,
             replies,
+            automatic_replies,
             leftovers,
             clean,
             no_sign_in,
@@ -267,7 +296,7 @@ fn main() -> anyhow::Result<()> {
             profile_dir: session.profile_dir()?,
             sign_in_timeout: session.sign_in_timeout(),
             sign_in: !no_sign_in,
-            replies,
+            threaded_replies: replies,
             leftovers,
             clean,
             writes: rustlook_core::owa_source::Writes {
@@ -276,6 +305,8 @@ fn main() -> anyhow::Result<()> {
                 drafts,
                 send: send_to_self,
                 attachments,
+                settings,
+                replies: automatic_replies,
             },
         })),
         Command::RenderPage {

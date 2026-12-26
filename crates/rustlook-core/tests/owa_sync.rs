@@ -740,8 +740,54 @@ fn the_app_only_writes_what_was_proven_on_a_real_mailbox() {
     // Whatever the settings ask for, nothing goes beyond what is proven.
     assert_eq!(proven(Writes::ALL), PROVEN);
     assert_eq!(proven(Writes::NONE), Writes::NONE);
-    // Every kind was tried on a real mailbox with its owner (see PLAN.md).
-    assert_eq!(PROVEN, Writes::ALL);
+    // Every kind was tried on a real mailbox with its owner (see PLAN.md), except changing
+    // the automatic replies.
+    assert_eq!(
+        PROVEN,
+        Writes {
+            replies: false,
+            ..Writes::ALL
+        }
+    );
+}
+
+#[tokio::test]
+async fn settings_are_read_freely_and_changed_only_when_allowed() {
+    use rustlook_core::source::{Area, Key, Settings, Value};
+    let bridge = Arc::new(MockBridge::new(|request| {
+        Ok(Response::ok(match request.headers["Action"].as_str() {
+            "GetMailboxMessageConfiguration" => fixture("settings-mail.json"),
+            "GetMailboxAutoReplyConfiguration" => fixture("settings-replies.json"),
+            "SetMailboxMessageConfiguration" => json!({"WasSuccessful": true}),
+            action => panic!("{action}"),
+        }))
+    }));
+    let source = OwaSource::new(bridge.clone());
+    let settings = source.settings(Area::Mail).await.unwrap();
+    assert_eq!(settings[&Key::UndoSend], Value::Number(10));
+
+    let changes = Settings::from([(Key::UndoSend, Value::Number(0))]);
+    let error = source
+        .change_settings(Area::Mail, &changes)
+        .await
+        .unwrap_err();
+    assert!(matches!(error, SourceError::Refused(_)), "{error}");
+    assert_eq!(bridge.requests().len(), 1, "nothing was sent");
+
+    // The right to change settings does not cover the automatic replies.
+    let source = source.allowing(Writes {
+        settings: true,
+        ..Writes::NONE
+    });
+    source.change_settings(Area::Mail, &changes).await.unwrap();
+    let reply = Settings::from([(Key::ReplyState, Value::Choice("on"))]);
+    assert!(source.change_settings(Area::Replies, &reply).await.is_err());
+    let writes = bridge
+        .requests()
+        .iter()
+        .filter(|request| !request.idempotent)
+        .count();
+    assert_eq!(writes, 1);
 }
 
 #[tokio::test]

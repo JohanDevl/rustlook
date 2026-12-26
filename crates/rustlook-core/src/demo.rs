@@ -12,8 +12,8 @@ use rustlook_store::{FolderKind, Importance, NewAttachment, NewFolder, NewMessag
 
 use crate::compose::{CarriedFile, ComposeKind, OutgoingMessage};
 use crate::source::{
-    BodyContent, FetchedBody, FoundMessage, MailSource, Mailbox, MessagePage, SavedDraft, Session,
-    SourceError, SourceResult,
+    Area, BodyContent, FetchedBody, FoundMessage, Key, Kind, MailSource, Mailbox, MessagePage,
+    SavedDraft, Session, Settings, SourceError, SourceResult, Value,
 };
 
 /// What the ids of the files added to a draft start with, unlike those of a forwarded message.
@@ -53,6 +53,8 @@ struct State {
     drafts_made: u64,
     /// The content of the attachments, by attachment id.
     files: HashMap<String, Vec<u8>>,
+    /// The settings of the mailbox, all areas together.
+    settings: Settings,
 }
 
 impl State {
@@ -102,6 +104,62 @@ impl State {
     }
 }
 
+/// The settings a demo mailbox starts with.
+fn initial_settings() -> Settings {
+    let on = Value::Toggle(true);
+    let off = Value::Toggle(false);
+    let mut settings: Settings = Key::ALL
+        .iter()
+        .map(|key| {
+            let value = match key.kind() {
+                Kind::Toggle => off.clone(),
+                Kind::Choice(words) => Value::Choice(words[0]),
+                Kind::Number { min, .. } => Value::Number(min),
+                Kind::Text => Value::Text(String::new()),
+                Kind::List => Value::List(Vec::new()),
+                Kind::Moment => Value::Moment(crate::engine::now_millis() / HOUR * HOUR),
+            };
+            (*key, value)
+        })
+        .collect();
+    for key in [
+        Key::SenderFirst,
+        Key::MessagePreview,
+        Key::AttachmentPreviews,
+        Key::LinkPreviews,
+        Key::ForgottenAttachments,
+        Key::ActionConfirmations,
+        Key::SuggestedReplies,
+        Key::DateHeaders,
+        Key::SenderPictures,
+        Key::ShowFavorites,
+        Key::WorksMonday,
+        Key::WorksTuesday,
+        Key::WorksWednesday,
+        Key::WorksThursday,
+        Key::WorksFriday,
+        Key::DeleteAnsweredInvitations,
+        Key::Weather,
+    ] {
+        settings.insert(key, on.clone());
+    }
+    settings.extend([
+        (Key::Grouping, Value::Choice("messages")),
+        (Key::SwipeLeft, Value::Choice("delete")),
+        (Key::SwipeRight, Value::Choice("read")),
+        (Key::WorkStarts, Value::Number(8 * 60)),
+        (Key::WorkEnds, Value::Number(17 * 60)),
+        (Key::DefaultReminder, Value::Number(15)),
+        (Key::DefaultDuration, Value::Number(30)),
+        (
+            Key::BlockedSenders,
+            Value::List(vec!["prizes@example.net".into()]),
+        ),
+        (Key::SafeSenders, Value::List(vec!["example.org".into()])),
+    ]);
+    settings
+}
+
 /// An in-memory mailbox.
 #[derive(Default)]
 pub struct DemoSource {
@@ -112,10 +170,13 @@ impl DemoSource {
     /// A mailbox without folders or messages.
     pub fn empty(address: &str, display_name: &str) -> Self {
         let source = DemoSource::default();
-        source.lock().mailbox = Mailbox {
+        let mut state = source.lock();
+        state.mailbox = Mailbox {
             address: address.to_owned(),
             display_name: display_name.to_owned(),
         };
+        state.settings = initial_settings();
+        drop(state);
         source
     }
 
@@ -225,6 +286,16 @@ impl DemoSource {
     /// Every call fails as if the session had expired.
     pub fn set_signed_out(&self, signed_out: bool) {
         self.lock().signed_out = signed_out;
+    }
+
+    /// Changes settings as Outlook on the web would.
+    pub fn set_settings(&self, changes: impl IntoIterator<Item = (Key, Value)>) {
+        self.lock().settings.extend(changes);
+    }
+
+    /// The settings as the "server" has them.
+    pub fn server_settings(&self) -> Settings {
+        self.lock().settings.clone()
     }
 
     /// The next change (not a read) is refused by the "server" with `reason`.
@@ -729,6 +800,42 @@ impl MailSource for DemoSource {
                 .iter()
                 .find(|(name, _)| person(name).address.eq_ignore_ascii_case(address))
                 .map(|(_, photo)| photo.to_vec()))
+        })
+    }
+
+    fn settings(&self, area: Area) -> BoxFuture<'_, SourceResult<Settings>> {
+        Box::pin(async move {
+            let mut state = self.lock();
+            state.enter(format!("settings {}", area.name()))?;
+            Ok(state
+                .settings
+                .iter()
+                .filter(|(key, _)| key.area() == area)
+                .map(|(key, value)| (*key, value.clone()))
+                .collect())
+        })
+    }
+
+    fn change_settings<'a>(
+        &'a self,
+        area: Area,
+        changes: &'a Settings,
+    ) -> BoxFuture<'a, SourceResult<()>> {
+        Box::pin(async move {
+            let mut state = self.lock();
+            let names: Vec<&str> = changes.keys().map(|key| key.name()).collect();
+            state.enter_change(format!(
+                "change_settings {} {}",
+                area.name(),
+                names.join(",")
+            ))?;
+            for (key, value) in changes.iter().filter(|(key, _)| key.area() == area) {
+                if !key.kind().accepts(value) {
+                    return Err(SourceError::Refused(format!("bad value: {}", key.name())));
+                }
+                state.settings.insert(*key, value.clone());
+            }
+            Ok(())
         })
     }
 }

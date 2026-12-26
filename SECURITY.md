@@ -28,9 +28,9 @@ and gets the JSON answer back.
 so that the app starts instantly and search works offline. On Unix the folder is created with
 mode `0700`. The cache is not encrypted by Rustlook: use full-disk encryption.
 
-**No telemetry.** Rustlook only talks to the Microsoft domains that Outlook on the web uses,
-and only through the page you signed in to. There is one exception, which you trigger
-yourself: the remote pictures of a message.
+**No telemetry.** Rustlook reaches your mailbox only through the page you signed in to, on the
+Microsoft domains that Outlook on the web uses. It makes two other kinds of requests itself:
+for the remote pictures of a message, and to GitHub for its own updates.
 
 **Pictures from the web load only from colleagues, by default.** Loading a picture tells its
 server that you opened the mail and gives it your IP address: newsletters use that to track
@@ -44,6 +44,18 @@ pictures sent inside the mail always show: they reveal nothing.
 Rustlook fetches those pictures itself, outside the signed-in page: no cookie, no credential
 and no referrer goes with the request, only `GET` over `http` or `https` is made, and
 addresses of your computer or of your local network are refused.
+
+**Updates come from the releases of this repository, and only when you say so.** When it starts
+and every 6 hours, Rustlook asks `api.github.com` for the latest release. GitHub sees your IP
+address, as for any visit; the request holds no version, no identifier and nothing about your
+mailbox. `[updates] check = false`, or the switch in Settings, stops these requests. `--demo`
+and copies built from source make none.
+
+Nothing is downloaded before you click. The file comes over HTTPS, and is installed only if its
+size and its SHA-256 are the ones GitHub gives for it. The files are not signed: an update is
+worth what a download from the releases page is worth, no more. Someone who controls the
+repository controls both the file and its checksum. The Debian package is installed as root by
+`apt-get`, after the system asked for your password.
 
 **A message is shown in a locked-down web view (macOS, Windows).** To look as its sender
 made it, a message is drawn by the web view of the OS. Before that, everything that runs,

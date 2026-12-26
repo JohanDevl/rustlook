@@ -23,6 +23,10 @@ value comes from a real mailbox.
 | `get-item.json` | `POST /owa/service.svc?action=GetItem` |
 | `create-item.json` | `POST /owa/service.svc?action=CreateItem` |
 | `search.json` | `POST /searchservice/api/v2/query` |
+| `settings-mail.json` | `GetMailboxMessageConfiguration` |
+| `settings-display.json` | `GetUserConfiguration`, for `OWA.UserOptions` |
+| `settings-junk.json` | `GetMailboxJunkEmailConfiguration` |
+| `settings-replies.json` | `GetMailboxAutoReplyConfiguration` |
 
 ## `html/`
 

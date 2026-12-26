@@ -8,13 +8,13 @@ Milestones, decisions and open problems are in [PLAN.md](PLAN.md).
 - **Partial**: works with the limit the note gives.
 - **Missing**: nothing in the app yet.
 
-**Parity: 42 %** (18 done, 12 partial, 27 missing of 57). Partial counts half.
+**Parity: 44 %** (18 done, 14 partial, 25 missing of 57). Partial counts half.
 
 | Area | Parity | Done | Partial | Missing |
 |---|---|---|---|---|
-| [Sign-in and app](#sign-in-and-app) | 36 % | 3 | 2 | 6 |
+| [Sign-in and app](#sign-in-and-app) | 41 % | 3 | 3 | 5 |
 | [Reading](#reading) | 61 % | 4 | 3 | 2 |
-| [Filing](#filing) | 28 % | 2 | 1 | 6 |
+| [Filing](#filing) | 33 % | 2 | 2 | 5 |
 | [Writing](#writing) | 46 % | 4 | 3 | 5 |
 | [Search and navigation](#search-and-navigation) | 100 % | 4 | 0 | 0 |
 | [Notifications](#notifications) | 10 % | 0 | 1 | 4 |
@@ -43,7 +43,7 @@ Milestones, decisions and open problems are in [PLAN.md](PLAN.md).
 | Tray icon, close to tray | Missing | |
 | Single instance, second start brings the window to front | Missing | A second start says that the profile is in use |
 | Start at login | Missing | |
-| Automatic updates | Missing | |
+| Updates from the app, stable or nightly | Partial | After a click. Not tried yet from one published version to the next |
 | Several accounts | Missing | rusty-teams runs one instance per account (`--account`) |
 | Shared mailboxes | Missing | |
 
@@ -73,7 +73,7 @@ Milestones, decisions and open problems are in [PLAN.md](PLAN.md).
 | Snooze, pin | Missing | |
 | Report junk or phishing | Missing | Moving to the junk folder is possible |
 | Create, rename, delete folders | Missing | |
-| Rules, automatic replies | Missing | |
+| Rules, automatic replies | Partial | Automatic replies are shown, and rules have a link: both are changed in Outlook on the web |
 
 ## Writing
 
@@ -125,7 +125,7 @@ Milestones, decisions and open problems are in [PLAN.md](PLAN.md).
 | Feature | State | Note |
 |---|---|---|
 | Light and dark themes, follow the system | Done | |
-| Settings window | Partial | Pictures, theme, conversations. The rest is in `config.toml` |
+| Settings window | Partial | Those of Rustlook and those of Outlook on the web. Many of the latter only act in Outlook on the web |
 | Languages | Partial | English and French |
 
 ## Agents

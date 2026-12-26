@@ -5,6 +5,7 @@
 
 use rustlook_bridge::BridgeError;
 use rustlook_bridge::engine::BoxFuture;
+pub use rustlook_bridge::settings::{Area, Key, Kind, Settings, Value};
 use rustlook_store::{NewAttachment, NewFolder, NewMessage, Recipient};
 
 use crate::compose::{CarriedFile, OutgoingMessage};
@@ -106,6 +107,20 @@ pub enum WriteKind {
     Send,
     /// Adding files to a draft, before it is sent.
     Attachments,
+    /// Changing the settings of the mailbox, except its automatic replies.
+    Settings,
+    /// Changing the automatic replies: mail leaves with them, so they are a kind of their own.
+    Replies,
+}
+
+impl WriteKind {
+    /// What changing the settings of `area` is.
+    pub fn of_settings(area: Area) -> Self {
+        match area {
+            Area::Replies => WriteKind::Replies,
+            _ => WriteKind::Settings,
+        }
+    }
 }
 
 /// Which changes of the mailbox are allowed. On a real mailbox each kind is opened on its
@@ -117,6 +132,8 @@ pub struct Writes {
     pub drafts: bool,
     pub send: bool,
     pub attachments: bool,
+    pub settings: bool,
+    pub replies: bool,
 }
 
 impl Writes {
@@ -126,6 +143,8 @@ impl Writes {
         drafts: false,
         send: false,
         attachments: false,
+        settings: false,
+        replies: false,
     };
     pub const ALL: Writes = Writes {
         marks: true,
@@ -133,6 +152,8 @@ impl Writes {
         drafts: true,
         send: true,
         attachments: true,
+        settings: true,
+        replies: true,
     };
 
     pub fn allows(self, kind: WriteKind) -> bool {
@@ -142,6 +163,21 @@ impl Writes {
             WriteKind::Drafts => self.drafts,
             WriteKind::Send => self.send,
             WriteKind::Attachments => self.attachments,
+            WriteKind::Settings => self.settings,
+            WriteKind::Replies => self.replies,
+        }
+    }
+
+    /// What both allow.
+    pub fn and(self, other: Writes) -> Writes {
+        Writes {
+            marks: self.marks && other.marks,
+            moves: self.moves && other.moves,
+            drafts: self.drafts && other.drafts,
+            send: self.send && other.send,
+            attachments: self.attachments && other.attachments,
+            settings: self.settings && other.settings,
+            replies: self.replies && other.replies,
         }
     }
 
@@ -153,6 +189,8 @@ impl Writes {
             WriteKind::Drafts => self.drafts = true,
             WriteKind::Send => self.send = true,
             WriteKind::Attachments => self.attachments = true,
+            WriteKind::Settings => self.settings = true,
+            WriteKind::Replies => self.replies = true,
         }
         self
     }
@@ -296,6 +334,27 @@ pub trait MailSource: Send + Sync {
     fn photo<'a>(&'a self, address: &'a str) -> BoxFuture<'a, SourceResult<Option<Vec<u8>>>> {
         let _ = address;
         Box::pin(async { Ok(None) })
+    }
+
+    /// The settings of the mailbox kept in `area`. One the server does not have is not
+    /// there.
+    fn settings(&self, area: Area) -> BoxFuture<'_, SourceResult<Settings>> {
+        let _ = area;
+        Box::pin(async { Ok(Settings::new()) })
+    }
+
+    /// Changes some settings of `area`, and leaves the others as they are.
+    fn change_settings<'a>(
+        &'a self,
+        area: Area,
+        changes: &'a Settings,
+    ) -> BoxFuture<'a, SourceResult<()>> {
+        let _ = (area, changes);
+        Box::pin(async {
+            Err(SourceError::Refused(
+                "this mailbox has no settings to change".into(),
+            ))
+        })
     }
 }
 

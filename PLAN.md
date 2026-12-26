@@ -13,11 +13,11 @@ des fonctionnalités, comparé à Outlook, est dans [ROADMAP.md](ROADMAP.md).
 | **M2** | Sync des dossiers et des messages vers SQLite | **Fait** (macOS vérifié ici, Windows et Linux par l'utilisateur) : sync initiale et incrémentale testées sur fixtures, et essai réel en lecture seule (22 dossiers, 584 messages en cache) |
 | **M3** | UI de lecture GPUI, au clavier | **Fait** (macOS vérifié ici, Windows et Linux par l'utilisateur) : dossiers, lecture, lu/non lu, suivi, archiver, supprimer, déplacer, au clavier ; chaque requête prouvée sur la vraie boîte. L'affichage du vrai courrier reste à valider par l'utilisateur |
 | **M4** | Recherche locale (FTS5) et serveur | **Fait** (macOS vérifié ici, Windows et Linux par l'utilisateur) : recherche locale avec opérateurs et surlignage, complément serveur fusionné sans doublon, vérifié sur la vraie boîte |
-| **M5** | Rédaction : nouveau message, réponses, transfert, brouillons, pièces jointes | **Fait** (macOS vérifié ici, Windows et Linux par l'utilisateur) : pièces jointes par `CreateAttachment` (une par fichier, à l'envoi, sans doublon après un échec), prouvées sur la vraie boîte le 2026-12-17 (`write-check --drafts --attachments --send-to-self --moves` : ajout, pas de doublon, envoi à soi-même reçu avec son fichier). Réponses et transferts créés à partir de l'original côté serveur (décision 35), prouvés sur la vraie boîte le 2026-12-18. Brouillon et envoi prouvés sur la vraie boîte (envoi à soi-même) |
+| **M5** | Rédaction : nouveau message, réponses, transfert, brouillons, pièces jointes | **Fait** (macOS vérifié ici, Windows et Linux par l'utilisateur) : pièces jointes par `CreateAttachment` (une par fichier, à l'envoi, sans doublon après un échec), prouvées sur la vraie boîte le 2026-12-17 (`write-check --drafts --attachments --send-to-self --moves` : ajout, pas de doublon, envoi à soi-même reçu avec son fichier). Réponses et transferts créés à partir de l'original côté serveur (décision 37), prouvés sur la vraie boîte le 2026-12-18. Brouillon et envoi prouvés sur la vraie boîte (envoi à soi-même) |
 | M6 | Temps réel et notifications (bonus) | À faire. Les réglages `[notifications]` sont lus, sans effet |
 | M7 | Calendrier en lecture seule (bonus) | À faire |
 | M8 | Serveur MCP (bonus) | À faire : `rustlook-mcp` ne fait que lister les outils prévus, `[mcp]` est lu sans effet |
-| M9 | Packaging et finitions (bonus) | **En cours** : releases automatiques à chaque push sur `main` qui porte une nouvelle version de `Cargo.toml` : tag `v<version>` créé puis release publiée (`.github/workflows/release.yml`) : `.dmg`/`.zip` de `Rustlook.app` (macOS arm64), `.exe` (Windows x64), AppImage, `.deb`, `.tar.gz` (Linux x64, Ubuntu 22.04), `rustlook-dev` pour chaque OS, sommes SHA-256, notes générées. **v0.1.0 et v0.2.0 publiées le 2026-12-17** (9 fichiers chacune). Paquet macOS lancé en local (signature ad hoc, icône, bundle) ; fichiers Windows et Linux contrôlés dans leur forme et leur contenu, pas encore lancés sur ces OS. Reste : signature Apple et Microsoft, `.msi`, captures d'écran |
+| M9 | Packaging et finitions (bonus) | **En cours** : releases automatiques à chaque push sur `main` qui porte une nouvelle version de `Cargo.toml` : tag `v<version>` créé puis release publiée (`.github/workflows/release.yml`) : `.dmg`/`.zip` de `Rustlook.app` (macOS arm64), `.exe` (Windows x64), AppImage, `.deb`, `.tar.gz` (Linux x64, Ubuntu 22.04), `rustlook-dev` pour chaque OS, sommes SHA-256, notes générées. Chaque push sur `develop` publie les mêmes fichiers en pré-release `nightly-<date>-<heure>` (UTC). **v0.1.0 et v0.2.0 publiées le 2026-12-17** (9 fichiers chacune). Paquet macOS lancé en local (signature ad hoc, icône, bundle) ; fichiers Windows et Linux contrôlés dans leur forme et leur contenu, pas encore lancés sur ces OS. Mises à jour depuis l'application, canaux stable et nightly. Reste : signature Apple et Microsoft, `.msi`, captures d'écran |
 
 **Essais sur la vraie boîte (macOS, 2026-12-16).** Lecture : `read-check` passe (propriétaire,
 22 dossiers, liste, corps, image intégrée, recherche serveur, annuaire, sync). Écritures :
@@ -144,7 +144,7 @@ teste et vérifie les moteurs sur les trois OS à chaque commit.
   - `write-check` : essaie les écritures sur un brouillon que l'outil crée lui-même,
     adressé au propriétaire de la boîte, et relit la boîte après chaque étape ; chaque
     famille demande son option (`--drafts`, `--marks`, `--moves`, `--send-to-self`,
-    `--attachments`, `--replies`), qui vaut accord de l'utilisateur. Lancé les 2026-12-16,
+    `--attachments`, `--replies`, `--settings`, `--automatic-replies`), qui vaut accord de l'utilisateur. Lancé les 2026-12-16,
     2026-12-17 et 2026-12-18 (`--replies`) ;
   - `read-check` : lit la vraie boîte comme le fait l'application (propriétaire, dossiers,
     liste de la boîte de réception, corps, sync dans un cache jetable) et dit ce qui a
@@ -307,8 +307,26 @@ travail locales, non versionnées.
     seuls les collègues chargent les leurs sans demander), `"ask"` ou `"always"` (comme
     Outlook) ; jamais dans le courrier indésirable ; les images jointes au mail
     s'affichent toujours.
-
-35. **Réponses et transferts créés à partir de l'original** : `CreateItem` avec
+35. **Mises à jour depuis l'application** : canal `stable` (les releases, par défaut) ou
+    `nightly` (les pré-releases), recherche au démarrage puis toutes les 6 h, installation et
+    redémarrage au clic. Jamais de retour à une version plus ancienne, à cause du schéma du
+    cache.
+36. **Les réglages d'Outlook dans Rustlook** (complète la décision 34). La même fenêtre a
+    ceux de Rustlook, enregistrés dans `config.toml` à chaque changement, et ceux de la boîte,
+    page par page comme dans Outlook sur le web, lus et enregistrés sur le serveur
+    (`owa::settings`). Rien ne part avant « Enregistrer » ; après l'écriture tout est relu, et
+    ce que le serveur n'a pas gardé est dit. Les réponses automatiques demandent une
+    confirmation.
+    - Rustlook suit la densité et les lignes de la liste, le moment où un message est marqué
+      comme lu, ce qui s'ouvre après un déplacement, le champ Cci. Les autres disent qu'ils
+      n'agissent que dans Outlook sur le web.
+    - Ce qui a son propre éditeur (règles, signatures, catégories…) a un lien vers Outlook.
+    - Deux familles d'écritures de plus (décision 17) : `settings`, dans `PROVEN` depuis
+      l'essai `write-check --settings` du 2026-12-26, et `replies`, **pas encore** : sur
+      Outlook Web les réponses automatiques sont en lecture seule.
+    - `GetOwaUserConfiguration` donnerait presque tout d'un coup, mais sa réponse porte des
+      jetons de téléchargement : jamais demandé.
+37. **Réponses et transferts créés à partir de l'original** : `CreateItem` avec
     `ReplyToItem`, `ReplyAllToItem` ou `ForwardItem`, en `SaveOnly` ; le brouillon est ensuite
     modifié et envoyé comme les autres. Rustlook écrit tout le message (destinataires, listes
     vides comprises, et citation) : le serveur n'ajoute personne. La version de l'original est
@@ -329,6 +347,10 @@ travail locales, non versionnées.
   le réglage qui l'évite.
 - **Fichiers d'un transfert** : ils suivent le message, mais Rustlook ne sait pas en retirer
   un (`DeleteAttachment` reste à écrire et à prouver).
+- **Écriture des réponses automatiques à essayer** avec `rustlook-dev write-check
+  --automatic-replies` et l'accord du propriétaire de la boîte. L'essai refuse de démarrer tant
+  qu'elles sont activées.
+  Ensuite seulement, `replies` passe à `true` dans `PROVEN`.
 - **Marques et déplacements prouvés sur un brouillon de l'outil**, et la suppression sur
   des messages reçus et envoyés : les mêmes requêtes servent aux autres messages, mais
   l'usage réel dans l'application reste à observer.
@@ -345,6 +367,10 @@ travail locales, non versionnées.
   vrai moteur de chaque OS sur une page locale (`engine-check`) ; ce qui demande une vraie
   session se vérifie à la main sur Windows et Linux, comme le 2026-12-17, à chaque nouvelle
   écriture.
+- **Mise à jour jamais jouée de bout en bout.** Il faut deux versions publiées qui la
+  contiennent. Le remplacement est testé sur des fichiers temporaires (avec `ditto` et
+  `codesign` sur macOS). Restent à essayer à la main sur chaque OS : une vraie mise à jour, le
+  redémarrage, et le `.deb` par `pkexec`, qui n'a été lancé nulle part.
 - **Toolchains anciennes sur macOS récent.** Sur la machine de développement, Rust 1.96 et
   antérieur ne chargent plus les proc-macros (éditeur de liens du système trop récent).
   D'où la toolchain épinglée.

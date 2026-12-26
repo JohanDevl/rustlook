@@ -1459,6 +1459,35 @@ async fn each_kind_of_change_is_allowed_on_its_own() {
 }
 
 #[tokio::test]
+async fn changed_settings_are_read_back_and_replies_need_their_own_permission() {
+    use rustlook_core::source::{Area, Key, Settings, Value};
+    let world = World::synced().await;
+    let engine = MailEngine::new(
+        world.store.clone(),
+        world.source.clone(),
+        options(50, 50, 20),
+    )
+    .allowing(Writes {
+        settings: true,
+        ..Writes::NONE
+    });
+    let changes = Settings::from([(Key::UndoSend, Value::Number(10))]);
+    let now = engine.change_settings(Area::Mail, &changes).await.unwrap();
+    assert_eq!(now[&Key::UndoSend], Value::Number(10));
+    assert!(now.keys().all(|key| key.area() == Area::Mail));
+
+    let reply = Settings::from([(Key::ReplyState, Value::Choice("on"))]);
+    assert!(matches!(
+        engine.change_settings(Area::Replies, &reply).await,
+        Err(EngineError::ReadOnly)
+    ));
+    assert_eq!(
+        world.source.server_settings()[&Key::ReplyState],
+        Value::Choice("off")
+    );
+}
+
+#[tokio::test]
 async fn a_draft_just_sent_does_not_come_back_while_the_server_still_lists_it() {
     let world = World::synced().await;
     let mut draft = new_draft("ada.lovelace@example.com", "Hello", "Hi Ada");

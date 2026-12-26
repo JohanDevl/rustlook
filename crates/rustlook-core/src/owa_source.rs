@@ -1,8 +1,8 @@
 //! The mailbox behind Outlook Web, through the bridge.
 //!
-//! This is where the answers of `rustlook_bridge::owa` become what the cache stores. The calls
-//! that change the mailbox are refused here unless they were allowed, and the app only allows
-//! those that have been checked on a real mailbox with its owner watching ([`PROVEN`]).
+//! This is where the answers of `rustlook_bridge::owa` become what the cache stores. The
+//! calls that change the mailbox are refused here unless they are allowed, and the app only
+//! allows those that were checked on a real mailbox with its owner watching ([`PROVEN`]).
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -18,8 +18,8 @@ use rustlook_store::{FolderKind, Importance, NewAttachment, NewFolder, NewMessag
 
 use crate::compose::{CarriedFile, ComposeKind, OutgoingMessage};
 use crate::source::{
-    BodyContent, FetchedBody, FoundMessage, MailSource, Mailbox, MessagePage, Recipients,
-    SavedDraft, Session, SourceError, SourceResult,
+    Area, BodyContent, FetchedBody, FoundMessage, MailSource, Mailbox, MessagePage, Recipients,
+    SavedDraft, Session, Settings, SourceError, SourceResult, WriteKind,
 };
 
 /// How long the user gets to sign in once the browser window is shown.
@@ -181,7 +181,21 @@ pub use crate::source::Writes;
 /// --moves`, run with the owner's consent: files (`CreateAttachment`) are added to a draft,
 /// adding them again adds nothing, they stay through a move, and the message sent to oneself
 /// arrives with its file.
-pub const PROVEN: Writes = Writes::ALL;
+///
+/// 2026-12-26, macOS, `rustlook-dev write-check --settings`, run with the owner's consent:
+/// one setting of each area (messages, display, view, calendar, junk mail) is changed, read
+/// back, and put back, and the others stay as they were.
+///
+/// The automatic replies have only been read there so far.
+pub const PROVEN: Writes = Writes {
+    marks: true,
+    moves: true,
+    drafts: true,
+    send: true,
+    attachments: true,
+    settings: true,
+    replies: false,
+};
 
 /// Whether replies and forwards made from their original (`ReplyToItem`, `ReplyAllToItem`,
 /// `ForwardItem`) have run on a real mailbox, with its owner watching, and did what they
@@ -196,13 +210,7 @@ pub const THREADED_REPLIES_PROVEN: bool = true;
 
 /// `wanted`, limited to what is [`PROVEN`].
 pub fn proven(wanted: Writes) -> Writes {
-    Writes {
-        marks: wanted.marks && PROVEN.marks,
-        moves: wanted.moves && PROVEN.moves,
-        drafts: wanted.drafts && PROVEN.drafts,
-        send: wanted.send && PROVEN.send,
-        attachments: wanted.attachments && PROVEN.attachments,
-    }
+    wanted.and(PROVEN)
 }
 
 /// A mailbox of Outlook Web, read through a [`Bridge`]. It only reads unless it is allowed
@@ -626,6 +634,23 @@ impl MailSource for OwaSource {
 
     fn photo<'a>(&'a self, address: &'a str) -> BoxFuture<'a, SourceResult<Option<Vec<u8>>>> {
         Box::pin(async move { Ok(owa::photos::photo(&*self.bridge, address).await?) })
+    }
+
+    fn settings(&self, area: Area) -> BoxFuture<'_, SourceResult<Settings>> {
+        Box::pin(async move { Ok(owa::settings::settings(&*self.bridge, area).await?) })
+    }
+
+    fn change_settings<'a>(
+        &'a self,
+        area: Area,
+        changes: &'a Settings,
+    ) -> BoxFuture<'a, SourceResult<()>> {
+        Box::pin(async move {
+            if !self.writes.allows(WriteKind::of_settings(area)) {
+                return not_enabled();
+            }
+            Ok(owa::settings::change(&*self.bridge, area, changes).await?)
+        })
     }
 }
 

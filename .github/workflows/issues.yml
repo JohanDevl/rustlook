@@ -1,0 +1,27 @@
+name: Issues
+
+# An issue whose fix reaches develop waits in review for its release: the release workflow
+# closes it.
+on:
+  push:
+    branches: [develop]
+
+permissions:
+  contents: read
+  issues: write
+
+jobs:
+  in-review:
+    name: Fixed issues in review
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Move the issues
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BEFORE: ${{ github.event.before }}
+        run: scripts/fixed-issues.sh in-review "$BEFORE" "$GITHUB_SHA"
