@@ -19,8 +19,14 @@ name: Release
 # start with v on purpose: the ruleset does not cover it, so an old nightly can be deleted,
 # and the notes of a release never take it for the previous version.
 #
+# Each build carries its tag and the date of its commit (RUSTLOOK_BUILD, RUSTLOOK_BUILD_TIME),
+# which rustlook-core compiles in: that is how Rustlook finds newer builds. Only the steps that
+# build have them: rust-cache puts every RUST* variable of a job in its key. Rustlook downloads the
+# files by their names: changing one here means changing `Package::file_name` in
+# crates/rustlook-core/src/update.rs too.
+#
 # Started by hand (workflow_dispatch), it builds the same files as workflow artifacts and
-# publishes nothing.
+# publishes nothing. Such a build has no tag, so it does not look for updates.
 on:
   push:
     branches: [main, develop]
@@ -48,6 +54,7 @@ jobs:
       version: ${{ steps.version.outputs.version }}
       name: ${{ steps.version.outputs.name }}
       tag: ${{ steps.version.outputs.tag }}
+      commit_time: ${{ steps.version.outputs.commit_time }}
       nightly: ${{ steps.version.outputs.nightly }}
       build: ${{ steps.version.outputs.build }}
       release: ${{ steps.version.outputs.release }}
@@ -68,6 +75,7 @@ jobs:
             echo "::error::the version \"$cargo_version\" of Cargo.toml is not MAJOR.MINOR.PATCH[-PRE]" >&2
             exit 1
           fi
+          commit_time="$(git log -1 --format=%cI)"
           released=false
           if [ "$EVENT" = push ]; then
             # ls-remote exits with 2 when the tag is missing; any other failure stops here.
@@ -123,6 +131,7 @@ jobs:
             echo "version=$version"
             echo "name=$name"
             echo "tag=$tag"
+            echo "commit_time=$commit_time"
             echo "nightly=$nightly"
             echo "build=$build"
             echo "release=$release"
@@ -153,6 +162,8 @@ jobs:
           key: release-ubuntu-22.04
       - name: Build and package
         env:
+          RUSTLOOK_BUILD: ${{ needs.version.outputs.tag }}
+          RUSTLOOK_BUILD_TIME: ${{ needs.version.outputs.commit_time }}
           VERSION: ${{ needs.version.outputs.version }}
           NAME: ${{ needs.version.outputs.name }}
         run: scripts/package/linux.sh "$VERSION" "$NAME"
@@ -182,6 +193,9 @@ jobs:
           key: release
       # rustlook.exe carries the logo as its icon (crates/rustlook-ui/build.rs).
       - name: Build
+        env:
+          RUSTLOOK_BUILD: ${{ needs.version.outputs.tag }}
+          RUSTLOOK_BUILD_TIME: ${{ needs.version.outputs.commit_time }}
         run: cargo build --release --locked -p rustlook-ui -p rustlook-dev
       - name: Package
         env:
@@ -214,6 +228,8 @@ jobs:
           key: release
       - name: Build and package
         env:
+          RUSTLOOK_BUILD: ${{ needs.version.outputs.tag }}
+          RUSTLOOK_BUILD_TIME: ${{ needs.version.outputs.commit_time }}
           VERSION: ${{ needs.version.outputs.version }}
           NAME: ${{ needs.version.outputs.name }}
         run: scripts/package/macos.sh "$VERSION" "$NAME"

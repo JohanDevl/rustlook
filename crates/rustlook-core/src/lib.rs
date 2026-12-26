@@ -17,6 +17,7 @@ pub mod logging;
 pub mod owa_source;
 pub mod paths;
 pub mod source;
+pub mod update;
 
 pub use rustlook_bridge as bridge;
 pub use rustlook_store as store;

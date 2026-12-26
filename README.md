@@ -62,6 +62,36 @@ A nightly uses the same settings and mail cache as the release. If it moved the 
 schema, the release refuses to open it afterwards: start the nightly with `RUSTLOOK_HOME` set to a
 folder of its own to keep the two apart.
 
+## Updates
+
+Rustlook looks for a newer version when it starts, then every 6 hours, and tells you in the
+window. Nothing is downloaded or installed before you click **Update**; a second click restarts
+Rustlook on the new version. The command palette has the same command, *Look for an update, or
+install the one found*.
+
+| Installed as | What the click does |
+|---|---|
+| `Rustlook.app` (macOS) | Replaces the app where it is |
+| `.exe` (Windows), AppImage (Linux) | Replaces the file where it is. It keeps its name, even one with an older version in it, so that shortcuts still work |
+| `.deb` (Linux) | Installs the new package with `apt-get`; the system asks for your password (`pkexec`) |
+| Anything else, or a folder you cannot write to | Opens the page of the release |
+
+On macOS, move Rustlook to Applications first: it cannot replace itself inside the disk image.
+
+Settings (`Cmd+,` or `Ctrl+,`) offers two channels, also in `config.toml`:
+
+```toml
+[updates]
+channel = "stable"   # the releases; "nightly" for the pre-releases
+check = true         # false: only look when asked
+```
+
+Rustlook never goes back to an older version, because a newer one may have changed the mail
+cache. Going from nightly to stable therefore waits for the next release.
+
+Versions up to 0.2.0 do not have this: download the next one by hand, once. A copy built from
+source does not update itself.
+
 ## Requirements
 
 | OS | Web engine |
