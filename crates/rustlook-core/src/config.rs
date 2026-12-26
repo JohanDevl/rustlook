@@ -223,6 +223,34 @@ pub struct Mcp {
     pub enabled: bool,
 }
 
+/// Which builds are offered as updates.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum UpdateChannel {
+    /// The releases.
+    #[default]
+    Stable,
+    /// The pre-releases, built from each change of the development branch.
+    Nightly,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Updates {
+    pub channel: UpdateChannel,
+    /// Whether Rustlook looks for a newer build by itself. It never installs one by itself.
+    pub check: bool,
+}
+
+impl Default for Updates {
+    fn default() -> Self {
+        Updates {
+            channel: UpdateChannel::default(),
+            check: true,
+        }
+    }
+}
+
 /// Everything in `config.toml`.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -233,6 +261,7 @@ pub struct Config {
     pub sync: Sync,
     pub notifications: Notifications,
     pub images: Images,
+    pub updates: Updates,
     pub mcp: Mcp,
     /// Keyboard shortcuts that differ from the defaults: action name to keystroke, e.g.
     /// `archive = "e"`. The UI knows the actions and their defaults.
@@ -458,6 +487,23 @@ mod tests {
         assert_eq!(all.unwrap().mailbox.permissions(), Writes::ALL);
         // A word that is not a kind of write is an error, not a silent permission.
         assert!(Config::parse("[mailbox]\nwrites = [\"everything\"]").is_err());
+    }
+
+    #[test]
+    fn updates_come_from_the_releases_unless_asked_otherwise() {
+        let default = Config::default().updates;
+        assert_eq!(default.channel, UpdateChannel::Stable);
+        assert!(default.check);
+        let nightly = Config::parse("[updates]\nchannel = \"nightly\"").unwrap();
+        assert_eq!(nightly.updates.channel, UpdateChannel::Nightly);
+        assert!(nightly.updates.check, "an unset key keeps its default");
+        assert!(
+            !Config::parse("[updates]\ncheck = false")
+                .unwrap()
+                .updates
+                .check
+        );
+        assert!(Config::parse("[updates]\nchannel = \"beta\"").is_err());
     }
 
     #[test]

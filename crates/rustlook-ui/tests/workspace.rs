@@ -14,15 +14,17 @@ use gpui_kit::test::TestWindowExt;
 use gpui_kit::{AppContext as _, Entity, TestAppContext, Window, WindowHandle, px, size};
 use rustlook_core::compose::Draft;
 use rustlook_core::config::Config;
-use rustlook_core::config::RemotePictures;
+use rustlook_core::config::{RemotePictures, UpdateChannel};
 use rustlook_core::demo::DemoSource;
 use rustlook_core::engine::{MailEngine, SyncOptions};
 use rustlook_core::source::{BodyContent, Writes};
 use rustlook_core::store::{FolderKind, NewMessage, Store};
+use rustlook_core::update::{Asset, Build, Package, Release};
 use rustlook_ui::compose::{ComposeView, Status};
 use rustlook_ui::i18n::{self, Lang};
 use rustlook_ui::keymap;
-use rustlook_ui::state::{Activity, AppState, Body, ServerSearch};
+use rustlook_ui::state::{Activity, AppState, Body, EngineRuntime, ServerSearch};
+use rustlook_ui::updates::{Source, Status as UpdateStatus, Updates};
 use rustlook_ui::workspace::Workspace;
 
 /// 2027-01-15T12:00:00Z
@@ -43,6 +45,8 @@ struct Mailbox {
     config_path: Option<std::path::PathBuf>,
     /// How many short messages the inbox has on top of the demo ones, to need scrolling.
     filler: usize,
+    /// How Rustlook is installed and where its updates come from, when it has any.
+    updates: Option<(Package, Arc<Published>)>,
 }
 
 struct App {
@@ -84,8 +88,21 @@ impl App {
         source.set_signed_out(mailbox.signed_out);
         let with_session = mailbox.with_session || mailbox.signed_out;
         let session = source.clone();
+        let updates = mailbox.updates.map(|(package, source)| {
+            let build = Build::new("v0.2.0", "2026-12-17T14:30:55Z").unwrap();
+            let settings = config.updates.clone();
+            cx.new(|cx| {
+                let runtime = EngineRuntime::Gpui;
+                let mut updates = Updates::new(build, package, source, runtime, &settings);
+                updates.start(cx);
+                updates
+            })
+        });
         let state = cx.new(|cx| {
             let mut state = AppState::new(engine, config, true);
+            if let Some(updates) = updates {
+                state = state.with_updates(updates);
+            }
             if with_session {
                 state = state.with_session(session);
             }
@@ -1683,4 +1700,246 @@ fn with_drafts_but_not_sending_a_message_is_written_and_stays(cx: &mut TestAppCo
     app.press(cx, &["escape"]);
     assert_eq!(app.written("drafts").len(), 1, "the draft is kept");
     assert!(app.written("sent").is_empty());
+}
+
+/// Releases that are not on GitHub.
+#[derive(Default)]
+struct Published {
+    releases: Vec<Release>,
+    /// What every file holds. Its checksum is the one of "new".
+    content: &'static str,
+    offline: std::sync::atomic::AtomicBool,
+    asked: std::sync::Mutex<Vec<String>>,
+}
+
+impl Source for Published {
+    fn releases(&self, channel: UpdateChannel) -> anyhow::Result<Vec<Release>> {
+        self.asked.lock().unwrap().push(format!("{channel:?}"));
+        if self.offline.load(std::sync::atomic::Ordering::Relaxed) {
+            anyhow::bail!("no network");
+        }
+        Ok(self.releases.clone())
+    }
+
+    fn download(
+        &self,
+        asset: &Asset,
+        path: &std::path::Path,
+        progress: &mut dyn FnMut(u64),
+    ) -> anyhow::Result<()> {
+        self.asked.lock().unwrap().push(asset.name.clone());
+        std::fs::write(path, self.content)?;
+        progress(self.content.len() as u64);
+        Ok(())
+    }
+}
+
+/// The running v0.2.0, a release and a nightly after it, and Rustlook installed as a single
+/// file in `folder`.
+fn published(folder: &std::path::Path, content: &'static str) -> (Package, Arc<Published>) {
+    let release = |tag: &str, prerelease, created_at: &str| {
+        let name = tag.trim_start_matches('v');
+        Release {
+            tag: tag.into(),
+            draft: false,
+            prerelease,
+            created_at: created_at.parse().unwrap(),
+            page: format!("https://example.com/{tag}"),
+            assets: vec![Asset {
+                name: format!("rustlook-{name}-windows-x64.exe"),
+                url: "https://example.com/file".into(),
+                size: 3,
+                // printf new | sha256sum
+                digest: Some(
+                    "sha256:11507a0e2f5e69d5dfa40a62a1bd7b6ee57e6bcd85c67c9b8431b36fff21c437"
+                        .into(),
+                ),
+            }],
+        }
+    };
+    let program = folder.join("rustlook.exe");
+    std::fs::write(&program, "old").unwrap();
+    let source = Published {
+        releases: vec![
+            release("nightly-20270102-0900", true, "2027-01-02T09:00:00Z"),
+            release("v0.3.0", false, "2027-01-01T09:00:00Z"),
+            release("v0.2.0", false, "2026-12-17T14:40:50Z"),
+        ],
+        content,
+        ..Published::default()
+    };
+    (Package::WindowsExe(program), Arc::new(source))
+}
+
+impl App {
+    fn start_updating(
+        cx: &mut TestAppContext,
+        config: Config,
+        updates: (Package, Arc<Published>),
+    ) -> App {
+        let mailbox = Mailbox {
+            updates: Some(updates),
+            ..Mailbox::default()
+        };
+        App::start_on(cx, config, mailbox)
+    }
+
+    /// Runs the command of the updates, as the palette and the buttons do.
+    fn update(&self, cx: &mut TestAppContext) {
+        self.in_window(cx, |window, cx| {
+            self.workspace
+                .update(cx, |workspace, cx| workspace.perform("update", window, cx));
+        });
+    }
+
+    fn update_status(&self, cx: &mut TestAppContext) -> UpdateStatus {
+        cx.update(|cx| {
+            let updates = self.state.read(cx).updates().unwrap();
+            updates.read(cx).status().clone()
+        })
+    }
+
+    fn notifications(&self, cx: &mut TestAppContext) -> usize {
+        use gpui_kit::component::WindowExt as _;
+        let mut count = 0;
+        self.in_window(cx, |window, cx| count = window.notifications(cx).len());
+        count
+    }
+}
+
+#[gpui_kit::test]
+fn an_update_is_announced_then_installed_only_when_asked(cx: &mut TestAppContext) {
+    let folder = tempfile::tempdir().unwrap();
+    let updates = published(folder.path(), "new");
+    let source = updates.1.clone();
+    let program = folder.path().join("rustlook.exe");
+    let app = App::start_updating(cx, Config::default(), updates);
+
+    let UpdateStatus::Available(offer) = app.update_status(cx) else {
+        panic!("nothing is offered: {:?}", app.update_status(cx));
+    };
+    assert_eq!(
+        offer.tag, "v0.3.0",
+        "a nightly is not for the stable channel"
+    );
+    assert_eq!(app.notifications(cx), 1);
+    assert_eq!(*source.asked.lock().unwrap(), ["Stable"]);
+    assert_eq!(std::fs::read_to_string(&program).unwrap(), "old");
+
+    app.update(cx);
+    assert_eq!(app.update_status(cx), UpdateStatus::Installed(offer));
+    assert_eq!(std::fs::read_to_string(&program).unwrap(), "new");
+    assert_eq!(app.notifications(cx), 1, "the next step replaces the first");
+
+    // Starting again would lose what is being written.
+    app.press(cx, &["c"]);
+    assert!(app.composing(cx));
+    app.update(cx);
+    assert!(app.composing(cx));
+    assert_eq!(app.notifications(cx), 2);
+}
+
+#[gpui_kit::test]
+fn a_damaged_update_leaves_rustlook_as_it_was(cx: &mut TestAppContext) {
+    let folder = tempfile::tempdir().unwrap();
+    let app = App::start_updating(cx, Config::default(), published(folder.path(), "bad"));
+    app.update(cx);
+    let UpdateStatus::Failed { offer, .. } = app.update_status(cx) else {
+        panic!("{:?}", app.update_status(cx));
+    };
+    let program = folder.path().join("rustlook.exe");
+    assert_eq!(std::fs::read_to_string(program).unwrap(), "old");
+    // The page of the release is what remains.
+    assert_eq!(offer.unwrap().tag, "v0.3.0");
+    app.update(cx);
+    assert_eq!(
+        cx.opened_url().as_deref(),
+        Some("https://example.com/v0.3.0")
+    );
+}
+
+#[gpui_kit::test]
+fn an_install_rustlook_cannot_replace_leads_to_the_page(cx: &mut TestAppContext) {
+    let folder = tempfile::tempdir().unwrap();
+    let (_, source) = published(folder.path(), "new");
+    let app = App::start_updating(cx, Config::default(), (Package::Other, source.clone()));
+    app.update(cx);
+    assert_eq!(
+        cx.opened_url().as_deref(),
+        Some("https://example.com/v0.3.0")
+    );
+    assert_eq!(
+        *source.asked.lock().unwrap(),
+        ["Stable"],
+        "nothing downloaded"
+    );
+}
+
+#[gpui_kit::test]
+fn the_channel_and_the_automatic_check_are_chosen_and_saved(cx: &mut TestAppContext) {
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("config.toml");
+    let updates = published(folder.path(), "new");
+    let source = updates.1.clone();
+    let mut config = Config::default();
+    config.updates.check = false;
+    let mailbox = Mailbox {
+        config_path: Some(path.clone()),
+        updates: Some(updates),
+        ..Mailbox::default()
+    };
+    let app = App::start_on(cx, config, mailbox);
+    cx.executor().advance_clock(Duration::from_secs(13 * 3600));
+    cx.run_until_parked();
+    assert_eq!(app.update_status(cx), UpdateStatus::Unknown);
+    assert!(source.asked.lock().unwrap().is_empty(), "no request");
+
+    app.state.update(cx, |state, cx| {
+        state.set_update_channel(UpdateChannel::Nightly, cx)
+    });
+    cx.run_until_parked();
+    assert!(matches!(
+        app.update_status(cx),
+        UpdateStatus::Available(offer) if offer.tag == "nightly-20270102-0900"
+    ));
+    let saved = || Config::load(&path).unwrap().updates;
+    assert_eq!(saved().channel, UpdateChannel::Nightly);
+    assert!(!saved().check);
+
+    app.state
+        .update(cx, |state, cx| state.set_update_check(true, cx));
+    assert!(saved().check);
+    cx.executor().advance_clock(Duration::from_secs(7 * 3600));
+    cx.run_until_parked();
+    assert_eq!(*source.asked.lock().unwrap(), ["Nightly", "Nightly"]);
+    assert_eq!(app.notifications(cx), 1, "the same build is announced once");
+    // The settings draw what the updates say.
+    app.press(cx, &["secondary-,"]);
+}
+
+#[gpui_kit::test]
+fn a_failed_check_is_only_told_to_who_asked(cx: &mut TestAppContext) {
+    let folder = tempfile::tempdir().unwrap();
+    let updates = published(folder.path(), "new");
+    updates
+        .1
+        .offline
+        .store(true, std::sync::atomic::Ordering::Relaxed);
+    let app = App::start_updating(cx, Config::default(), updates);
+    assert_eq!(app.update_status(cx), UpdateStatus::Unknown);
+    assert_eq!(app.notifications(cx), 0);
+    app.update(cx);
+    assert!(matches!(
+        app.update_status(cx),
+        UpdateStatus::Failed { offer: None, .. }
+    ));
+    assert_eq!(app.notifications(cx), 1);
+}
+
+#[gpui_kit::test]
+fn a_build_that_was_not_published_says_that_it_has_no_updates(cx: &mut TestAppContext) {
+    let app = App::start(cx);
+    app.update(cx);
+    assert_eq!(app.notifications(cx), 1);
+    app.press(cx, &["secondary-,"]);
 }

@@ -14,6 +14,7 @@ use gpui_kit::component::avatar::Avatar;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::label::Label;
 use gpui_kit::component::list::{List, ListDelegate, ListEvent, ListItem, ListState};
+use gpui_kit::component::notification::Notification;
 use gpui_kit::component::resizable::{h_resizable, resizable_panel};
 use gpui_kit::component::status_bar::StatusBar;
 use gpui_kit::component::text::TextView;
@@ -24,10 +25,10 @@ use gpui_kit::component::{
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    App, AppContext as _, Context, Entity, FocusHandle, Focusable, FontWeight, HighlightStyle,
-    InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Render, ScrollHandle,
-    ScrollStrategy, SharedString, StatefulInteractiveElement as _, Styled as _, StyledText,
-    Subscription, Window, canvas, div, point, px,
+    Anchor, App, AppContext as _, Context, Entity, FocusHandle, Focusable, FontWeight,
+    HighlightStyle, InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Render,
+    ScrollHandle, ScrollStrategy, SharedString, StatefulInteractiveElement as _, Styled as _,
+    StyledText, Subscription, Window, canvas, div, point, px,
 };
 use jiff::tz::TimeZone;
 use rustlook_core::attachments::opens_safely;
@@ -44,6 +45,7 @@ use crate::keymap::{self, *};
 use crate::mail_view::{MailView, ScrollBy};
 use crate::palette::{self, Entry, Mode};
 use crate::state::{Activity, AppState, Body, Opened, ServerSearch, StateEvent, face_of};
+use crate::updates::{Announcement, Status};
 
 const ROW_HEIGHT: f32 = 68.;
 
@@ -502,7 +504,7 @@ impl Workspace {
         let list = cx.new(|cx| ListState::new(delegate, window, cx));
         let search_input =
             cx.new(|cx| InputState::new(window, cx).placeholder(t(Text::SearchPlaceholder)));
-        let subscriptions = vec![
+        let mut subscriptions = vec![
             cx.observe(&state, |_, _, cx| cx.notify()),
             cx.subscribe_in(&state, window, Self::on_state_event),
             cx.subscribe_in(&list, window, Self::on_list_event),
@@ -517,6 +519,16 @@ impl Workspace {
                 this.tell_appearance(cx);
             }),
         ];
+        if let Some(updates) = state.read(cx).updates().cloned() {
+            subscriptions.push(cx.observe(&updates, |_, _, cx| cx.notify()));
+            subscriptions.push(cx.subscribe_in(
+                &updates,
+                window,
+                |this, _, _: &Announcement, window, cx| this.tell_update(window, cx),
+            ));
+            // What was found before the window opened. The window must be complete first.
+            cx.defer_in(window, |this, window, cx| this.tell_update(window, cx));
+        }
         // Messages are drawn by the web view of the OS when the settings ask for it and the
         // OS has one; the state then prepares pages for it.
         let wants_web =
@@ -855,6 +867,7 @@ impl Workspace {
                 self.tell_appearance(cx);
             }
             "settings" => crate::settings::open(self, window, cx),
+            "update" => self.update_rustlook(window, cx),
             "quit" => cx.quit(),
             "compose" | "reply" | "reply_all" | "forward" => self.write(command, window, cx),
             "send" | "attach" | "remove_attachment" | "discard_draft" => {
@@ -917,6 +930,101 @@ impl Workspace {
             self.state
                 .update(cx, |state, cx| state.set_web_view(Some(dark), cx));
         }
+    }
+
+    /// Does the next step of an update: looks for one, installs it, starts again on it. An
+    /// update Rustlook cannot install is left to the user, on the page of the release.
+    fn update_rustlook(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(updates) = self.state.read(cx).updates().cloned() else {
+            window.push_notification(t(Text::UpdatesNotHere), cx);
+            return;
+        };
+        match updates.read(cx).status().clone() {
+            Status::Available(offer) if offer.file.is_some() => {
+                updates.update(cx, |updates, cx| updates.install(cx));
+            }
+            Status::Available(offer)
+            | Status::Failed {
+                offer: Some(offer), ..
+            } => cx.open_url(&offer.page),
+            Status::Installed(_) if self.compose.is_some() => {
+                window.push_notification(t(Text::UpdateCloseMessage), cx);
+            }
+            Status::Installed(_) => updates.update(cx, |updates, cx| updates.restart(cx)),
+            Status::Unknown | Status::UpToDate | Status::Failed { offer: None, .. } => {
+                updates.update(cx, |updates, cx| updates.check(cx));
+            }
+            Status::Checking | Status::Downloading { .. } | Status::Installing(_) => {}
+        }
+    }
+
+    /// What the button of an update says, and whether it does something now.
+    fn update_label(status: &Status) -> Option<(String, bool)> {
+        Some(match status {
+            Status::Available(offer) => {
+                let verb = if offer.file.is_some() {
+                    Text::UpdateTo
+                } else {
+                    Text::UpdateDownload
+                };
+                (format!("{} {}", t(verb), offer.name()), true)
+            }
+            Status::Downloading { offer, percent } => {
+                let text = t(Text::UpdateDownloading);
+                (format!("{text} {} ({percent} %)", offer.name()), false)
+            }
+            Status::Installing(offer) => (
+                format!("{} {}…", t(Text::UpdateInstalling), offer.name()),
+                false,
+            ),
+            Status::Installed(_) => (t(Text::UpdateRestart).to_owned(), true),
+            Status::Failed {
+                offer: Some(offer), ..
+            } => (
+                format!("{} {}", t(Text::UpdateDownload), offer.name()),
+                true,
+            ),
+            Status::Unknown
+            | Status::Checking
+            | Status::UpToDate
+            | Status::Failed { offer: None, .. } => return None,
+        })
+    }
+
+    /// Tells where the update stands, with the button of its next step.
+    fn tell_update(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        /// One notification at a time: the next step replaces the one before.
+        struct UpdateNotice;
+        let updates = self.state.read(cx).updates().cloned();
+        let Some(status) = updates
+            .and_then(|updates| updates.update(cx, |updates, _| updates.take_announcement()))
+        else {
+            return;
+        };
+        // Over the folders: the web view of the reading pane would cover it on the right.
+        let notice = Notification::info(crate::settings::update_status(&status))
+            .id::<UpdateNotice>()
+            .placement(Anchor::BottomLeft);
+        let notice = match Self::update_label(&status) {
+            Some((label, true)) => {
+                let workspace = cx.entity().downgrade();
+                notice.action(move |_, _, cx| {
+                    let workspace = workspace.clone();
+                    Button::new("update-notice")
+                        .primary()
+                        .xsmall()
+                        .label(label.clone())
+                        .on_click(cx.listener(move |notice, _, window, cx| {
+                            notice.dismiss(window, cx);
+                            _ = workspace.update(cx, |workspace, cx| {
+                                workspace.update_rustlook(window, cx);
+                            });
+                        }))
+                })
+            }
+            _ => notice,
+        };
+        window.push_notification(notice, cx);
     }
 
     /// The compose pane, when a message is being written.
@@ -1901,6 +2009,9 @@ impl Workspace {
         let failed = state.failed_actions.first().cloned();
         let demo = state.demo;
         let read_only = state.is_read_only();
+        let update = state
+            .updates()
+            .and_then(|updates| Self::update_label(updates.read(cx).status()));
         // The welcome screen has its own button.
         let can_sign_in = state.can_sign_in() && state.account.is_some();
         StatusBar::new()
@@ -1959,9 +2070,22 @@ impl Workspace {
                     }),
             )
             .right(
-                div()
+                h_flex()
+                    .gap_3()
                     .text_xs()
                     .text_color(cx.theme().muted_foreground)
+                    .when_some(update, |bar, (label, enabled)| {
+                        bar.child(
+                            Button::new("status-update")
+                                .primary()
+                                .xsmall()
+                                .label(label)
+                                .disabled(!enabled)
+                                .on_click(cx.listener(|this, _, window, cx| {
+                                    this.perform("update", window, cx);
+                                })),
+                        )
+                    })
                     .child(format!("{unread} {}", t(Text::Unread))),
             )
     }
@@ -2068,6 +2192,7 @@ impl Render for Workspace {
             OpenAttachment => "open_attachment",
             OpenInOutlook => "open_in_outlook",
             ToggleTheme => "toggle_theme",
+            UpdateRustlook => "update",
             OpenSettings => "settings",
             Quit => "quit",
         );

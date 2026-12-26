@@ -4,14 +4,18 @@
 use gpui_kit::component::radio::{Radio, RadioGroup};
 use gpui_kit::component::switch::Switch;
 use gpui_kit::component::theme::{Theme, ThemeMode};
-use gpui_kit::component::{ActiveTheme as _, WindowExt as _, v_flex};
+use gpui_kit::component::{
+    ActiveTheme as _, Sizable as _, WindowExt as _, button::Button, h_flex, v_flex,
+};
+use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     App, Context, Entity, FontWeight, IntoElement, ParentElement as _, Styled as _, Window, div, px,
 };
-use rustlook_core::config::{self, RemotePictures};
+use rustlook_core::config::{self, RemotePictures, UpdateChannel};
 
 use crate::i18n::{Text, t};
 use crate::state::AppState;
+use crate::updates::{Status, Updates};
 use crate::workspace::Workspace;
 
 /// The choices for pictures from the web, in the order they are shown.
@@ -28,6 +32,9 @@ pub const THEMES: [config::Theme; 3] = [
     config::Theme::Dark,
 ];
 
+/// The channels of updates, in the order they are shown.
+pub const CHANNELS: [UpdateChannel; 2] = [UpdateChannel::Stable, UpdateChannel::Nightly];
+
 fn remote_label(policy: RemotePictures) -> Text {
     match policy {
         RemotePictures::Always => Text::RemotePicturesAlways,
@@ -41,6 +48,13 @@ fn theme_label(theme: config::Theme) -> Text {
         config::Theme::System => Text::ThemeSystem,
         config::Theme::Light => Text::ThemeLight,
         config::Theme::Dark => Text::ThemeDark,
+    }
+}
+
+fn channel_label(channel: UpdateChannel) -> Text {
+    match channel {
+        UpdateChannel::Stable => Text::ChannelStable,
+        UpdateChannel::Nightly => Text::ChannelNightly,
     }
 }
 
@@ -66,6 +80,93 @@ fn help(text: Text, cx: &App) -> impl IntoElement {
         .text_xs()
         .text_color(cx.theme().muted_foreground)
         .child(t(text))
+}
+
+/// What the settings say of the update. The button of the status bar acts on it.
+pub(crate) fn update_status(status: &Status) -> String {
+    match status {
+        Status::Unknown => String::new(),
+        Status::Checking => t(Text::UpdateChecking).to_owned(),
+        Status::UpToDate => t(Text::UpdateNone).to_owned(),
+        Status::Available(offer) => format!("{} {}", t(Text::UpdateAvailable), offer.name()),
+        Status::Downloading { offer, percent } => {
+            format!(
+                "{} {} ({percent} %)",
+                t(Text::UpdateDownloading),
+                offer.name()
+            )
+        }
+        Status::Installing(offer) => format!("{} {}…", t(Text::UpdateInstalling), offer.name()),
+        Status::Installed(offer) => format!("{} {}", t(Text::UpdateInstalled), offer.name()),
+        Status::Failed { reason, offer } => {
+            let what = match offer {
+                Some(_) => Text::UpdateFailed,
+                None => Text::UpdateCheckFailed,
+            };
+            format!("{}: {reason}", t(what))
+        }
+    }
+}
+
+/// The version that runs, the channel, and when to look for a newer one.
+fn update_settings(
+    state: &Entity<AppState>,
+    updates: &Entity<Updates>,
+    cx: &App,
+) -> impl IntoElement {
+    let settings = state.read(cx).config().updates.clone();
+    let current = updates.read(cx);
+    let status = update_status(current.status());
+    let channels = {
+        let state = state.clone();
+        RadioGroup::vertical("settings-update-channel")
+            .children(CHANNELS.iter().enumerate().map(|(index, channel)| {
+                Radio::new(("update-channel", index)).label(t(channel_label(*channel)))
+            }))
+            .selected_index(CHANNELS.iter().position(|it| *it == settings.channel))
+            .on_click(move |index, _, cx| {
+                if let Some(channel) = CHANNELS.get(*index).copied() {
+                    state.update(cx, |state, cx| state.set_update_channel(channel, cx));
+                }
+            })
+    };
+    let automatic = {
+        let state = state.clone();
+        Switch::new("settings-update-check")
+            .checked(settings.check)
+            .label(t(Text::UpdateCheckAutomatically))
+            .on_click(move |check, _, cx| {
+                state.update(cx, |state, cx| state.set_update_check(*check, cx));
+            })
+    };
+    let check_now = {
+        let updates = updates.clone();
+        Button::new("settings-update-now")
+            .xsmall()
+            .label(t(Text::UpdateCheckNow))
+            .on_click(move |_, _, cx| updates.update(cx, |updates, cx| updates.check(cx)))
+    };
+    v_flex()
+        .gap_2()
+        .child(help(Text::UpdatesHelp, cx))
+        .child(channels)
+        .child(help(Text::ChannelHelp, cx))
+        .child(automatic)
+        .child(
+            h_flex()
+                .gap_2()
+                .text_xs()
+                .child(format!("{} {}", t(Text::UpdateRunning), current.running()))
+                .child(check_now),
+        )
+        .when(!status.is_empty(), |section| {
+            section.child(
+                div()
+                    .text_xs()
+                    .text_color(cx.theme().muted_foreground)
+                    .child(status),
+            )
+        })
 }
 
 /// The content of the window, read from the state each time it is drawn.
@@ -142,6 +243,15 @@ fn content(
                 .gap_2()
                 .child(section(Text::ListTitle, cx))
                 .child(conversations),
+        )
+        .child(
+            v_flex()
+                .gap_2()
+                .child(section(Text::UpdatesTitle, cx))
+                .child(match current.updates() {
+                    Some(updates) => update_settings(state, updates, cx).into_any_element(),
+                    None => help(Text::UpdatesNotHere, cx).into_any_element(),
+                }),
         )
         .child(help(Text::SettingsSaved, cx))
 }

@@ -10,10 +10,10 @@ use std::path::PathBuf;
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
-use gpui_kit::{AppContext as _, Context, EventEmitter, Image, ImageFormat, Task};
+use gpui_kit::{AppContext as _, Context, Entity, EventEmitter, Image, ImageFormat, Task};
 use rustlook_core::attachments::data_url;
 use rustlook_core::compose::{Draft, Original, QuoteLabels};
-use rustlook_core::config::{self, Config, RemotePictures};
+use rustlook_core::config::{self, Config, RemotePictures, UpdateChannel};
 use rustlook_core::engine::{EngineError, EngineResult, MailEngine};
 use rustlook_core::html::{Document, ImageSource, PageOptions, web_page};
 use rustlook_core::source::{Session, SourceError, WriteKind};
@@ -21,6 +21,8 @@ use rustlook_core::store::{
     Account, Attachment, Folder, FolderKind, Message, OutboxEntry, Recipient, SearchHit,
     SearchQuery,
 };
+
+use crate::updates::Updates;
 
 /// How many messages of a folder are listed at once.
 const LIST_LIMIT: usize = 5000;
@@ -171,6 +173,8 @@ pub struct AppState {
     config: Config,
     /// Where the settings are written when the user changes one from the window.
     config_path: Option<PathBuf>,
+    /// The updates of Rustlook itself, for a build that has any.
+    updates: Option<Entity<Updates>>,
     /// Whether this is the in-memory demo mailbox.
     pub demo: bool,
     pub account: Option<Account>,
@@ -243,6 +247,7 @@ impl AppState {
             heads: HashSet::new(),
             config,
             config_path: None,
+            updates: None,
             demo,
             account: None,
             folders: Vec::new(),
@@ -279,6 +284,17 @@ impl AppState {
     pub fn with_config_path(mut self, path: PathBuf) -> Self {
         self.config_path = Some(path);
         self
+    }
+
+    /// With the updates of Rustlook itself.
+    pub fn with_updates(mut self, updates: Entity<Updates>) -> Self {
+        self.updates = Some(updates);
+        self
+    }
+
+    /// The updates of Rustlook itself. `None` for a build that has none.
+    pub fn updates(&self) -> Option<&Entity<Updates>> {
+        self.updates.as_ref()
     }
 
     pub fn config(&self) -> &Config {
@@ -1131,6 +1147,26 @@ impl AppState {
             self.save_config();
             cx.notify();
         }
+    }
+
+    /// Which builds are offered as updates.
+    pub fn set_update_channel(&mut self, channel: UpdateChannel, cx: &mut Context<Self>) {
+        self.config.updates.channel = channel;
+        self.save_config();
+        if let Some(updates) = &self.updates {
+            updates.update(cx, |updates, cx| updates.set_channel(channel, cx));
+        }
+        cx.notify();
+    }
+
+    /// Whether Rustlook looks for updates by itself.
+    pub fn set_update_check(&mut self, check: bool, cx: &mut Context<Self>) {
+        self.config.updates.check = check;
+        self.save_config();
+        if let Some(updates) = &self.updates {
+            updates.update(cx, |updates, _| updates.set_automatic(check));
+        }
+        cx.notify();
     }
 
     /// Draws the open message again from what is known now: its pictures, the words searched
