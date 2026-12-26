@@ -14,7 +14,7 @@ use gpui_kit::test::{ElementSnapshot, TestEventExt, TestQueryExt, TestWindowExt}
 use gpui_kit::{AppContext as _, Entity, TestAppContext, Window, WindowHandle, px, size};
 use rustlook_core::compose::Draft;
 use rustlook_core::config::Config;
-use rustlook_core::config::{RemotePictures, UpdateChannel, Write};
+use rustlook_core::config::{Engine, EngineKind, RemotePictures, UpdateChannel, Write};
 use rustlook_core::demo::DemoSource;
 use rustlook_core::engine::{MailEngine, SyncOptions};
 use rustlook_core::source::{BodyContent, Key, Value, Writes};
@@ -2355,6 +2355,32 @@ fn a_key_changed_in_the_settings_is_saved_once_it_is_one(cx: &mut TestAppContext
         "{:?}",
         saved.keys
     );
+}
+
+#[gpui_kit::test]
+fn the_browser_goes_back_to_automatic_from_its_menu(cx: &mut TestAppContext) {
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("config.toml");
+    let mut config = Config::default();
+    config.engine.kind = EngineKind::Chromium;
+    config.engine.browser_path = Some(folder.path().join("A browser whose name is rather long"));
+    let mailbox = Mailbox {
+        config_path: Some(path.clone()),
+        ..Mailbox::default()
+    };
+    let app = App::start_on(cx, config, mailbox);
+    // Its name and its path are long, and it is missing: all of it still fits.
+    walk_the_settings(&app, cx, &["Connection"]);
+    app.open_settings(cx, "Connection");
+    // The browser of the settings shows even though it is not among the installed ones.
+    app.click_label(
+        cx,
+        "Browser used by Rustlook: A browser whose name is rather long",
+    );
+    // The menu opens on its first choice.
+    app.press(cx, &["down", "enter"]);
+    let saved = Config::load(&path).unwrap();
+    assert_eq!(saved.engine, Engine::default());
 }
 
 /// Where the frame around the settings of a page ends, in a window as wide as in the tests.

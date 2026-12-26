@@ -28,35 +28,53 @@ impl Platform {
     }
 }
 
-/// Executable names looked up in `PATH` on Linux, in order of preference.
-const LINUX_NAMES: [&str; 10] = [
-    "google-chrome",
-    "google-chrome-stable",
-    "microsoft-edge",
-    "microsoft-edge-stable",
-    "chromium",
-    "chromium-browser",
-    "brave-browser",
-    "brave-browser-stable",
-    "brave",
-    "chrome",
+/// Browsers and the names of their executables in `PATH` on Linux, in order of preference.
+const LINUX_NAMES: [(&str, &str); 10] = [
+    ("Google Chrome", "google-chrome"),
+    ("Google Chrome", "google-chrome-stable"),
+    ("Microsoft Edge", "microsoft-edge"),
+    ("Microsoft Edge", "microsoft-edge-stable"),
+    ("Chromium", "chromium"),
+    ("Chromium", "chromium-browser"),
+    ("Brave", "brave-browser"),
+    ("Brave", "brave-browser-stable"),
+    ("Brave", "brave"),
+    ("Google Chrome", "chrome"),
 ];
 
-/// Paths inside an `Applications` folder on macOS, in order of preference.
-const MACOS_APPS: [&str; 4] = [
-    "Google Chrome.app/Contents/MacOS/Google Chrome",
-    "Microsoft Edge.app/Contents/MacOS/Microsoft Edge",
-    "Chromium.app/Contents/MacOS/Chromium",
-    "Brave Browser.app/Contents/MacOS/Brave Browser",
+/// Browsers and their paths inside an `Applications` folder on macOS, in order of preference.
+const MACOS_APPS: [(&str, &str); 4] = [
+    (
+        "Google Chrome",
+        "Google Chrome.app/Contents/MacOS/Google Chrome",
+    ),
+    (
+        "Microsoft Edge",
+        "Microsoft Edge.app/Contents/MacOS/Microsoft Edge",
+    ),
+    ("Chromium", "Chromium.app/Contents/MacOS/Chromium"),
+    ("Brave", "Brave Browser.app/Contents/MacOS/Brave Browser"),
 ];
 
-/// Paths under a program folder on Windows, in order of preference.
-const WINDOWS_PROGRAMS: [&str; 4] = [
-    r"Google\Chrome\Application\chrome.exe",
-    r"Microsoft\Edge\Application\msedge.exe",
-    r"Chromium\Application\chrome.exe",
-    r"BraveSoftware\Brave-Browser\Application\brave.exe",
+/// Browsers and their paths under a program folder on Windows, in order of preference.
+const WINDOWS_PROGRAMS: [(&str, &str); 4] = [
+    ("Google Chrome", r"Google\Chrome\Application\chrome.exe"),
+    ("Microsoft Edge", r"Microsoft\Edge\Application\msedge.exe"),
+    ("Chromium", r"Chromium\Application\chrome.exe"),
+    (
+        "Brave",
+        r"BraveSoftware\Brave-Browser\Application\brave.exe",
+    ),
 ];
+
+/// A Chromium browser found on the machine.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InstalledBrowser {
+    /// The name its users know it by.
+    pub name: &'static str,
+    /// The program to start.
+    pub path: PathBuf,
+}
 
 /// What the search needs to know about the machine.
 pub struct Environment<'a> {
@@ -70,33 +88,43 @@ pub struct Environment<'a> {
 }
 
 /// Every place a browser may be, in order of preference.
-fn candidates(environment: &Environment<'_>) -> Vec<PathBuf> {
-    match environment.platform {
-        Platform::Linux => LINUX_NAMES
-            .iter()
-            .flat_map(|name| {
-                std::env::split_paths(environment.path).map(move |directory| directory.join(name))
-            })
-            .collect(),
-        Platform::Macos => {
-            let roots = std::iter::once(PathBuf::from("/Applications"))
+fn candidates(environment: &Environment<'_>) -> Vec<InstalledBrowser> {
+    let (programs, roots): (&[(&'static str, &str)], Vec<PathBuf>) = match environment.platform {
+        Platform::Linux => (
+            &LINUX_NAMES,
+            std::env::split_paths(environment.path).collect(),
+        ),
+        Platform::Macos => (
+            &MACOS_APPS,
+            std::iter::once(PathBuf::from("/Applications"))
                 .chain(environment.home.map(|home| home.join("Applications")))
-                .collect::<Vec<_>>();
-            MACOS_APPS
-                .iter()
-                .flat_map(|app| roots.iter().map(move |root| root.join(app)))
-                .collect()
-        }
-        Platform::Windows => WINDOWS_PROGRAMS
-            .iter()
-            .flat_map(|program| {
-                environment
-                    .program_roots
-                    .iter()
-                    .map(move |root| root.join(program))
+                .collect(),
+        ),
+        Platform::Windows => (&WINDOWS_PROGRAMS, environment.program_roots.clone()),
+    };
+    programs
+        .iter()
+        .flat_map(|(name, program)| {
+            roots.iter().map(move |root| InstalledBrowser {
+                name,
+                path: root.join(program),
             })
-            .collect(),
+        })
+        .collect()
+}
+
+/// The browsers installed, each once, in order of preference: the first one is the one
+/// [`find_browser`] gives when none is configured.
+pub fn browsers(environment: &Environment<'_>) -> Vec<InstalledBrowser> {
+    let mut found: Vec<InstalledBrowser> = Vec::new();
+    for candidate in candidates(environment) {
+        if !found.iter().any(|known| known.name == candidate.name)
+            && (environment.is_file)(&candidate.path)
+        {
+            found.push(candidate);
+        }
     }
+    found
 }
 
 /// The browser to start: `configured` when given, else the first one installed.
@@ -116,7 +144,8 @@ pub fn find_browser(
     }
     candidates(environment)
         .into_iter()
-        .find(|candidate| (environment.is_file)(candidate))
+        .find(|candidate| (environment.is_file)(&candidate.path))
+        .map(|browser| browser.path)
         .ok_or_else(|| {
             BridgeError::NoEngine(
                 "no Chromium browser found (looked for Chrome, Edge, Chromium and Brave); \
@@ -126,8 +155,8 @@ pub fn find_browser(
         })
 }
 
-/// [`find_browser`] on this machine.
-pub fn find_installed_browser(configured: Option<&Path>) -> Result<PathBuf, BridgeError> {
+/// Runs a search on this machine.
+fn on_this_machine<T>(search: impl FnOnce(&Environment<'_>) -> T) -> T {
     let path = std::env::var_os("PATH").unwrap_or_default();
     let home =
         std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" }).map(PathBuf::from);
@@ -136,16 +165,49 @@ pub fn find_installed_browser(configured: Option<&Path>) -> Result<PathBuf, Brid
         .filter_map(std::env::var_os)
         .map(PathBuf::from)
         .collect();
-    find_browser(
-        configured,
-        &Environment {
-            platform: Platform::current(),
-            path: &path,
-            home: home.as_deref(),
-            program_roots,
-            is_file: &|path| path.is_file(),
-        },
-    )
+    search(&Environment {
+        platform: Platform::current(),
+        path: &path,
+        home: home.as_deref(),
+        program_roots,
+        is_file: &|path| path.is_file(),
+    })
+}
+
+/// [`find_browser`] on this machine.
+pub fn find_installed_browser(configured: Option<&Path>) -> Result<PathBuf, BridgeError> {
+    on_this_machine(|environment| find_browser(configured, environment))
+}
+
+/// [`browsers`] on this machine.
+pub fn installed_browsers() -> Vec<InstalledBrowser> {
+    on_this_machine(browsers)
+}
+
+/// The program behind what the user picked: the file itself, or the one inside a macOS
+/// application, which the file dialog shows as a single file. `None` when it cannot be run.
+pub fn program_of(picked: &Path) -> Option<PathBuf> {
+    let program = if picked.extension().is_some_and(|it| it == "app") {
+        picked.join("Contents/MacOS").join(picked.file_stem()?)
+    } else {
+        picked.to_path_buf()
+    };
+    is_program(&program).then_some(program)
+}
+
+#[cfg(unix)]
+fn is_program(path: &Path) -> bool {
+    use std::os::unix::fs::PermissionsExt as _;
+    path.metadata()
+        .is_ok_and(|file| file.is_file() && file.permissions().mode() & 0o111 != 0)
+}
+
+#[cfg(not(unix))]
+fn is_program(path: &Path) -> bool {
+    path.is_file()
+        && path
+            .extension()
+            .is_some_and(|it| it.eq_ignore_ascii_case("exe"))
 }
 
 #[cfg(test)]
@@ -227,6 +289,43 @@ mod tests {
         let installed = |candidate: &Path| candidate == edge;
         let found = find_browser(None, &environment(Platform::Windows, &path, &installed)).unwrap();
         assert_eq!(found, edge);
+    }
+
+    #[test]
+    fn each_installed_browser_is_listed_once_the_preferred_one_first() {
+        let path = joined(&["/snap/bin", "/usr/bin"]);
+        let installed = |candidate: &Path| {
+            [
+                "/snap/bin/chromium",
+                "/usr/bin/chromium",
+                "/usr/bin/google-chrome",
+                "/usr/bin/google-chrome-stable",
+            ]
+            .iter()
+            .any(|known| candidate == Path::new(known))
+        };
+        let environment = environment(Platform::Linux, &path, &installed);
+        let found = browsers(&environment);
+        let names: Vec<_> = found.iter().map(|browser| browser.name).collect();
+        assert_eq!(names, ["Google Chrome", "Chromium"]);
+        assert_eq!(found[0].path, find_browser(None, &environment).unwrap());
+        assert_eq!(found[1].path, Path::new("/snap/bin/chromium"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_picked_application_gives_the_program_inside_it() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let folder = tempfile::tempdir().unwrap();
+        let app = folder.path().join("Vivaldi.app");
+        let program = app.join("Contents/MacOS/Vivaldi");
+        std::fs::create_dir_all(program.parent().unwrap()).unwrap();
+        std::fs::write(&program, "").unwrap();
+        assert_eq!(program_of(&program), None, "a file that cannot be run");
+        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+        assert_eq!(program_of(&app).as_deref(), Some(program.as_path()));
+        assert_eq!(program_of(&program).as_deref(), Some(program.as_path()));
+        assert_eq!(program_of(folder.path()), None);
     }
 
     #[test]

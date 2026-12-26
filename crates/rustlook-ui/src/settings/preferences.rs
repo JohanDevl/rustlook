@@ -13,9 +13,10 @@ use gpui_kit::component::{ActiveTheme as _, Icon, Sizable as _, h_flex};
 use gpui_kit::{
     App, Axis, Entity, ParentElement as _, SharedString, Styled as _, WeakEntity, div, px,
 };
-use rustlook_core::config::{self, EngineKind, Language, MailView, Write};
+use rustlook_core::config::{self, Language, MailView, Write};
 use rustlook_core::owa_source;
 
+use super::browser::{self, Browsers};
 use super::fields::{self, TextField};
 use super::{CHANNELS, REMOTE_PICTURES, THEMES, channel_label, remote_label, theme_label};
 use crate::i18n::{self, Text, t};
@@ -28,6 +29,7 @@ use crate::workspace::Workspace;
 pub fn section(
     state: &Entity<AppState>,
     workspace: &WeakEntity<Workspace>,
+    browsers: &Entity<Browsers>,
     cx: &App,
 ) -> SettingSection {
     SettingSection::new(t(Text::PreferencesTitle)).pages([
@@ -35,7 +37,7 @@ pub fn section(
         reading(state),
         permissions(state, cx),
         synchronization(state),
-        connection(state),
+        connection(state, browsers, cx),
         keys(state),
         updates(state, cx),
     ])
@@ -428,71 +430,10 @@ fn synchronization(state: &Entity<AppState>) -> SettingPage {
         )
 }
 
-fn engine_label(kind: EngineKind) -> Text {
-    match kind {
-        EngineKind::Auto => Text::BrowserAuto,
-        EngineKind::Chromium => Text::BrowserChromium,
-    }
-}
-
-fn connection(state: &Entity<AppState>) -> SettingPage {
-    const KINDS: &[EngineKind] = &[EngineKind::Auto, EngineKind::Chromium];
-    let kind = {
-        let (read, write) = (state.clone(), state.clone());
-        choice(
-            Text::BrowserKind,
-            KINDS,
-            engine_label,
-            move |cx| read.read(cx).config().engine.kind,
-            move |kind, cx| {
-                write.update(cx, |state, cx| {
-                    let path = state.config().engine.browser_path.clone();
-                    state.set_engine(kind, path, cx);
-                });
-            },
-        )
-        .description(t(Text::FromNextStart))
-    };
-    let path = {
-        let state = state.clone();
-        SettingItem::new(
-            t(Text::BrowserPath),
-            SettingField::render(move |_, window, cx| {
-                let written = state.clone();
-                let current = state.read(cx).config().engine.browser_path.clone();
-                let field = TextField {
-                    id: "browser-path".into(),
-                    title: t(Text::BrowserPath).into(),
-                    value: current
-                        .map(|path| path.display().to_string())
-                        .unwrap_or_default(),
-                    placeholder: SharedString::default(),
-                    problem: t(Text::BrowserPathWrong).into(),
-                    disabled: false,
-                    accept: Rc::new(move |text, cx| {
-                        let text = text.trim();
-                        let path = (!text.is_empty()).then(|| PathBuf::from(text));
-                        if path.as_ref().is_some_and(|path| !path.is_file()) {
-                            return None;
-                        }
-                        written.update(cx, |state, cx| {
-                            let kind = state.config().engine.kind;
-                            state.set_engine(kind, path, cx);
-                        });
-                        Some(text.to_owned())
-                    }),
-                };
-                fields::line(field, window, cx)
-            }),
-        )
-        .description(format!(
-            "{}. {}",
-            t(Text::BrowserPathHelp),
-            t(Text::FromNextStart)
-        ))
-    };
-    page(Text::BrowserTitle, Text::BrowserHelp, IconName::Globe)
-        .group(SettingGroup::new().items(on_page(Text::BrowserTitle, [kind, path])))
+fn connection(state: &Entity<AppState>, browsers: &Entity<Browsers>, cx: &App) -> SettingPage {
+    page(Text::BrowserTitle, Text::BrowserHelp, IconName::Globe).group(SettingGroup::new().items(
+        on_page(Text::BrowserTitle, [browser::setting(state, browsers, cx)]),
+    ))
 }
 
 fn keys(state: &Entity<AppState>) -> SettingPage {
