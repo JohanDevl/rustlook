@@ -19,6 +19,7 @@ use rustlook_core::owa_source::{self, OwaSource};
 use rustlook_core::paths::AppPaths;
 use rustlook_core::source::Session;
 use rustlook_core::store::Store;
+use rustlook_core::update::{Build, Package};
 use rustlook_core::{APP_NAME, logging};
 
 pub mod compose;
@@ -32,9 +33,11 @@ pub mod pictures;
 pub mod settings;
 pub mod state;
 pub mod theme;
+pub mod updates;
 pub mod workspace;
 
-use state::AppState;
+use state::{AppState, EngineRuntime};
+use updates::{GitHub, Updates};
 use workspace::Workspace;
 
 /// What the command line asks for.
@@ -193,6 +196,20 @@ pub fn run() {
                 tracing::warn!(%problem, "key binding ignored");
             }
             let options = window_options(cx);
+            // The demo mailbox makes no request, and a build of one's own has no newer one.
+            let updates = Build::current().filter(|_| !backend.demo).map(|build| {
+                cx.new(|cx| {
+                    let mut updates = Updates::new(
+                        build,
+                        Package::detect(),
+                        Arc::new(GitHub::new()),
+                        EngineRuntime::Tokio,
+                        &config.updates,
+                    );
+                    updates.start(cx);
+                    updates
+                })
+            });
             let state = cx.new(|cx| {
                 let mut state = AppState::new(backend.engine, config, backend.demo);
                 if let Some(session) = backend.session {
@@ -202,6 +219,9 @@ pub fn run() {
                     if let Some(path) = config_path {
                         state = state.with_config_path(path);
                     }
+                }
+                if let Some(updates) = updates {
+                    state = state.with_updates(updates);
                 }
                 state.load_cache(cx);
                 state.sync(cx);

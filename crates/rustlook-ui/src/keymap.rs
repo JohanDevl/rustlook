@@ -48,6 +48,7 @@ actions!(
         NewerInConversation,
         OpenInOutlook,
         ToggleTheme,
+        UpdateRustlook,
         ScrollDown,
         ScrollUp,
         ScrollPageDown,
@@ -203,6 +204,7 @@ pub const COMMANDS: &[Command] = &[
     ),
     command!("open_in_outlook", OpenInOutlook, OpenInOutlook, ["o"]),
     command!("toggle_theme", ToggleTheme, ToggleTheme, []),
+    command!("update", UpdateRustlook, UpdateRustlook, []),
     command!(
         "settings",
         Settings,

@@ -14,6 +14,7 @@ use gpui_kit::component::avatar::Avatar;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::label::Label;
 use gpui_kit::component::list::{List, ListDelegate, ListEvent, ListItem, ListState};
+use gpui_kit::component::notification::Notification;
 use gpui_kit::component::resizable::{h_resizable, resizable_panel};
 use gpui_kit::component::status_bar::StatusBar;
 use gpui_kit::component::text::TextView;
@@ -24,10 +25,10 @@ use gpui_kit::component::{
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    App, AppContext as _, Context, Entity, FocusHandle, Focusable, FontWeight, HighlightStyle,
-    InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Render, ScrollHandle,
-    ScrollStrategy, SharedString, StatefulInteractiveElement as _, Styled as _, StyledText,
-    Subscription, Window, canvas, div, point, px,
+    Anchor, App, AppContext as _, Context, Entity, FocusHandle, Focusable, FontWeight,
+    HighlightStyle, InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Render,
+    ScrollHandle, ScrollStrategy, SharedString, StatefulInteractiveElement as _, Styled as _,
+    StyledText, Subscription, Window, canvas, div, point, px,
 };
 use jiff::tz::TimeZone;
 use rustlook_core::attachments::opens_safely;
@@ -43,9 +44,20 @@ use crate::i18n::{Text, language, t};
 use crate::keymap::{self, *};
 use crate::mail_view::{MailView, ScrollBy};
 use crate::palette::{self, Entry, Mode};
-use crate::state::{Activity, AppState, Body, Opened, ServerSearch, StateEvent, face_of};
+use crate::state::{
+    Activity, AppState, Body, Density, ListLook, Opened, ServerSearch, StateEvent, face_of,
+};
+use crate::updates::{Announcement, Status};
 
-const ROW_HEIGHT: f32 = 68.;
+/// The height of a line of the message list, with the start of the message in it.
+fn row_height(look: ListLook) -> f32 {
+    let height = match look.density {
+        Density::Full => 68.,
+        Density::Medium => 62.,
+        Density::Compact => 57.,
+    };
+    if look.preview { height } else { height - 18. }
+}
 
 /// One line of the message list, ready to draw.
 #[derive(Clone)]
@@ -175,7 +187,9 @@ fn marked(text: SharedString, marks: &[Range<usize>], color: gpui_kit::Hsla) -> 
 
 /// The message list grouped by date.
 struct MessageListDelegate {
+    /// One section for all the messages when the list has no date headers.
     sections: Vec<(DateGroup, Vec<Row>)>,
+    look: ListLook,
     selected: Option<IndexPath>,
 }
 
@@ -197,7 +211,7 @@ impl MessageListDelegate {
             let mut row = Row::new(message, sent_folder, now, &zone, found, conversation);
             row.photo = photos.get(&message.id).cloned();
             match self.sections.last_mut() {
-                Some((last, rows)) if *last == group => rows.push(row),
+                Some((last, rows)) if *last == group || !self.look.date_headers => rows.push(row),
                 _ => self.sections.push((group, vec![row])),
             }
         }
@@ -237,6 +251,7 @@ impl ListDelegate for MessageListDelegate {
         cx: &mut Context<ListState<Self>>,
     ) -> Option<Self::Item> {
         let row = self.row(ix)?.clone();
+        let look = self.look;
         let selected = Some(ix) == self.selected;
         let muted = cx.theme().muted_foreground;
         let weight = if row.unread {
@@ -249,11 +264,106 @@ impl ListDelegate for MessageListDelegate {
         // What stands in the first column of an Outlook list: who the mail is from.
         let avatar_name = row
             .sender
-            .trim_start_matches(|c: char| !c.is_alphanumeric());
+            .trim_start_matches(|c: char| !c.is_alphanumeric())
+            .to_owned();
+        let line = |text: StyledText| {
+            div()
+                .flex_1()
+                .overflow_hidden()
+                .whitespace_nowrap()
+                .text_ellipsis()
+                .text_sm()
+                .child(text)
+        };
+        let sender = line(marked(row.sender, &row.sender_marks, mark)).font_weight(weight);
+        let subject = h_flex()
+            .flex_1()
+            .overflow_hidden()
+            .gap_2()
+            .when(row.draft, |line| {
+                line.child(
+                    div()
+                        .flex_none()
+                        .text_sm()
+                        .text_color(cx.theme().danger)
+                        .child(format!("[{}]", t(Text::Draft))),
+                )
+            })
+            .child(
+                line(marked(row.subject, &row.subject_marks, mark)).when(row.unread, |subject| {
+                    subject.font_weight(FontWeight::SEMIBOLD).text_color(accent)
+                }),
+            );
+        let (first, second) = if look.sender_first {
+            (sender.into_any_element(), subject.into_any_element())
+        } else {
+            (subject.into_any_element(), sender.into_any_element())
+        };
+        let date = div()
+            .flex_none()
+            .text_xs()
+            .when(row.unread, |date| {
+                date.font_weight(FontWeight::SEMIBOLD).text_color(accent)
+            })
+            .when(!row.unread, |date| date.text_color(muted))
+            .child(row.date);
+        let top = h_flex()
+            .w_full()
+            .gap_2()
+            .child(first)
+            .when(row.count > 1, |line| {
+                line.child(
+                    div()
+                        .flex_none()
+                        .px_1()
+                        .rounded_sm()
+                        .bg(cx.theme().muted)
+                        .text_xs()
+                        .text_color(muted)
+                        .child(row.count.to_string()),
+                )
+            })
+            .when(row.has_attachments, |line| {
+                line.child(
+                    Icon::new(gpui_kit::assets::IconName::Paperclip)
+                        .xsmall()
+                        .text_color(muted),
+                )
+            })
+            .when(row.flagged, |line| {
+                line.child(
+                    Icon::new(gpui_kit::assets::IconName::Flag)
+                        .xsmall()
+                        .text_color(cx.theme().danger),
+                )
+            });
+        let texts = v_flex()
+            .flex_1()
+            .overflow_hidden()
+            .pr_3()
+            .map(|texts| match look.density {
+                Density::Full => texts.pt_1p5().gap_0p5(),
+                Density::Medium => texts.pt(px(4.)),
+                Density::Compact => texts.pt(px(1.)),
+            })
+            .when(!look.pictures, |texts| texts.pl_2())
+            .child(top)
+            .child(h_flex().w_full().gap_2().child(second).child(date))
+            .when(look.preview, |texts| {
+                texts.child(
+                    div()
+                        .overflow_hidden()
+                        .whitespace_nowrap()
+                        .text_ellipsis()
+                        .text_xs()
+                        .text_color(muted)
+                        .child(marked(row.preview, &row.preview_marks, mark)),
+                )
+            });
         Some(
             ListItem::new(("message", row.id as u64))
                 .selected(selected)
-                .h(px(ROW_HEIGHT))
+                .h(px(row_height(look)))
                 .p_0()
                 .child(
                     h_flex()
@@ -271,115 +381,19 @@ impl ListDelegate for MessageListDelegate {
                                 .h_full()
                                 .when(row.unread, |edge| edge.bg(accent)),
                         )
-                        .child(
-                            div().flex_none().pl_2().pr_2().pt_2().child(
-                                Avatar::new()
-                                    .name(avatar_name.to_owned())
-                                    .when_some(row.photo.clone(), |avatar, photo| avatar.src(photo))
-                                    .small(),
-                            ),
-                        )
-                        .child(
-                            v_flex()
-                                .flex_1()
-                                .overflow_hidden()
-                                .pr_3()
-                                .pt_1p5()
-                                .gap_0p5()
-                                .child(
-                                    h_flex()
-                                        .w_full()
-                                        .gap_2()
-                                        .child(
-                                            div()
-                                                .flex_1()
-                                                .overflow_hidden()
-                                                .whitespace_nowrap()
-                                                .text_ellipsis()
-                                                .text_sm()
-                                                .font_weight(weight)
-                                                .child(marked(row.sender, &row.sender_marks, mark)),
-                                        )
-                                        .when(row.count > 1, |line| {
-                                            line.child(
-                                                div()
-                                                    .flex_none()
-                                                    .px_1()
-                                                    .rounded_sm()
-                                                    .bg(cx.theme().muted)
-                                                    .text_xs()
-                                                    .text_color(muted)
-                                                    .child(row.count.to_string()),
-                                            )
+                        .when(look.pictures, |line| {
+                            line.child(
+                                div().flex_none().pl_2().pr_2().pt_2().child(
+                                    Avatar::new()
+                                        .name(avatar_name)
+                                        .when_some(row.photo.clone(), |avatar, photo| {
+                                            avatar.src(photo)
                                         })
-                                        .when(row.has_attachments, |line| {
-                                            line.child(
-                                                Icon::new(gpui_kit::assets::IconName::Paperclip)
-                                                    .xsmall()
-                                                    .text_color(muted),
-                                            )
-                                        })
-                                        .when(row.flagged, |line| {
-                                            line.child(
-                                                Icon::new(gpui_kit::assets::IconName::Flag)
-                                                    .xsmall()
-                                                    .text_color(cx.theme().danger),
-                                            )
-                                        }),
-                                )
-                                .child(
-                                    h_flex()
-                                        .w_full()
-                                        .gap_2()
-                                        .when(row.draft, |line| {
-                                            line.child(
-                                                div()
-                                                    .flex_none()
-                                                    .text_sm()
-                                                    .text_color(cx.theme().danger)
-                                                    .child(format!("[{}]", t(Text::Draft))),
-                                            )
-                                        })
-                                        .child(
-                                            div()
-                                                .flex_1()
-                                                .overflow_hidden()
-                                                .whitespace_nowrap()
-                                                .text_ellipsis()
-                                                .text_sm()
-                                                .when(row.unread, |subject| {
-                                                    subject
-                                                        .font_weight(FontWeight::SEMIBOLD)
-                                                        .text_color(accent)
-                                                })
-                                                .child(marked(
-                                                    row.subject,
-                                                    &row.subject_marks,
-                                                    mark,
-                                                )),
-                                        )
-                                        .child(
-                                            div()
-                                                .flex_none()
-                                                .text_xs()
-                                                .when(row.unread, |date| {
-                                                    date.font_weight(FontWeight::SEMIBOLD)
-                                                        .text_color(accent)
-                                                })
-                                                .when(!row.unread, |date| date.text_color(muted))
-                                                .child(row.date),
-                                        ),
-                                )
-                                .child(
-                                    div()
-                                        .overflow_hidden()
-                                        .whitespace_nowrap()
-                                        .text_ellipsis()
-                                        .text_xs()
-                                        .text_color(muted)
-                                        .child(marked(row.preview, &row.preview_marks, mark)),
+                                        .small(),
                                 ),
-                        ),
+                            )
+                        })
+                        .child(texts),
                 ),
         )
     }
@@ -390,7 +404,10 @@ impl ListDelegate for MessageListDelegate {
         _: &mut Window,
         cx: &mut Context<ListState<Self>>,
     ) -> Option<impl IntoElement> {
-        let (group, _) = self.sections.get(section)?;
+        let (group, _) = self
+            .sections
+            .get(section)
+            .filter(|_| self.look.date_headers)?;
         Some(
             div()
                 .px_3()
@@ -497,12 +514,13 @@ impl Workspace {
     pub fn new(state: Entity<AppState>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let delegate = MessageListDelegate {
             sections: Vec::new(),
+            look: state.read(cx).list_look(),
             selected: None,
         };
         let list = cx.new(|cx| ListState::new(delegate, window, cx));
         let search_input =
             cx.new(|cx| InputState::new(window, cx).placeholder(t(Text::SearchPlaceholder)));
-        let subscriptions = vec![
+        let mut subscriptions = vec![
             cx.observe(&state, |_, _, cx| cx.notify()),
             cx.subscribe_in(&state, window, Self::on_state_event),
             cx.subscribe_in(&list, window, Self::on_list_event),
@@ -517,6 +535,16 @@ impl Workspace {
                 this.tell_appearance(cx);
             }),
         ];
+        if let Some(updates) = state.read(cx).updates().cloned() {
+            subscriptions.push(cx.observe(&updates, |_, _, cx| cx.notify()));
+            subscriptions.push(cx.subscribe_in(
+                &updates,
+                window,
+                |this, _, _: &Announcement, window, cx| this.tell_update(window, cx),
+            ));
+            // What was found before the window opened. The window must be complete first.
+            cx.defer_in(window, |this, window, cx| this.tell_update(window, cx));
+        }
         // Messages are drawn by the web view of the OS when the settings ask for it and the
         // OS has one; the state then prepares pages for it.
         let wants_web =
@@ -561,6 +589,7 @@ impl Workspace {
             && state
                 .folder()
                 .is_some_and(|folder| matches!(folder.kind, FolderKind::Sent | FolderKind::Drafts));
+        let look = state.list_look();
         let selected = state.selected;
         let listed: Vec<Message> = state.listed().into_iter().cloned().collect();
         let terms = state.highlight_terms();
@@ -595,6 +624,7 @@ impl Workspace {
                 terms: terms.iter().map(String::as_str).collect(),
                 excerpts,
             });
+            list.delegate_mut().look = look;
             list.delegate_mut().set_messages(
                 &references,
                 sent_folder,
@@ -625,7 +655,8 @@ impl Workspace {
                         list.set_selected_index(index, window, cx);
                     }
                     if let Some(index) = index {
-                        list.scroll_to_item(index, ScrollStrategy::Center, window, cx);
+                        // A row already in view stays where it is.
+                        list.scroll_to_item(index, ScrollStrategy::Nearest, window, cx);
                     }
                 });
                 // A new message starts at its top.
@@ -854,6 +885,7 @@ impl Workspace {
                 self.tell_appearance(cx);
             }
             "settings" => crate::settings::open(self, window, cx),
+            "update" => self.update_rustlook(window, cx),
             "quit" => cx.quit(),
             "compose" | "reply" | "reply_all" | "forward" => self.write(command, window, cx),
             "send" | "attach" | "remove_attachment" | "discard_draft" => {
@@ -916,6 +948,101 @@ impl Workspace {
             self.state
                 .update(cx, |state, cx| state.set_web_view(Some(dark), cx));
         }
+    }
+
+    /// Does the next step of an update: looks for one, installs it, starts again on it. An
+    /// update Rustlook cannot install is left to the user, on the page of the release.
+    fn update_rustlook(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(updates) = self.state.read(cx).updates().cloned() else {
+            window.push_notification(t(Text::UpdatesNotHere), cx);
+            return;
+        };
+        match updates.read(cx).status().clone() {
+            Status::Available(offer) if offer.file.is_some() => {
+                updates.update(cx, |updates, cx| updates.install(cx));
+            }
+            Status::Available(offer)
+            | Status::Failed {
+                offer: Some(offer), ..
+            } => cx.open_url(&offer.page),
+            Status::Installed(_) if self.compose.is_some() => {
+                window.push_notification(t(Text::UpdateCloseMessage), cx);
+            }
+            Status::Installed(_) => updates.update(cx, |updates, cx| updates.restart(cx)),
+            Status::Unknown | Status::UpToDate | Status::Failed { offer: None, .. } => {
+                updates.update(cx, |updates, cx| updates.check(cx));
+            }
+            Status::Checking | Status::Downloading { .. } | Status::Installing(_) => {}
+        }
+    }
+
+    /// What the button of an update says, and whether it does something now.
+    fn update_label(status: &Status) -> Option<(String, bool)> {
+        Some(match status {
+            Status::Available(offer) => {
+                let verb = if offer.file.is_some() {
+                    Text::UpdateTo
+                } else {
+                    Text::UpdateDownload
+                };
+                (format!("{} {}", t(verb), offer.name()), true)
+            }
+            Status::Downloading { offer, percent } => {
+                let text = t(Text::UpdateDownloading);
+                (format!("{text} {} ({percent} %)", offer.name()), false)
+            }
+            Status::Installing(offer) => (
+                format!("{} {}…", t(Text::UpdateInstalling), offer.name()),
+                false,
+            ),
+            Status::Installed(_) => (t(Text::UpdateRestart).to_owned(), true),
+            Status::Failed {
+                offer: Some(offer), ..
+            } => (
+                format!("{} {}", t(Text::UpdateDownload), offer.name()),
+                true,
+            ),
+            Status::Unknown
+            | Status::Checking
+            | Status::UpToDate
+            | Status::Failed { offer: None, .. } => return None,
+        })
+    }
+
+    /// Tells where the update stands, with the button of its next step.
+    fn tell_update(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        /// One notification at a time: the next step replaces the one before.
+        struct UpdateNotice;
+        let updates = self.state.read(cx).updates().cloned();
+        let Some(status) = updates
+            .and_then(|updates| updates.update(cx, |updates, _| updates.take_announcement()))
+        else {
+            return;
+        };
+        // Over the folders: the web view of the reading pane would cover it on the right.
+        let notice = Notification::info(crate::settings::update_status(&status))
+            .id::<UpdateNotice>()
+            .placement(Anchor::BottomLeft);
+        let notice = match Self::update_label(&status) {
+            Some((label, true)) => {
+                let workspace = cx.entity().downgrade();
+                notice.action(move |_, _, cx| {
+                    let workspace = workspace.clone();
+                    Button::new("update-notice")
+                        .primary()
+                        .xsmall()
+                        .label(label.clone())
+                        .on_click(cx.listener(move |notice, _, window, cx| {
+                            notice.dismiss(window, cx);
+                            _ = workspace.update(cx, |workspace, cx| {
+                                workspace.update_rustlook(window, cx);
+                            });
+                        }))
+                })
+            }
+            _ => notice,
+        };
+        window.push_notification(notice, cx);
     }
 
     /// The compose pane, when a message is being written.
@@ -1900,6 +2027,9 @@ impl Workspace {
         let failed = state.failed_actions.first().cloned();
         let demo = state.demo;
         let read_only = state.is_read_only();
+        let update = state
+            .updates()
+            .and_then(|updates| Self::update_label(updates.read(cx).status()));
         // The welcome screen has its own button.
         let can_sign_in = state.can_sign_in() && state.account.is_some();
         StatusBar::new()
@@ -1958,9 +2088,22 @@ impl Workspace {
                     }),
             )
             .right(
-                div()
+                h_flex()
+                    .gap_3()
                     .text_xs()
                     .text_color(cx.theme().muted_foreground)
+                    .when_some(update, |bar, (label, enabled)| {
+                        bar.child(
+                            Button::new("status-update")
+                                .primary()
+                                .xsmall()
+                                .label(label)
+                                .disabled(!enabled)
+                                .on_click(cx.listener(|this, _, window, cx| {
+                                    this.perform("update", window, cx);
+                                })),
+                        )
+                    })
                     .child(format!("{unread} {}", t(Text::Unread))),
             )
     }
@@ -2067,6 +2210,7 @@ impl Render for Workspace {
             OpenAttachment => "open_attachment",
             OpenInOutlook => "open_in_outlook",
             ToggleTheme => "toggle_theme",
+            UpdateRustlook => "update",
             OpenSettings => "settings",
             Quit => "quit",
         );

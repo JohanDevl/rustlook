@@ -33,9 +33,9 @@ use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::Threading::{OpenProcess, PROCESS_SYNCHRONIZE, WaitForSingleObject};
 use windows::Win32::UI::WindowsAndMessaging::{
     CW_USEDEFAULT, CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetClientRect,
-    GetMessageW, MSG, PM_REMOVE, PeekMessageW, PostMessageW, PostQuitMessage, RegisterClassW,
-    SW_HIDE, SW_SHOW, SetForegroundWindow, ShowWindow, TranslateMessage, WINDOW_EX_STYLE, WM_APP,
-    WM_CLOSE, WM_SIZE, WNDCLASSW, WS_OVERLAPPEDWINDOW,
+    GetMessageW, IsWindowVisible, MSG, PM_REMOVE, PeekMessageW, PostMessageW, PostQuitMessage,
+    RegisterClassW, SW_HIDE, SW_SHOW, SetForegroundWindow, ShowWindow, TranslateMessage,
+    WINDOW_EX_STYLE, WM_APP, WM_CLOSE, WM_SIZE, WNDCLASSW, WS_OVERLAPPEDWINDOW,
 };
 use windows::core::{HSTRING, PCWSTR, PWSTR, w};
 
@@ -235,6 +235,19 @@ impl Engine for WebView2Engine {
 
     fn hide(&self) -> BoxFuture<'_, Result<(), BridgeError>> {
         Box::pin(self.request(UiRequest::Hide))
+    }
+
+    fn is_shown(&self) -> BoxFuture<'_, bool> {
+        Box::pin(async move {
+            let slot = self.host.lock().await;
+            slot.as_ref()
+                .filter(|host| host.alive())
+                // SAFETY: only asks about a window handle, which any thread may do; a handle
+                // that is gone is not visible.
+                .is_some_and(|host| unsafe {
+                    IsWindowVisible(HWND(host.window as *mut _)).as_bool()
+                })
+        })
     }
 
     fn is_running(&self) -> BoxFuture<'_, bool> {

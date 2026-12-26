@@ -22,6 +22,7 @@ pub mod queue;
 pub mod redact;
 pub mod request;
 pub mod session;
+pub mod settings;
 
 pub use bridge::{Bridge, BridgeExt, MockBridge};
 pub use error::BridgeError;

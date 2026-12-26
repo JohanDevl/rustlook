@@ -16,7 +16,7 @@ Suivi des jalons, des décisions et des problèmes ouverts. Mis à jour à chaqu
 | M6 | Temps réel et notifications (bonus) | À faire |
 | M7 | Calendrier en lecture seule (bonus) | À faire |
 | M8 | Serveur MCP (bonus) | À faire |
-| M9 | Packaging et finitions (bonus) | **En cours** : releases automatiques à chaque push sur `main` qui porte une nouvelle version de `Cargo.toml` : tag `v<version>` créé puis release publiée (`.github/workflows/release.yml`) : `.dmg`/`.zip` de `Rustlook.app` (macOS arm64), `.exe` (Windows x64), AppImage, `.deb`, `.tar.gz` (Linux x64, Ubuntu 22.04), `rustlook-dev` pour chaque OS, sommes SHA-256, notes générées. **v0.1.0 et v0.2.0 publiées le 2026-12-17** (9 fichiers chacune). Paquet macOS lancé en local (signature ad hoc, icône, bundle) ; fichiers Windows et Linux contrôlés dans leur forme et leur contenu, pas encore lancés sur ces OS. Reste : signature Apple et Microsoft, `.msi`, captures d'écran |
+| M9 | Packaging et finitions (bonus) | **En cours** : releases automatiques à chaque push sur `main` qui porte une nouvelle version de `Cargo.toml` : tag `v<version>` créé puis release publiée (`.github/workflows/release.yml`) : `.dmg`/`.zip` de `Rustlook.app` (macOS arm64), `.exe` (Windows x64), AppImage, `.deb`, `.tar.gz` (Linux x64, Ubuntu 22.04), `rustlook-dev` pour chaque OS, sommes SHA-256, notes générées. Chaque push sur `develop` publie les mêmes fichiers en pré-release `nightly-<date>-<heure>` (UTC). **v0.1.0 et v0.2.0 publiées le 2026-12-17** (9 fichiers chacune). Paquet macOS lancé en local (signature ad hoc, icône, bundle) ; fichiers Windows et Linux contrôlés dans leur forme et leur contenu, pas encore lancés sur ces OS. Mises à jour depuis l'application, canaux stable et nightly. Reste : signature Apple et Microsoft, `.msi`, captures d'écran |
 
 **Essais sur la vraie boîte (macOS, 2026-12-16).** Lecture : `read-check` passe (propriétaire,
 22 dossiers, liste, corps, image intégrée, recherche serveur, annuaire, sync). Écritures :
@@ -303,12 +303,34 @@ travail locales, non versionnées.
     seuls les collègues chargent les leurs sans demander), `"ask"` ou `"always"` (comme
     Outlook) ; jamais dans le courrier indésirable ; les images jointes au mail
     s'affichent toujours.
+35. **Mises à jour depuis l'application** : canal `stable` (les releases, par défaut) ou
+    `nightly` (les pré-releases), recherche au démarrage puis toutes les 6 h, installation et
+    redémarrage au clic. Jamais de retour à une version plus ancienne, à cause du schéma du
+    cache.
+36. **Les réglages d'Outlook dans Rustlook** (complète la décision 34). La même fenêtre a
+    ceux de Rustlook, enregistrés dans `config.toml` à chaque changement, et ceux de la boîte,
+    page par page comme dans Outlook sur le web, lus et enregistrés sur le serveur
+    (`owa::settings`). Rien ne part avant « Enregistrer » ; après l'écriture tout est relu, et
+    ce que le serveur n'a pas gardé est dit. Les réponses automatiques demandent une
+    confirmation.
+    - Rustlook suit la densité et les lignes de la liste, le moment où un message est marqué
+      comme lu, ce qui s'ouvre après un déplacement, le champ Cci. Les autres disent qu'ils
+      n'agissent que dans Outlook sur le web.
+    - Ce qui a son propre éditeur (règles, signatures, catégories…) a un lien vers Outlook.
+    - Deux familles d'écritures de plus (décision 17) : `settings`, dans `PROVEN` depuis
+      l'essai `write-check --settings` du 2026-12-26, et `replies`, **pas encore** : sur
+      Outlook Web les réponses automatiques sont en lecture seule.
+    - `GetOwaUserConfiguration` donnerait presque tout d'un coup, mais sa réponse porte des
+      jetons de téléchargement : jamais demandé.
 
 ## Problèmes ouverts
 
 - **Windows sans « Rester connecté » ni compte Windows d'entreprise** : avec WebView2,
   la connexion est redemandée à chaque démarrage (décision 18). Le README le dit et donne
   le réglage qui l'évite.
+- **Écriture des réponses automatiques à essayer** avec `rustlook-dev write-check --replies` et
+  l'accord du propriétaire de la boîte. L'essai refuse de démarrer tant qu'elles sont activées.
+  Ensuite seulement, `replies` passe à `true` dans `PROVEN`.
 - **Réponses non rattachées côté serveur.** Une réponse ou un transfert est un nouveau
   message avec l'original cité : sans `ReplyToItem`, Outlook peut ne pas le ranger dans la
   conversation d'origine ni marquer l'original comme répondu. À écrire (`CreateItem` avec
@@ -330,6 +352,10 @@ travail locales, non versionnées.
 - **Tests réels sur Windows et Linux.** Le développement se fait sur macOS. La CI lance le
   vrai moteur de chaque OS sur une page locale (`engine-check`), mais les critères qui
   demandent une vraie session (`whoami`) devront être vérifiés à la main sur Windows et Linux.
+- **Mise à jour jamais jouée de bout en bout.** Il faut deux versions publiées qui la
+  contiennent. Le remplacement est testé sur des fichiers temporaires (avec `ditto` et
+  `codesign` sur macOS). Restent à essayer à la main sur chaque OS : une vraie mise à jour, le
+  redémarrage, et le `.deb` par `pkexec`, qui n'a été lancé nulle part.
 - **Toolchains anciennes sur macOS récent.** Sur la machine de développement, Rust 1.96 et
   antérieur ne chargent plus les proc-macros (éditeur de liens du système trop récent).
   D'où la toolchain épinglée.

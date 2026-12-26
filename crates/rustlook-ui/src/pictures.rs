@@ -22,7 +22,7 @@ const MAX_BYTES: u64 = 15 * 1024 * 1024;
 const TIMEOUT: Duration = Duration::from_secs(20);
 const MAX_REDIRECTS: u32 = 5;
 /// Says nothing about the user or the version.
-const USER_AGENT: &str = "Rustlook";
+pub(crate) const USER_AGENT: &str = "Rustlook";
 
 /// Whether `address` is this computer or a private network.
 fn is_local_address(address: IpAddr) -> bool {

@@ -10,17 +10,24 @@ use std::path::PathBuf;
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
-use gpui_kit::{AppContext as _, Context, EventEmitter, Image, ImageFormat, Task};
+use gpui_kit::{AppContext as _, Context, Entity, EventEmitter, Image, ImageFormat, Task};
 use rustlook_core::attachments::data_url;
 use rustlook_core::compose::{Draft, Original, QuoteLabels};
-use rustlook_core::config::{self, Config, RemotePictures};
+use rustlook_core::config::{Config, RemotePictures};
 use rustlook_core::engine::{EngineError, EngineResult, MailEngine};
 use rustlook_core::html::{Document, ImageSource, PageOptions, web_page};
-use rustlook_core::source::{Session, SourceError, WriteKind};
+use rustlook_core::source::{Session, SourceError, WriteKind, Writes};
 use rustlook_core::store::{
     Account, Attachment, Folder, FolderKind, Message, OutboxEntry, Recipient, SearchHit,
     SearchQuery,
 };
+
+use crate::updates::Updates;
+
+mod outlook;
+mod preferences;
+
+pub use outlook::{Density, ListLook, MailboxSettings, Saved};
 
 /// How many messages of a folder are listed at once.
 const LIST_LIMIT: usize = 5000;
@@ -169,8 +176,17 @@ pub struct AppState {
     /// Whether the session answered the last time it was used.
     connected: bool,
     config: Config,
+    /// The changes of the mailbox this run may make at most: the connection to the mailbox
+    /// was opened for these.
+    granted: Writes,
+    /// The settings of the mailbox, shared with Outlook on the web.
+    outlook: MailboxSettings,
+    /// Whether the text of old messages was dropped from the cache in this run.
+    old_bodies_dropped: bool,
     /// Where the settings are written when the user changes one from the window.
     config_path: Option<PathBuf>,
+    /// The updates of Rustlook itself, for a build that has any.
+    updates: Option<Entity<Updates>>,
     /// Whether this is the in-memory demo mailbox.
     pub demo: bool,
     pub account: Option<Account>,
@@ -231,6 +247,9 @@ pub enum EngineRuntime {
 impl AppState {
     pub fn new(engine: MailEngine, config: Config, demo: bool) -> Self {
         AppState {
+            granted: engine.writes(),
+            outlook: MailboxSettings::default(),
+            old_bodies_dropped: false,
             engine,
             engine_runtime: if demo {
                 EngineRuntime::Gpui
@@ -243,6 +262,7 @@ impl AppState {
             heads: HashSet::new(),
             config,
             config_path: None,
+            updates: None,
             demo,
             account: None,
             folders: Vec::new(),
@@ -279,6 +299,17 @@ impl AppState {
     pub fn with_config_path(mut self, path: PathBuf) -> Self {
         self.config_path = Some(path);
         self
+    }
+
+    /// With the updates of Rustlook itself.
+    pub fn with_updates(mut self, updates: Entity<Updates>) -> Self {
+        self.updates = Some(updates);
+        self
+    }
+
+    /// The updates of Rustlook itself. `None` for a build that has none.
+    pub fn updates(&self) -> Option<&Entity<Updates>> {
+        self.updates.as_ref()
     }
 
     pub fn config(&self) -> &Config {
@@ -671,6 +702,10 @@ impl AppState {
         } else {
             self.reload(cx);
         }
+        if self.connected {
+            self.drop_old_bodies();
+            self.read_settings_once(cx);
+        }
     }
 
     /// Checks for new mail from now on: often while Rustlook is in front, rarely otherwise.
@@ -788,7 +823,7 @@ impl AppState {
         }
         self.folder_id = Some(folder_id);
         self.search = None;
-        self.close_message();
+        self.close_message(cx);
         self.reload_messages(cx);
         cx.emit(StateEvent::SelectionChanged);
     }
@@ -805,7 +840,7 @@ impl AppState {
         if text.is_empty() {
             self.search_task = None;
             if self.search.take().is_some() {
-                self.close_message();
+                self.close_message(cx);
                 self.reload_messages(cx);
                 cx.emit(StateEvent::SelectionChanged);
             }
@@ -823,7 +858,7 @@ impl AppState {
             hits: Vec::new(),
             server: ServerSearch::NotAsked,
         });
-        self.close_message();
+        self.close_message(cx);
         self.reload_messages(cx);
         cx.emit(StateEvent::SelectionChanged);
         self.schedule_server_search(cx);
@@ -906,7 +941,8 @@ impl AppState {
     }
 
     /// Nothing selected, nothing in the reading pane.
-    fn close_message(&mut self) {
+    fn close_message(&mut self, cx: &mut Context<Self>) {
+        self.leave_message(None, cx);
         self.selected = None;
         self.opened = None;
         self.open_generation += 1;
@@ -925,6 +961,7 @@ impl AppState {
         match id {
             Some(id) => self.open(id, cx),
             None => {
+                self.leave_message(None, cx);
                 self.opened = None;
                 cx.notify();
             }
@@ -948,6 +985,7 @@ impl AppState {
     }
 
     fn open(&mut self, id: i64, cx: &mut Context<Self>) {
+        self.leave_message(Some(id), cx);
         let store = self.engine.store();
         let Some(message) = store.message(id).ok().flatten() else {
             self.opened = None;
@@ -1078,7 +1116,7 @@ impl AppState {
         }
         // A mailbox that is only read keeps its unread marks.
         if unread && self.engine.may(WriteKind::Marks) {
-            self.mark_read(&[id], true, cx);
+            self.message_seen(id, cx);
         }
     }
 
@@ -1100,37 +1138,6 @@ impl AppState {
                 || self.images_allowed.contains(&message.id)
                 || self.config.is_trusted_sender(&message.sender.address)
         })
-    }
-
-    /// Writes the settings to their file, when the app has one.
-    fn save_config(&self) {
-        if let Some(path) = &self.config_path
-            && let Err(error) = self.config.save(path)
-        {
-            // The change holds until the app closes all the same.
-            tracing::warn!(%error, "the settings could not be saved");
-        }
-    }
-
-    /// Which messages load their pictures from the web without asking. The open message is
-    /// drawn again at once.
-    pub fn set_remote_pictures(&mut self, policy: RemotePictures, cx: &mut Context<Self>) {
-        if self.config.images.remote == policy {
-            return;
-        }
-        self.config.images.remote = policy;
-        self.save_config();
-        self.redraw_body(cx);
-        cx.notify();
-    }
-
-    /// The theme the settings ask for. The window applies it.
-    pub fn set_theme(&mut self, theme: config::Theme, cx: &mut Context<Self>) {
-        if self.config.general.theme != theme {
-            self.config.general.theme = theme;
-            self.save_config();
-            cx.notify();
-        }
     }
 
     /// Draws the open message again from what is known now: its pictures, the words searched
@@ -1373,6 +1380,7 @@ impl AppState {
         if !ids.is_empty() {
             // A conversation with anything unread is marked read; one all read, unread.
             let read = self.all_targets(|message| message.is_read);
+            self.forget_seen(&ids);
             self.mark_read(&ids, !read, cx);
         }
     }
@@ -1400,19 +1408,28 @@ impl AppState {
         };
         let ids = self.target_ids();
         let position = self.position(id).unwrap_or_default();
+        self.forget_seen(&ids);
         let outcome = action(&self.engine, &ids);
         let removed = matches!(outcome, Ok(count) if count > 0);
         self.after_action(outcome, cx);
         if removed && self.position(id).is_none() {
             let next = {
                 let listed = self.listed();
-                listed
-                    .get(position)
-                    .or(listed.last())
+                self.place_after_removal(position)
+                    .and_then(|place| listed.get(place).or(listed.last()))
                     .map(|message| message.id)
             };
-            self.selected = None;
-            self.select(next, cx);
+            match next {
+                Some(next) => {
+                    self.selected = None;
+                    self.select(Some(next), cx);
+                }
+                None => {
+                    self.close_message(cx);
+                    cx.emit(StateEvent::SelectionChanged);
+                    cx.notify();
+                }
+            }
         }
     }
 
