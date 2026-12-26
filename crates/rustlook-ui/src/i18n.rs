@@ -92,6 +92,8 @@ texts! {
     To: "To", "À";
     Cc: "Cc", "Cc";
     Me: "me", "moi";
+    CopyAddress: "Copy address", "Copier l'adresse";
+    MorePeople: "more", "de plus";
     Attachments: "Attachments", "Pièces jointes";
     RemoteImagesBlocked: "Remote pictures are blocked to protect your privacy.", "Les images distantes sont bloquées pour protéger votre vie privée.";
     ShowImages: "Show pictures", "Afficher les images";

@@ -211,9 +211,15 @@ impl ComposeView {
             focus: cx.focus_handle(),
             _subscriptions: subscriptions,
         };
-        // A reply already knows whom it goes to: the cursor starts in the text.
+        // A reply already knows whom it goes to: the cursor starts in the text. A message to
+        // someone picked in the window, with nothing written yet, starts with its subject.
         let first = if view.draft.recipient_count() == 0 {
             Field::To
+        } else if view.draft.kind == ComposeKind::New
+            && view.draft.subject.is_empty()
+            && view.draft.body.is_empty()
+        {
+            Field::Subject
         } else {
             Field::Body
         };
