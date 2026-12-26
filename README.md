@@ -203,6 +203,10 @@ Dependencies point one way: `ui -> core -> (bridge, store)` and `mcp -> core`.
 pull requests from `develop`, and releases are tagged on `main`. A merge into `main` needs CI
 to pass on Linux, Windows and macOS.
 
+An issue stays open until its fix is released. GitHub closes an issue as soon as `Fixes #12`
+reaches `develop`, so write `Fixes-in-release: #12` in the commit message instead, on one line
+for each issue: the release workflow closes it once the version is published.
+
 ## Security
 
 See [SECURITY.md](SECURITY.md) for the threat model and how to report a vulnerability.
