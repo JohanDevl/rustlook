@@ -13,8 +13,9 @@ A native, keyboard-first client for Outlook (Microsoft 365), written in Rust wit
 
 > [!NOTE]
 > Early development. Rustlook reads, searches, files and writes mail on a Microsoft 365
-> mailbox, on Windows, Linux and macOS; every kind of request it makes was tried on a real
-> one. [ROADMAP.md](ROADMAP.md) says what works, what is missing and what comes next;
+> mailbox, on Windows, Linux and macOS; every kind of change it makes was tried on a real one
+> first. The automatic replies can only be looked at, until saving them was tried too.
+> [ROADMAP.md](ROADMAP.md) says what works, what is missing and what comes next;
 > [PLAN.md](PLAN.md) tracks the milestones, the decisions and the open problems.
 
 ## Why
@@ -52,8 +53,46 @@ A release is made by raising the version of `Cargo.toml` (`[workspace.package]`,
 every push to `main`, `.github/workflows/release.yml` reads that version: if the tag
 `v<version>` does not exist yet, it builds and packages for the three OS
 (`scripts/package/`), creates the tag on that commit and publishes the release. A version
-with a suffix (`0.3.0-rc.1`) gives a pre-release. A push to `main` that keeps a released
-version builds nothing.
+with a suffix (`0.3.0-rc.1`) gives a pre-release. A pull request to `main` that does not change
+the version, or that takes one already released, cannot be merged.
+
+Every push to `develop` builds the same files as a **nightly**, to try what comes next before it
+is released: a [pre-release](https://github.com/JohanDevl/rustlook/releases) named
+`nightly-<date>-<time>` (UTC), with files such as `rustlook-nightly-20261226-1530-macos-arm64.dmg`.
+A new push cancels the nightly still being built.
+A nightly uses the same settings and mail cache as the release. If it moved the cache to a newer
+schema, the release refuses to open it afterwards: start the nightly with `RUSTLOOK_HOME` set to a
+folder of its own to keep the two apart.
+
+## Updates
+
+Rustlook looks for a newer version when it starts, then every 6 hours, and tells you in the
+window. Nothing is downloaded or installed before you click **Update**; a second click restarts
+Rustlook on the new version. The command palette has the same command, *Look for an update, or
+install the one found*.
+
+| Installed as | What the click does |
+|---|---|
+| `Rustlook.app` (macOS) | Replaces the app where it is |
+| `.exe` (Windows), AppImage (Linux) | Replaces the file where it is. It keeps its name, even one with an older version in it, so that shortcuts still work |
+| `.deb` (Linux) | Installs the new package with `apt-get`; the system asks for your password (`pkexec`) |
+| Anything else, or a folder you cannot write to | Opens the page of the release |
+
+On macOS, move Rustlook to Applications first: it cannot replace itself inside the disk image.
+
+Settings (`Cmd+,` or `Ctrl+,`) offers two channels, also in `config.toml`:
+
+```toml
+[updates]
+channel = "stable"   # the releases; "nightly" for the pre-releases
+check = true         # false: only look when asked
+```
+
+Rustlook never goes back to an older version, because a newer one may have changed the mail
+cache. Going from nightly to stable therefore waits for the next release.
+
+Versions up to 0.2.0 do not have this: download the next one by hand, once. A copy built from
+source does not update itself.
 
 ## Requirements
 
@@ -102,7 +141,7 @@ Everything is reachable from the keyboard. `Ctrl` is `Cmd` on macOS.
 | `Ctrl+K` | Command palette: every command and every folder |
 | `Ctrl+1` / `2` / `3` | Focus the folders, the list, the reading pane |
 | `i` / `Shift+I` | Show the remote pictures of the open message / always for this sender (by default only colleagues' load by themselves; see Settings) |
-| `Cmd+,` / `Ctrl+,` | Settings: pictures from the web, theme, conversations, closing the window |
+| `Cmd+,` / `Ctrl+,` | Settings: those of Rustlook and those of Outlook |
 | `p` | Open an attachment with the app your OS has for it; programs and scripts are only shown in their folder |
 | `o` | Open Outlook on the web in your browser |
 | `Ctrl+R` | Check for new mail now |
@@ -133,8 +172,27 @@ being written is saved in Drafts before the window closes. Settings has a switch
 instead (`[general] close_to_tray = false` in `config.toml`). Where the desktop shows no such
 icon, as GNOME without the AppIndicator extension, closing the window quits.
 
-Keys can be changed in the `[keys]` table of `config.toml`; `rustlook-dev paths` prints where
-that file, the cache and the browser profile live.
+## Settings
+
+`Cmd+,` or `Ctrl+,` opens two sets of settings in one window. Its search finds a setting by its
+name, its page or its description.
+
+**Rustlook** has the settings of the app on this computer: appearance, language, reading, what
+Rustlook may change in the mailbox, synchronization, browser, keys, updates. They are saved in
+`config.toml` as you change them. `rustlook-dev paths` prints where that file, the cache and the
+browser profile live.
+
+**Outlook** has the settings of the mailbox, on the pages Outlook on the web has them. They are
+read from the mailbox and saved there, so they are the same in both. Nothing changes before
+**Save**, and automatic replies ask for a confirmation.
+
+- Rustlook follows those that make sense in it: the look of the message list, when a message is
+  marked as read, what opens after a message was moved or deleted, the Bcc field. The others say
+  that they only act in Outlook on the web.
+- What has an editor of its own there (rules, signatures, categories, conditional formatting,
+  quick steps and the like) is listed with a button that opens it in your browser.
+- The automatic replies are only shown for now, with a button to change them in Outlook: saving
+  them was not tried on a real mailbox yet. `rustlook --demo` has them working.
 
 Rustlook can be kept from changing the mailbox, entirely or in part:
 
@@ -142,7 +200,7 @@ Rustlook can be kept from changing the mailbox, entirely or in part:
 [mailbox]
 writes = []                    # only read: no mark, no move, no draft, nothing sent
 # writes = ["marks", "moves"]  # read and file, but never write or send
-# kinds: "marks", "moves", "drafts", "send", "attachments"
+# kinds: "marks", "moves", "drafts", "send", "attachments", "settings", "replies"
 ```
 
 Left out, the default, Rustlook does what a mail client does. Sending always asks first.
@@ -169,8 +227,8 @@ Left out, the default, Rustlook does what a mail client does. Sending always ask
 - **Windows keeps the session only where it can** (see Requirements).
 - **Internal APIs.** Everything rests on what Outlook on the web does today. When Microsoft
   changes it, Rustlook breaks until it is updated.
-- **No automatic update, and no signature.** A new version is downloaded by hand, and Windows
-  and macOS warn before they run it.
+- **No signature by Apple or Microsoft.** Windows and macOS warn before they run a file that was
+  downloaded by hand.
 
 ## Build from source
 
@@ -182,6 +240,7 @@ cargo run -p rustlook-ui                   # the app (binary `rustlook`)
 cargo run -p rustlook-ui -- --demo         # the app on an invented mailbox
 cargo run -p rustlook-dev -- engine-check  # checks the web engine, no account needed
 cargo run -p rustlook-dev -- read-check    # reads your mailbox like the app, reports numbers
+cargo run -p rustlook-dev -- settings-check  # reads its settings, reports names only
 cargo run -p rustlook-dev -- --help        # the other developer tools
 cargo test --workspace
 ```
@@ -211,6 +270,11 @@ Dependencies point one way: `ui -> core -> (bridge, store)` and `mcp -> core`.
 `develop` is the default branch. Every pull request targets `develop`; `main` only receives
 pull requests from `develop`, and releases are tagged on `main`. A merge into `main` needs CI
 to pass on Linux, Windows and macOS.
+
+An issue stays open until its fix is released. GitHub closes an issue as soon as `Fixes #12`
+reaches `develop`, so write `Fixes-in-release: #12` in the commit message instead, on one line
+for each issue: the issue moves to In review on `develop`, and the release workflow closes it
+once the version is published.
 
 ## Security
 

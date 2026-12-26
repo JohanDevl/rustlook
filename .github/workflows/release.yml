@@ -9,25 +9,37 @@ name: Release
 # - Linux (x64): an AppImage, a .deb and a .tar.gz
 # - each OS: rustlook-dev, the tool of the read and write checks
 #
-# A push to main that keeps a version already tagged builds nothing. The tag is only created
-# once the three OS are built, so a failed build leaves no tag behind and the next push to
-# main tries again. The ruleset "Protect release tags" keeps a published tag from being
+# branch-policy.yml refuses a pull request to main that keeps the version of main, and a push
+# that keeps a version already tagged builds nothing. The tag is only created once the three
+# OS are built, so a failed build leaves no tag behind and can be run again. The ruleset "Protect release tags" keeps a published tag from being
 # moved or deleted.
 #
+# A push to develop builds the same files as a nightly, to try develop before it reaches main:
+# a GitHub pre-release named nightly-<date>-<time> (UTC), as is its tag. That tag does not
+# start with v on purpose: the ruleset does not cover it, so an old nightly can be deleted,
+# and the notes of a release never take it for the previous version.
+#
+# Each build carries its tag and the date of its commit (RUSTLOOK_BUILD, RUSTLOOK_BUILD_TIME),
+# which rustlook-core compiles in: that is how Rustlook finds newer builds. Only the steps that
+# build have them: rust-cache puts every RUST* variable of a job in its key. Rustlook downloads the
+# files by their names: changing one here means changing `Package::file_name` in
+# crates/rustlook-core/src/update.rs too.
+#
 # Started by hand (workflow_dispatch), it builds the same files as workflow artifacts and
-# publishes nothing.
+# publishes nothing. Such a build has no tag, so it does not look for updates.
 on:
   push:
-    branches: [main]
+    branches: [main, develop]
   workflow_dispatch:
 
 permissions:
   contents: read
 
-# Two pushes to main run one after the other: a release half published is never cancelled.
+# A push to develop cancels the nightly still being built: only the newest one matters. Two
+# pushes to main run one after the other: a release half published is never cancelled.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: false
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'push' && github.ref == 'refs/heads/develop' }}
 
 env:
   CARGO_TERM_COLOR: always
@@ -40,14 +52,19 @@ jobs:
     timeout-minutes: 5
     outputs:
       version: ${{ steps.version.outputs.version }}
+      name: ${{ steps.version.outputs.name }}
+      tag: ${{ steps.version.outputs.tag }}
+      commit_time: ${{ steps.version.outputs.commit_time }}
+      nightly: ${{ steps.version.outputs.nightly }}
       build: ${{ steps.version.outputs.build }}
       release: ${{ steps.version.outputs.release }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
-      # A push to main releases the version of Cargo.toml unless its tag exists; a build by
-      # hand gets the version of Cargo.toml and the number of the run.
+      # A push to main releases the version of Cargo.toml unless its tag exists; a push to
+      # develop always gives a nightly; a build by hand gets the version of Cargo.toml and the
+      # number of the run. `version` goes into the packages, `name` into the file names.
       - id: version
         env:
           EVENT: ${{ github.event_name }}
@@ -58,34 +75,64 @@ jobs:
             echo "::error::the version \"$cargo_version\" of Cargo.toml is not MAJOR.MINOR.PATCH[-PRE]" >&2
             exit 1
           fi
+          commit_time="$(git log -1 --format=%cI)"
+          released=false
           if [ "$EVENT" = push ]; then
-            version="$cargo_version"
             # ls-remote exits with 2 when the tag is missing; any other failure stops here.
             status=0
-            git ls-remote --exit-code --tags "https://github.com/$REPOSITORY.git" "refs/tags/v$version" >/dev/null || status=$?
+            git ls-remote --exit-code --tags "https://github.com/$REPOSITORY.git" "refs/tags/v$cargo_version" >/dev/null || status=$?
             case "$status" in
-              0)
-                echo "v$version is already released: raise the version of Cargo.toml for a new release"
-                build=false
-                release=false
-                ;;
-              2)
-                echo "v$version has no release yet: building it"
-                build=true
-                release=true
-                ;;
+              0) released=true ;;
+              2) ;;
               *)
                 echo "::error::could not list the tags of $REPOSITORY (git ls-remote exited with $status)" >&2
                 exit 1
                 ;;
             esac
-          else
-            version="$cargo_version-dev.$GITHUB_RUN_NUMBER"
-            build=true
-            release=false
           fi
+          nightly=false
+          case "$EVENT:$GITHUB_REF_NAME" in
+            push:develop)
+              stamp="$(date -u +%Y%m%d-%H%M)"
+              name="nightly-$stamp"
+              tag="$name"
+              # Newer than the version of Cargo.toml once it is released, older until then:
+              # package managers then update from a release to a nightly and back.
+              if [ "$released" = true ]; then separator=+; else separator=-; fi
+              version="$cargo_version${separator}nightly.${stamp/-/}"
+              nightly=true
+              build=true
+              release=true
+              echo "building $name ($version)"
+              ;;
+            push:*)
+              version="$cargo_version"
+              name="$version"
+              tag="v$version"
+              if [ "$released" = true ]; then
+                echo "$tag is already released: raise the version of Cargo.toml for a new release"
+                build=false
+                release=false
+              else
+                echo "$tag has no release yet: building it"
+                build=true
+                release=true
+              fi
+              ;;
+            *)
+              version="$cargo_version-dev.$GITHUB_RUN_NUMBER"
+              name="$version"
+              tag=""
+              build=true
+              release=false
+              ;;
+          esac
           {
             echo "version=$version"
+            echo "name=$name"
+            echo "tag=$tag"
+            echo "commit_time=$commit_time"
+            echo "nightly=$nightly"
             echo "build=$build"
             echo "release=$release"
           } >> "$GITHUB_OUTPUT"
@@ -115,8 +162,11 @@ jobs:
           key: release-ubuntu-22.04
       - name: Build and package
         env:
+          RUSTLOOK_BUILD: ${{ needs.version.outputs.tag }}
+          RUSTLOOK_BUILD_TIME: ${{ needs.version.outputs.commit_time }}
           VERSION: ${{ needs.version.outputs.version }}
-        run: scripts/package/linux.sh "$VERSION"
+          NAME: ${{ needs.version.outputs.name }}
+        run: scripts/package/linux.sh "$VERSION" "$NAME"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: rustlook-linux
@@ -143,15 +193,17 @@ jobs:
           key: release
       # rustlook.exe carries the logo as its icon (crates/rustlook-ui/build.rs).
       - name: Build
+        env:
+          RUSTLOOK_BUILD: ${{ needs.version.outputs.tag }}
+          RUSTLOOK_BUILD_TIME: ${{ needs.version.outputs.commit_time }}
         run: cargo build --release --locked -p rustlook-ui -p rustlook-dev
       - name: Package
         env:
-          VERSION: ${{ needs.version.outputs.version }}
+          NAME: ${{ needs.version.outputs.name }}
         run: |
-          version="$VERSION"
           mkdir dist
-          cp target/release/rustlook.exe "dist/rustlook-$version-windows-x64.exe"
-          7z a -tzip "dist/rustlook-dev-$version-windows-x64.zip" ./target/release/rustlook-dev.exe >/dev/null
+          cp target/release/rustlook.exe "dist/rustlook-$NAME-windows-x64.exe"
+          7z a -tzip "dist/rustlook-dev-$NAME-windows-x64.zip" ./target/release/rustlook-dev.exe >/dev/null
           ls -la dist
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
@@ -176,8 +228,11 @@ jobs:
           key: release
       - name: Build and package
         env:
+          RUSTLOOK_BUILD: ${{ needs.version.outputs.tag }}
+          RUSTLOOK_BUILD_TIME: ${{ needs.version.outputs.commit_time }}
           VERSION: ${{ needs.version.outputs.version }}
-        run: scripts/package/macos.sh "$VERSION"
+          NAME: ${{ needs.version.outputs.name }}
+        run: scripts/package/macos.sh "$VERSION" "$NAME"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: rustlook-macos
@@ -203,11 +258,24 @@ jobs:
           merge-multiple: true
       - name: Checksums
         run: cd dist && sha256sum -- * > SHA256SUMS.txt && cat SHA256SUMS.txt
+      # The changes since the previous release. For a nightly, that is the last v* tag of the
+      # repository: it sits on a merge commit of main, which develop does not contain.
       - name: Release notes
+        env:
+          NIGHTLY: ${{ needs.version.outputs.nightly }}
+          VERSION: ${{ needs.version.outputs.version }}
         run: |
-          previous="$(git describe --tags --abbrev=0 --match 'v*' "$GITHUB_SHA^" 2>/dev/null || true)"
+          if [ "$NIGHTLY" = true ]; then
+            previous="$(git for-each-ref --count=1 --sort=-creatordate --format='%(refname:short)' 'refs/tags/v*')"
+          else
+            previous="$(git describe --tags --abbrev=0 --match 'v*' "$GITHUB_SHA^" 2>/dev/null || true)"
+          fi
           range="${previous:+$previous..}$GITHUB_SHA"
           {
+            if [ "$NIGHTLY" = true ]; then
+              echo "A build of \`develop\` (\`$VERSION\`, commit $GITHUB_SHA), to try what the next release will hold. It may be broken: the [latest release](https://github.com/$GITHUB_REPOSITORY/releases/latest) is the stable one."
+              echo
+            fi
             echo "## Download"
             echo
             echo "| OS | File |"
@@ -218,18 +286,42 @@ jobs:
             echo
             echo "\`rustlook-dev\` is the tool of the read and write checks, for trying Rustlook on a new machine. \`SHA256SUMS.txt\` lists the checksum of every file."
             echo
-            echo "## Changes"
+            echo "## Changes${previous:+ since $previous}"
             echo
             git log --no-merges --pretty='- %s' "$range"
           } > "$RUNNER_TEMP/notes.md"
           cat "$RUNNER_TEMP/notes.md"
-      # Creates the tag v<version> on the commit pushed to main, then the release.
+      # Creates the tag on the commit pushed, then the release. GitHub never marks a
+      # pre-release as the latest release.
       - uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2.6.2
         with:
-          tag_name: v${{ needs.version.outputs.version }}
+          tag_name: ${{ needs.version.outputs.tag }}
           target_commitish: ${{ github.sha }}
-          name: v${{ needs.version.outputs.version }}
+          name: ${{ needs.version.outputs.tag }}
           files: dist/*
           body_path: ${{ runner.temp }}/notes.md
-          prerelease: ${{ contains(needs.version.outputs.version, '-') }}
+          prerelease: ${{ needs.version.outputs.nightly == 'true' || contains(needs.version.outputs.version, '-') }}
           fail_on_unmatched_files: true
+
+  # A merge into develop does not close an issue, nor does its nightly: users have the fix
+  # once it is released.
+  # Apart from the release, which is already published if this fails.
+  issues:
+    name: Close the fixed issues
+    needs: [version, release]
+    if: ${{ needs.version.outputs.nightly != 'true' && !contains(needs.version.outputs.version, '-') }}
+    timeout-minutes: 5
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Close the issues
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.version.outputs.version }}
+        run: scripts/fixed-issues.sh released "$VERSION" "$GITHUB_SHA"

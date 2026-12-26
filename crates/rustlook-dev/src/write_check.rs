@@ -16,6 +16,10 @@
 //! - `--replies`, with `--send-to-self`: replies to the message that arrived, to its sender
 //!   and to all, and forwards it, always to the owner only; sends the reply, throws the other
 //!   two away.
+//! - `--settings`: changes one harmless setting of Outlook in each area, and puts it back;
+//! - `--automatic-replies`: the same for the automatic replies, which have to be off and stay so.
+//!
+//! The last two work without the draft.
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -29,6 +33,8 @@ use rustlook_core::owa_source::{OwaSource, Writes};
 use rustlook_core::source::{BodyContent, MailSource, Mailbox};
 use rustlook_core::store::{FolderKind, NewFolder, NewMessage, Recipient};
 
+use crate::settings_trial;
+
 pub struct Options {
     pub kind: EngineKind,
     pub browser_path: Option<PathBuf>,
@@ -38,7 +44,7 @@ pub struct Options {
     /// The kinds of writes the owner of the mailbox agreed to try.
     pub writes: Writes,
     /// Also replies to and forwards the message sent to oneself.
-    pub replies: bool,
+    pub threaded_replies: bool,
     /// Only counts what earlier checks left in the mailbox. Reads, changes nothing.
     pub leftovers: bool,
     /// Moves what earlier checks left to the deleted items. Needs the right to move.
@@ -402,11 +408,20 @@ pub async fn run(options: Options) -> anyhow::Result<()> {
         "--clean moves messages to the deleted items: --moves is needed"
     );
     ensure!(
-        writes.drafts || options.leftovers || options.clean,
-        "every check works on a draft the tool creates: --drafts is needed"
+        writes.drafts
+            || options.leftovers
+            || options.clean
+            || writes
+                == Writes {
+                    settings: writes.settings,
+                    replies: writes.replies,
+                    ..Writes::NONE
+                }
+                && writes != Writes::NONE,
+        "this check works on a draft the tool creates: --drafts is needed"
     );
     ensure!(
-        !options.replies || writes.send,
+        !options.threaded_replies || writes.send,
         "--replies answers the message the check sends to yourself: --send-to-self is needed"
     );
     let mut config = EngineConfig::new(options.profile_dir);
@@ -431,9 +446,17 @@ pub async fn run(options: Options) -> anyhow::Result<()> {
         } else if options.clean {
             clean(bridge.clone(), writes).await
         } else {
-            checks(bridge.clone(), writes, options.replies)
-                .await
-                .map(|()| println!("write check passed"))
+            if writes.drafts {
+                checks(bridge.clone(), writes, options.threaded_replies).await?;
+            }
+            let keys = settings_trial::keys(writes.settings, writes.replies);
+            if !keys.is_empty() {
+                println!("settings: one of each area is changed, then put back.");
+                let source = OwaSource::new(bridge.clone()).allowing(writes);
+                settings_trial::run(&*bridge, &source, &keys).await?;
+            }
+            println!("write check passed");
+            Ok(())
         }
     }
     .await;

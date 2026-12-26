@@ -190,8 +190,8 @@ impl ComposeView {
             }),
         ];
         let view = ComposeView {
+            show_bcc: !draft.bcc.is_empty() || state.read(cx).always_show_bcc(),
             state,
-            show_bcc: !draft.bcc.is_empty(),
             draft,
             to,
             cc,

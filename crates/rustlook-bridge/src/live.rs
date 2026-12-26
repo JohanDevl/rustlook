@@ -227,7 +227,8 @@ impl LiveBridge {
     }
 
     /// Shows the window and waits until the user has signed in, then hides it again.
-    /// Returns at once when the session is already there.
+    /// Returns at once when the session is already there. Closing the window gives up: the
+    /// answer is [`BridgeError::SignInRequired`], and the sign-in can be asked for again.
     pub async fn sign_in(&self, timeout: Duration) -> Result<(), BridgeError> {
         if self.refresh().await? == SessionState::SignedIn {
             return Ok(());
@@ -236,11 +237,19 @@ impl LiveBridge {
         self.engine.show().await?;
         self.after_switch().await?;
         let deadline = tokio::time::Instant::now() + timeout;
+        // An engine may take a moment to bring its window up.
+        let mut shown = false;
         loop {
+            // Before the page is looked at: looking at it would open a new, blank window.
+            let still_shown = self.engine.is_shown().await;
+            if shown && !still_shown {
+                return self.sign_in_abandoned().await;
+            }
+            shown = still_shown;
             match self.refresh().await {
                 Ok(SessionState::SignedIn) => break,
                 Ok(_) => {}
-                // The user closed the window, or the page is between two documents.
+                // The page is between two documents.
                 Err(error) => tracing::debug!(%error, "the page did not answer during the sign-in"),
             }
             if tokio::time::Instant::now() >= deadline {
@@ -265,6 +274,16 @@ impl LiveBridge {
             Err(error) => tracing::debug!(%error, "could not hide the window"),
         }
         Ok(())
+    }
+
+    /// The user closed the window before the end of the sign-in. The engine goes back to
+    /// running without a window, ready for the next attempt.
+    async fn sign_in_abandoned(&self) -> Result<(), BridgeError> {
+        tracing::info!("the sign-in window was closed before the end");
+        self.queue.fetcher().forget().await;
+        self.set_state(SessionState::SignedOut);
+        self.engine.hide().await?;
+        Err(BridgeError::SignInRequired)
     }
 
     /// Stops the engine. The session stays in the browser profile for the next start.
@@ -313,6 +332,8 @@ mod tests {
         url: Arc<std::sync::Mutex<String>>,
         status: Arc<AtomicUsize>,
         shown: AtomicBool,
+        /// Whether the user closed the window.
+        closed: AtomicBool,
         hidden: AtomicBool,
         stopped: AtomicBool,
         opened: AtomicUsize,
@@ -326,6 +347,7 @@ mod tests {
                 url: Arc::new(std::sync::Mutex::new(url.to_owned())),
                 status: Arc::new(AtomicUsize::new(200)),
                 shown: AtomicBool::new(false),
+                closed: AtomicBool::new(false),
                 hidden: AtomicBool::new(false),
                 stopped: AtomicBool::new(false),
                 opened: AtomicUsize::new(0),
@@ -378,12 +400,19 @@ mod tests {
 
         fn show(&self) -> BoxFuture<'_, Result<(), BridgeError>> {
             self.shown.store(true, Ordering::SeqCst);
+            self.closed.store(false, Ordering::SeqCst);
             Box::pin(async { Ok(()) })
         }
 
         fn hide(&self) -> BoxFuture<'_, Result<(), BridgeError>> {
             self.hidden.store(true, Ordering::SeqCst);
             Box::pin(async { Ok(()) })
+        }
+
+        fn is_shown(&self) -> BoxFuture<'_, bool> {
+            Box::pin(async {
+                self.shown.load(Ordering::SeqCst) && !self.closed.load(Ordering::SeqCst)
+            })
         }
 
         fn is_running(&self) -> BoxFuture<'_, bool> {
@@ -511,6 +540,37 @@ mod tests {
         let error = bridge.sign_in(Duration::from_secs(5)).await.unwrap_err();
         assert!(matches!(error, BridgeError::Timeout(_)), "{error}");
         assert_eq!(bridge.session_state(), SessionState::SignedOut);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn closing_the_window_ends_the_sign_in_and_it_can_be_asked_for_again() {
+        let engine = FakeEngine::at(LOGIN);
+        let bridge = Arc::new(bridge(&engine, LiveOptions::default()));
+        bridge.start().await.unwrap();
+        let sign_in = || {
+            let bridge = bridge.clone();
+            tokio::spawn(async move { bridge.sign_in(Duration::from_secs(600)).await })
+        };
+        let first = sign_in();
+        tokio::time::sleep(Duration::from_secs(2)).await;
+        let opened = engine.opened.load(Ordering::SeqCst);
+        engine.closed.store(true, Ordering::SeqCst);
+        let error = first.await.unwrap().unwrap_err();
+        assert!(matches!(error, BridgeError::SignInRequired), "{error}");
+        assert_eq!(bridge.session_state(), SessionState::SignedOut);
+        assert_eq!(
+            engine.opened.load(Ordering::SeqCst),
+            opened,
+            "no blank window takes its place"
+        );
+
+        // Asked for again, the window is on the sign-in, not on a blank page.
+        engine.navigate("about:blank");
+        let second = sign_in();
+        tokio::time::sleep(Duration::from_secs(2)).await;
+        assert_eq!(*engine.navigated_to.lock().unwrap(), [OWA]);
+        second.await.unwrap().unwrap();
+        assert_eq!(bridge.session_state(), SessionState::SignedIn);
     }
 
     #[tokio::test]
