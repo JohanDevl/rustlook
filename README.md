@@ -51,8 +51,16 @@ A release is made by raising the version of `Cargo.toml` (`[workspace.package]`,
 every push to `main`, `.github/workflows/release.yml` reads that version: if the tag
 `v<version>` does not exist yet, it builds and packages for the three OS
 (`scripts/package/`), creates the tag on that commit and publishes the release. A version
-with a suffix (`0.3.0-rc.1`) gives a pre-release. A push to `main` that keeps a released
-version builds nothing.
+with a suffix (`0.3.0-rc.1`) gives a pre-release. A pull request to `main` that does not change
+the version, or that takes one already released, cannot be merged.
+
+Every push to `develop` builds the same files as a **nightly**, to try what comes next before it
+is released: a [pre-release](https://github.com/JohanDevl/rustlook/releases) named
+`nightly-<date>-<time>` (UTC), with files such as `rustlook-nightly-20261226-1530-macos-arm64.dmg`.
+A new push cancels the nightly still being built.
+A nightly uses the same settings and mail cache as the release. If it moved the cache to a newer
+schema, the release refuses to open it afterwards: start the nightly with `RUSTLOOK_HOME` set to a
+folder of its own to keep the two apart.
 
 ## Requirements
 

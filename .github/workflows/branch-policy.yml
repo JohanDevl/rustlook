@@ -1,12 +1,15 @@
 name: Branch policy
 
 # `main` only receives pull requests from `develop`: every change goes through `develop`
-# first. The ruleset of `main` requires this check.
+# first. Every merge into `main` is a release, so it must also raise the version of
+# Cargo.toml. The ruleset of `main` requires the check by its name, "Source is develop":
+# renaming the job means changing the ruleset too.
 on:
   pull_request:
     branches: [main]
 
-permissions: {}
+permissions:
+  contents: read
 
 jobs:
   source:
@@ -25,3 +28,35 @@ jobs:
             exit 1
           fi
           echo "Source is $HEAD_REPO:$HEAD_REF"
+      # The merge of the pull request into main, so the version that main would get.
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - name: Check that the version is a new one
+        run: |
+          version_of() { sed -n 's/^version = "\(.*\)"/\1/p' | head -1; }
+          version="$(version_of < Cargo.toml)"
+          git fetch --quiet --depth=1 origin refs/heads/main
+          main_version="$(git show FETCH_HEAD:Cargo.toml | version_of)"
+          if [ -z "$version" ] || [ -z "$main_version" ]; then
+            echo "::error file=Cargo.toml::could not read the version of Cargo.toml"
+            exit 1
+          fi
+          if [ "$version" = "$main_version" ]; then
+            echo "::error file=Cargo.toml::main is already at version $version. Raise the version of Cargo.toml on develop (then cargo check, for Cargo.lock) before merging into main."
+            exit 1
+          fi
+          # ls-remote exits with 2 when the tag is missing; any other failure stops here.
+          status=0
+          git ls-remote --exit-code --tags origin "refs/tags/v$version" >/dev/null || status=$?
+          case "$status" in
+            0)
+              echo "::error file=Cargo.toml::v$version is already released. Give Cargo.toml a version that was never released."
+              exit 1
+              ;;
+            2) echo "main goes from $main_version to $version" ;;
+            *)
+              echo "::error::could not list the tags (git ls-remote exited with $status)"
+              exit 1
+              ;;
+          esac
