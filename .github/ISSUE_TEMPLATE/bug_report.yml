@@ -12,7 +12,7 @@ body:
     id: version
     attributes:
       label: Rustlook version
-      placeholder: v0.2.0
+      placeholder: v0.2.0, or nightly-20261226-1530
     validations:
       required: true
   - type: dropdown
