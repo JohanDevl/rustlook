@@ -1,8 +1,8 @@
 //! The mail cache: accounts, folders, messages, bodies, search and outbox.
 
 use rustlook_store::{
-    FolderKind, HIGHLIGHT_END, HIGHLIGHT_START, Importance, NewAttachment, NewFolder, NewMessage,
-    OutboxState, Recipient, SearchQuery, Store, StoreError,
+    FolderKind, HIGHLIGHT_END, HIGHLIGHT_START, Importance, Meeting, MessageKind, NewAttachment,
+    NewFolder, NewMessage, OutboxState, Recipient, SearchQuery, Standing, Store, StoreError,
 };
 
 const DAY: i64 = 86_400_000;
@@ -227,6 +227,7 @@ fn a_message_round_trips_with_all_its_fields() {
         size: 12_345,
         change_key: Some("ck1".into()),
         sender_internal: true,
+        kind: Some(MessageKind::Invitation),
     };
     mailbox
         .store
@@ -255,6 +256,7 @@ fn a_message_round_trips_with_all_its_fields() {
     assert_eq!(cached.change_key.as_deref(), Some("ck1"));
     assert!(!cached.has_body);
     assert!(cached.sender_internal);
+    assert_eq!(cached.kind, Some(MessageKind::Invitation));
     assert_eq!(mailbox.store.message(cached.id).unwrap().unwrap(), cached);
 }
 
@@ -1135,4 +1137,74 @@ fn a_photo_and_the_lack_of_one_are_remembered_by_address() {
         .unwrap()
         .unwrap();
     assert_eq!((alan.data, alan.fetched_at), (Some(vec![9]), 200));
+}
+
+#[test]
+fn what_a_message_is_about_is_learned_and_kept_when_a_list_does_not_say() {
+    let mailbox = mailbox();
+    let line = |kind| NewMessage {
+        remote_id: "m1".into(),
+        subject: "Release plan review".into(),
+        kind,
+        ..NewMessage::default()
+    };
+    let put = |kind| {
+        let messages = [line(kind)];
+        mailbox
+            .store
+            .upsert_messages(mailbox.inbox, &messages)
+            .unwrap();
+        mailbox
+            .store
+            .message_by_remote_id(mailbox.account, "m1")
+            .unwrap()
+            .unwrap()
+    };
+    let message = put(None);
+    assert_eq!(message.kind, None, "not known yet");
+    mailbox
+        .store
+        .set_kind(message.id, MessageKind::Invitation)
+        .unwrap();
+    assert_eq!(put(None).kind, Some(MessageKind::Invitation));
+    assert_eq!(
+        put(Some(MessageKind::Cancellation)).kind,
+        Some(MessageKind::Cancellation)
+    );
+}
+
+#[test]
+fn the_meeting_of_a_message_round_trips() {
+    let mailbox = mailbox();
+    mailbox
+        .store
+        .upsert_messages(
+            mailbox.inbox,
+            &[NewMessage {
+                remote_id: "m1".into(),
+                ..NewMessage::default()
+            }],
+        )
+        .unwrap();
+    let id = mailbox
+        .store
+        .message_by_remote_id(mailbox.account, "m1")
+        .unwrap()
+        .unwrap()
+        .id;
+    assert_eq!(mailbox.store.meeting(id).unwrap(), None);
+    let meeting = Meeting {
+        start: Some(DECEMBER),
+        end: Some(DECEMBER + DAY),
+        location: "Salle Turing".into(),
+        organizer: Recipient::new("Grace", "grace@example.com"),
+        standing: Standing::Tentative,
+        conflicts: vec!["Point hebdomadaire".into()],
+        conflict_count: 2,
+        proposed: Some((1, 2)),
+        can_answer: true,
+        ..Meeting::default()
+    };
+    mailbox.store.set_meeting(id, &meeting).unwrap();
+    assert_eq!(mailbox.store.meeting(id).unwrap(), Some(meeting));
 }

@@ -327,6 +327,7 @@ fn write_label(write: Write) -> Text {
         Write::Attachments => Text::WriteAttachments,
         Write::Settings => Text::WriteSettings,
         Write::Replies => Text::WriteReplies,
+        Write::Meetings => Text::WriteMeetings,
     }
 }
 

@@ -27,7 +27,7 @@ use crate::workspace::Workspace;
 mod agents;
 mod browser;
 mod catalogue;
-mod fields;
+pub(crate) mod fields;
 mod outlook;
 mod preferences;
 

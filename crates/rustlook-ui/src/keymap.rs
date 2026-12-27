@@ -51,6 +51,12 @@ actions!(
         OlderInConversation,
         NewerInConversation,
         OpenInOutlook,
+        AcceptMeeting,
+        TentativeMeeting,
+        DeclineMeeting,
+        ProposeTime,
+        RemoveMeeting,
+        JoinMeeting,
         ToggleTheme,
         UpdateRustlook,
         ScrollDown,
@@ -211,6 +217,17 @@ pub const COMMANDS: &[Command] = &[
         ["["]
     ),
     command!("open_in_outlook", OpenInOutlook, OpenInOutlook, ["o"]),
+    command!("accept_meeting", AcceptMeeting, AcceptMeeting, ["y"]),
+    command!(
+        "tentative_meeting",
+        TentativeMeeting,
+        TentativeMeeting,
+        ["t"]
+    ),
+    command!("decline_meeting", DeclineMeeting, DeclineMeeting, ["n"]),
+    command!("propose_time", ProposeTime, ProposeTime, []),
+    command!("remove_meeting", RemoveMeeting, RemoveMeeting, []),
+    command!("join_meeting", JoinMeeting, JoinMeeting, []),
     command!("toggle_theme", ToggleTheme, ToggleTheme, []),
     command!("update", UpdateRustlook, UpdateRustlook, []),
     command!(

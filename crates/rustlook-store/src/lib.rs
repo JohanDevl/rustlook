@@ -19,8 +19,9 @@ mod store;
 pub use error::{Result, StoreError};
 pub use migrations::latest_version;
 pub use models::{
-    Account, Attachment, Folder, FolderKind, Importance, Message, MessageBody, NewAttachment,
-    NewFolder, NewMessage, OutboxEntry, OutboxState, Recipient, UpsertStats,
+    Account, Attachment, Folder, FolderKind, Importance, Meeting, Message, MessageBody,
+    MessageKind, NewAttachment, NewFolder, NewMessage, OutboxEntry, OutboxState, Recipient,
+    Standing, UpsertStats,
 };
 pub use people::{fold, fold_char};
 pub use photos::CachedPhoto;

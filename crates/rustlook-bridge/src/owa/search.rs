@@ -12,6 +12,7 @@ use crate::bridge::Bridge;
 use crate::error::BridgeError;
 use crate::owa::ews::parse_date;
 use crate::owa::items::{MessageSummary, Person};
+use crate::owa::meetings::kind_of_class;
 use crate::request::Request;
 
 pub const SEARCH_PATH: &str = "/searchservice/api/v2/query";
@@ -127,6 +128,8 @@ struct RawSource {
     flag_status: Option<String>,
     #[serde(default)]
     size: i64,
+    #[serde(default)]
+    item_class: Option<String>,
 }
 
 /// The id of a search result as the message lists write it. The search service writes the
@@ -184,6 +187,7 @@ pub fn parse_search(answer: &Value) -> Result<Vec<MessageSummary>, BridgeError> 
             has_attachments: raw.has_attachments,
             importance: raw.importance.unwrap_or_else(|| "Normal".to_owned()),
             size: raw.size,
+            kind: kind_of_class(raw.item_class.as_deref()),
         });
     }
     Ok(found)

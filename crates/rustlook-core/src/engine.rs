@@ -58,6 +58,12 @@ pub enum EngineError {
     /// The forward was saved without the files of its original, which nobody was told yet.
     #[error("the files of the original message are not in this forward")]
     FilesLeftOut,
+    /// The message is not an invitation to answer, or does not call a meeting off.
+    #[error("message {0} has no such meeting")]
+    NotThatMeeting(i64),
+    /// The time proposed ends before it starts, or nobody would be told of it.
+    #[error("the time proposed is not one")]
+    WrongProposal,
     /// This kind of change is not allowed on this mailbox.
     #[error("this change is not enabled for this mailbox")]
     ReadOnly,
@@ -452,10 +458,12 @@ impl MailEngine {
     pub async fn body(&self, message_id: i64) -> EngineResult<MessageBody> {
         let cached = self.store.body(message_id)?;
         // A body cached before Rustlook kept its styled version, or before the message said
-        // whether its sender is a colleague, is fetched once more.
+        // whether its sender is a colleague or whether it is about a meeting, is fetched once
+        // more.
         if let Some(body) = &cached
             && body.rich.is_some()
             && body.sender_checked
+            && body.kind_known
         {
             return Ok(body.clone());
         }
@@ -488,6 +496,7 @@ impl MailEngine {
         }
         self.store
             .replace_attachments(message_id, &fetched.attachments)?;
+        self.store.set_kind(message_id, fetched.kind)?;
         if let Some(internal) = fetched.sender_internal {
             self.store.set_sender_internal(message_id, internal)?;
         }

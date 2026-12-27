@@ -135,6 +135,88 @@ impl Importance {
     }
 }
 
+/// What a message is to a calendar.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
+pub enum MessageKind {
+    /// Mail like any other.
+    #[default]
+    Message,
+    /// An invitation to a meeting, or the new version of one.
+    Invitation,
+    /// Somebody's answer to an invitation.
+    Answer,
+    /// A meeting that is called off.
+    Cancellation,
+}
+
+impl MessageKind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            MessageKind::Message => "message",
+            MessageKind::Invitation => "invitation",
+            MessageKind::Answer => "answer",
+            MessageKind::Cancellation => "cancellation",
+        }
+    }
+
+    pub fn parse(text: &str) -> MessageKind {
+        match text {
+            "invitation" => MessageKind::Invitation,
+            "answer" => MessageKind::Answer,
+            "cancellation" => MessageKind::Cancellation,
+            _ => MessageKind::Message,
+        }
+    }
+
+    /// Whether the message is about a meeting.
+    pub fn is_meeting(self) -> bool {
+        self != MessageKind::Message
+    }
+}
+
+/// Where someone stands with a meeting.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Standing {
+    /// No answer yet, or not known.
+    #[default]
+    Unanswered,
+    Organizer,
+    Accepted,
+    Tentative,
+    Declined,
+}
+
+/// The meeting a message is about. Times are Unix milliseconds.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Meeting {
+    pub start: Option<i64>,
+    pub end: Option<i64>,
+    pub all_day: bool,
+    pub recurring: bool,
+    pub location: String,
+    pub organizer: Recipient,
+    /// The answer of the owner of the mailbox. In somebody's answer: theirs.
+    pub standing: Standing,
+    /// A newer version of the invitation was sent since.
+    pub out_of_date: bool,
+    /// What else is in the calendar at that time.
+    pub conflicts: Vec<String>,
+    /// How many there are, which may be more than those named.
+    pub conflict_count: usize,
+    /// The new time somebody proposes in their answer: start and end.
+    pub proposed: Option<(i64, i64)>,
+    /// The page to join the meeting on, of a service Rustlook knows.
+    pub join_url: Option<String>,
+    /// Whether the message can be answered.
+    pub can_answer: bool,
+    /// Whether the answer can propose another time.
+    pub can_propose: bool,
+    /// Whether the meeting, called off, can be taken out of the calendar.
+    pub can_remove: bool,
+}
+
 /// The header of a message as the server lists it. The body comes separately, on demand.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct NewMessage {
@@ -158,6 +240,8 @@ pub struct NewMessage {
     pub change_key: Option<String>,
     /// Whether the sender belongs to the mailbox's own organization, as the server says.
     pub sender_internal: bool,
+    /// What the message is to a calendar. `None` as long as the server did not say.
+    pub kind: Option<MessageKind>,
 }
 
 /// A message header in the cache.
@@ -188,6 +272,8 @@ pub struct Message {
     pub has_body: bool,
     /// Whether the sender belongs to the mailbox's own organization, as the server says.
     pub sender_internal: bool,
+    /// What the message is to a calendar. `None` as long as the server did not say.
+    pub kind: Option<MessageKind>,
 }
 
 /// The body of a message, once it was fetched.
@@ -203,6 +289,8 @@ pub struct MessageBody {
     /// Whether the message itself said if its sender is a colleague (see
     /// [`Message::sender_internal`]).
     pub sender_checked: bool,
+    /// Whether [`Message::kind`] is known.
+    pub kind_known: bool,
 }
 
 /// A file attached to a message, as the server describes it.

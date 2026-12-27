@@ -5,7 +5,7 @@
 //! Markdown the user typed is kept beside it in the cache, so that a draft opened again is
 //! edited as it was written, not as the HTML it became.
 
-use rustlook_store::{FolderKind, NewMessage, Recipient};
+use rustlook_store::{FolderKind, MessageKind, NewMessage, Recipient};
 
 use crate::compose::{ComposeKind, Draft, Problem};
 use crate::engine::{EngineError, EngineResult, MailEngine, now_millis};
@@ -63,6 +63,7 @@ impl MailEngine {
                 has_attachments: !outgoing.attachments.is_empty() || !draft.carried.is_empty(),
                 size: outgoing.html.len() as i64,
                 change_key: saved.change_key,
+                kind: Some(MessageKind::Message),
                 ..NewMessage::default()
             }],
         )?;

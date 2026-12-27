@@ -117,6 +117,12 @@ texts! {
     RemoteImagesBlocked: "Remote pictures are blocked to protect your privacy.", "Les images distantes sont bloquées pour protéger votre vie privée.";
     ShowImages: "Show pictures", "Afficher les images";
     AlwaysShowFrom: "Always show from this sender", "Toujours afficher pour cet expéditeur";
+    AcceptMeeting: "Accept the invitation", "Accepter l'invitation";
+    TentativeMeeting: "Accept the invitation tentatively", "Accepter provisoirement l'invitation";
+    DeclineMeeting: "Decline the invitation", "Refuser l'invitation";
+    ProposeTime: "Propose another time", "Proposer une autre heure";
+    RemoveMeeting: "Remove from calendar", "Retirer du calendrier";
+    JoinMeeting: "Join the meeting", "Rejoindre la réunion";
     OpenInOutlook: "Open in Outlook on the web", "Ouvrir dans Outlook sur le web";
     BodyUnavailable: "The message could not be loaded.", "Le message n'a pas pu être chargé.";
     Retry: "Retry", "Réessayer";
@@ -301,6 +307,7 @@ texts! {
     WriteAttachments: "Send files", "Envoyer des fichiers";
     WriteSettings: "Change the settings of Outlook", "Modifier les réglages d'Outlook";
     WriteReplies: "Change the automatic replies", "Modifier les réponses automatiques";
+    WriteMeetings: "Answer invitations, after a confirmation", "Répondre aux invitations, après confirmation";
     SyncTitle: "Synchronization", "Synchronisation";
     PollFocused: "Seconds between two checks, in front", "Secondes entre deux vérifications, au premier plan";
     PollBackground: "Seconds between two checks, in the background", "Secondes entre deux vérifications, en arrière-plan";

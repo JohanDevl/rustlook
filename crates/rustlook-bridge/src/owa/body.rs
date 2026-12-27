@@ -7,6 +7,7 @@ use crate::bridge::Bridge;
 use crate::error::BridgeError;
 use crate::owa::ews::{envelope, item_id, property, response_message};
 use crate::owa::items::{Person, RawMailbox, RawPerson};
+use crate::owa::meetings::{self, ItemKind};
 use crate::owa::service_request;
 use crate::request::Request;
 
@@ -91,6 +92,8 @@ pub struct MessageDetails {
     /// message says it: its line in the list calls every sender an outside address.
     /// `None` when the answer has no sender.
     pub from_internal: Option<bool>,
+    /// Whether the message is about a meeting.
+    pub kind: ItemKind,
 }
 
 /// Asks for the body of a message as HTML, with recipients and attachments.
@@ -131,6 +134,7 @@ pub fn parse_item(answer: &Value) -> Result<MessageDetails, BridgeError> {
     };
     let people = |mailboxes: Vec<RawMailbox>| mailboxes.into_iter().map(Person::from).collect();
     Ok(MessageDetails {
+        kind: meetings::kind_of(item).unwrap_or_default(),
         from_internal: raw.from.map(|from| from.mailbox.is_internal()),
         body,
         to: people(raw.to_recipients),
@@ -189,6 +193,7 @@ mod tests {
             matches!(&details.body, BodyText::Html(html) if html.contains("<p>Bonjour Ada,</p>"))
         );
         assert_eq!(details.from_internal, Some(true), "a colleague");
+        assert_eq!(details.kind, ItemKind::Message);
         assert_eq!(details.to.len(), 2);
         assert_eq!(details.to[0].name, "Ada Lovelace");
         assert_eq!(details.to[0].address, "ada.lovelace@example.com");
