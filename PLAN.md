@@ -17,7 +17,7 @@ des fonctionnalités, comparé à Outlook, est dans [ROADMAP.md](ROADMAP.md).
 | M6 | Temps réel et notifications (bonus) | **En cours** : notifications, son, nombre de non lus et « Ne pas déranger » faits (décision 43), testés dans la fenêtre de test, à essayer à la main sur les trois OS. Reste le temps réel : le courrier est relevé toutes les 30 s ou 5 min |
 | M7 | Calendrier en lecture seule (bonus) | À faire |
 | M8 | Agents IA (bonus) | **Construit, à essayer sur la vraie boîte** : serveur MCP local (lecture par dossier ; brouillons, envoi, déplacement, suppression, chacun avec sa permission, tout désactivé par défaut), configuration en un clic de cinq clients, réponse rédigée par Claude Code ou Codex (`w`). Testé sur la boîte de démo en HTTP réel, et avec de faux agents (décision 39) |
-| M9 | Packaging et finitions (bonus) | **En cours** : releases automatiques à chaque push sur `main` qui porte une nouvelle version de `Cargo.toml` : tag `v<version>` créé puis release publiée (`.github/workflows/release.yml`) : `.dmg`/`.zip` de `Rustlook.app` (macOS arm64), `.exe` (Windows x64), AppImage, `.deb`, `.tar.gz` (Linux x64, Ubuntu 22.04), `rustlook-dev` pour chaque OS, sommes SHA-256, notes générées. Chaque push sur `develop` publie les mêmes fichiers en pré-release `nightly-<date>-<heure>` (UTC). **v0.1.0 et v0.2.0 publiées le 2026-12-17** (9 fichiers chacune). Paquet macOS lancé en local (signature ad hoc, icône, bundle) ; fichiers Windows et Linux contrôlés dans leur forme et leur contenu, pas encore lancés sur ces OS. Mises à jour depuis l'application, canaux stable et nightly. Reste : signature Apple et Microsoft, `.msi`, captures d'écran |
+| M9 | Packaging et finitions (bonus) | **En cours** : releases automatiques à chaque push sur `main` qui porte une nouvelle version de `Cargo.toml` : tag `v<version>` créé puis release publiée (`.github/workflows/release.yml`) : `.dmg`/`.zip` de `Rustlook.app` (macOS arm64), `.exe` (Windows x64), AppImage, `.deb`, `.tar.gz` (Linux x64, Ubuntu 22.04), `rustlook-dev` pour chaque OS, sommes SHA-256, notes générées. Chaque push sur `develop` publie les mêmes fichiers en pré-release `nightly-<date>-<heure>` (UTC). **v0.1.0 et v0.2.0 publiées le 2026-12-17** (9 fichiers chacune). Paquet macOS lancé en local (signature ad hoc, icône, bundle) ; fichiers Windows et Linux contrôlés dans leur forme et leur contenu, pas encore lancés sur ces OS. Mises à jour depuis l'application, canaux stable et nightly. Signature Apple prête dans la CI, en attente du certificat (`packaging/macos/SIGNING.md`). Reste : signature Microsoft, `.msi`, captures d'écran |
 
 **Essais sur la vraie boîte (macOS, 2026-12-16).** Lecture : `read-check` passe (propriétaire,
 22 dossiers, liste, corps, image intégrée, recherche serveur, annuaire, sync). Écritures :
@@ -228,7 +228,8 @@ travail locales, non versionnées.
     la famille n'est pas permise, avant de toucher le cache ou le serveur. Sur Outlook Web,
     l'application n'accorde que l'intersection des réglages (`[mailbox] writes`, tout par
     défaut, `[]` pour la lecture seule) et de la liste `PROVEN` du code. Les cinq
-    familles y sont depuis les essais `write-check` des 2026-12-16 et 2026-12-17.
+    familles y sont depuis les essais `write-check` des 2026-12-16 et 2026-12-17. Seule
+    exception : les réponses aux invitations, permises avant leur essai (décision 42).
 18. **Windows : WebView2 par défaut, Chromium au choix.** WebView2 perd les cookies de
     session à l'arrêt, quoi qu'on fasse (marque de crash, `--restore-last-session`, attente
     de 40 s avant l'arrêt : trois essais en CI, même résultat). Rendre ces cookies
@@ -398,16 +399,22 @@ travail locales, non versionnées.
     est en conflit, et la réponse déjà donnée ; elle montre aussi les réponses reçues, avec
     l'heure proposée, et les annulations.
     - Un bouton (ou `y`, `t`, `n`) prépare la réponse dans la carte : message, e-mail ou non à
-      l'organisateur, autre heure. Rien ne part avant « Envoyer la réponse » : c'est la
+      l'organisateur, autre heure. « Suivre » s'y ajoute quand le calendrier dit que la réunion
+      s'y prête (`IsFollowableMeeting`). Rien ne part avant « Envoyer la réponse » : c'est la
       confirmation de la décision 20, sans boîte de dialogue de plus. Le formulaire est dans la
       carte parce que la web view recouvre tout ce qui flotterait sur le message.
     - La réponse part tout de suite et ne passe pas par l'outbox, comme un envoi : elle n'est
       jamais rejouée. Après un échec, Rustlook demande de regarder le calendrier.
-    - Les détails sont lus à part du corps (`GetItem` avec toutes les propriétés, puis l'élément
-      du calendrier) : s'ils échouent, le message s'ouvre quand même. Le cache les garde.
-    - Écritures : `CreateItem` avec `AcceptItem`, `TentativelyAcceptItem`, `DeclineItem` ou
-      `RemoveItem`. Formes EWS standard, **non capturées**. Famille `meetings`, **pas encore**
-      dans `PROVEN` : sur une vraie boîte la carte s'affiche, sans ses boutons de réponse.
+    - Les détails sont lus à part du corps (`GetItem` avec toutes les propriétés, puis
+      `GetCalendarEvent` pour la réunion du calendrier) : s'ils échouent, le message s'ouvre
+      quand même. Le cache les garde. `GetItem` ne donne jamais le lieu, même demandé : seul
+      `GetCalendarEvent` le dit (vu le 2026-12-27 sur de vraies invitations).
+    - Écritures : `RespondToMeetingMessage`, la requête du volet de lecture d'Outlook sur le web,
+      lue dans ses scripts publics le 2026-12-27 (ils n'envoient jamais `AcceptItem`), et
+      `CreateItem` avec `RemoveItem`. Suivre est une réponse `Tentative` avec `Attendance` et
+      `Mode` à 3. Famille `meetings`, dans `PROVEN`
+      depuis le 2026-12-27 **avant son essai**, par choix de l'utilisateur : seule exception à
+      la décision 17.
     - Le lien pour rejoindre vient de l'expéditeur : seules les pages `https` de Teams, Zoom,
       Google Meet et Webex ont un bouton.
     - Les agents ne peuvent pas répondre aux invitations.
@@ -443,10 +450,13 @@ travail locales, non versionnées.
 - **Réponses aux invitations à essayer** avec `rustlook-dev write-check --meetings` et l'accord
   du propriétaire de la boîte. On ne peut pas répondre à sa propre invitation : un autre compte
   doit d'abord en envoyer, avec pour objet « Rustlook write check » suivi de `accept`,
-  `tentative`, `decline`, `propose`, `silent` ou `remove` (cette dernière ensuite annulée).
+  `tentative`, `follow`, `decline`, `propose`, `silent` ou `remove` (cette dernière ensuite annulée).
   L'essai dit ce qui n'a pas été essayé. `write-check --clean --moves` supprime aussi ces
-  invitations : ne pas le lancer avant l'essai. Quand tout a passé, `meetings` passe à `true` dans
-  `PROVEN`. La lecture des détails n'a pas non plus été vue sur une vraie invitation.
+  invitations : ne pas le lancer avant l'essai. Les réponses sont déjà permises dans
+  l'application (décision 42) : si un cas échoue, le corriger ou remettre `meetings` à `false`
+  dans `PROVEN`. Un premier lancement, le 2026-12-27, n'a trouvé aucune invitation à essayer.
+- **Une réunion suivie, relue** : aucune n'a encore été vue. Si le serveur ne rend ni
+  `Attendance` ni `ResponseMode`, la carte dira « provisoire » à la prochaine ouverture.
 - **Marques et déplacements prouvés sur un brouillon de l'outil**, et la suppression sur
   des messages reçus et envoyés : les mêmes requêtes servent aux autres messages, mais
   l'usage réel dans l'application reste à observer.

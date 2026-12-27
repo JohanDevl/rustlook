@@ -120,6 +120,7 @@ texts! {
     AcceptMeeting: "Accept the invitation", "Accepter l'invitation";
     TentativeMeeting: "Accept the invitation tentatively", "Accepter provisoirement l'invitation";
     DeclineMeeting: "Decline the invitation", "Refuser l'invitation";
+    FollowMeeting: "Follow the meeting without attending", "Suivre la réunion sans y participer";
     ProposeTime: "Propose another time", "Proposer une autre heure";
     RemoveMeeting: "Remove from calendar", "Retirer du calendrier";
     JoinMeeting: "Join the meeting", "Rejoindre la réunion";

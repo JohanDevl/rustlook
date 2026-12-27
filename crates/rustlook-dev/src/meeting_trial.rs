@@ -27,9 +27,10 @@ const POLL: Duration = Duration::from_secs(3);
 const QUIET: Duration = Duration::from_secs(15);
 
 /// What to try, by the last word of the subject.
-const TRIALS: [&str; 6] = [
+const TRIALS: [&str; 7] = [
     "accept",
     "tentative",
+    "follow",
     "decline",
     "propose",
     "silent",
@@ -118,8 +119,13 @@ fn reply(word: &str, details: &MeetingDetails) -> anyhow::Result<MeetingReply> {
     let answer = match word {
         "accept" => MeetingAnswer::Accept,
         "decline" => MeetingAnswer::Decline,
+        "follow" => MeetingAnswer::Follow,
         _ => MeetingAnswer::Tentative,
     };
+    ensure!(
+        answer != MeetingAnswer::Follow || details.possible.follow,
+        "follow: Outlook does not let this meeting be followed"
+    );
     let mut reply = MeetingReply::new(answer);
     if word == "silent" {
         reply.notify = false;
@@ -167,13 +173,20 @@ async fn try_answer(
     let wanted = match reply.answer {
         MeetingAnswer::Accept => Standing::Accepted,
         MeetingAnswer::Tentative => Standing::Tentative,
+        MeetingAnswer::Follow => Standing::Followed,
         MeetingAnswer::Decline => Standing::Declined,
     };
+    let shown = std::cell::RefCell::new(Standing::Unanswered);
     until(
         &format!("{word}: the calendar does not show the answer"),
         async || {
             Ok(match meetings::calendar_standing(bridge, calendar).await {
-                Ok(standing) => standing == wanted,
+                Ok(standing) => {
+                    *shown.borrow_mut() = standing;
+                    standing == wanted
+                        // Whether the server tells them apart is part of what is tried.
+                        || (wanted == Standing::Followed && standing == Standing::Tentative)
+                }
                 // A meeting that is declined leaves the calendar.
                 Err(BridgeError::Service { .. }) => reply.answer == MeetingAnswer::Decline,
                 Err(error) => return Err(error.into()),
@@ -182,6 +195,9 @@ async fn try_answer(
     )
     .await?;
     println!("  ok    {word}: the calendar shows the answer");
+    if wanted == Standing::Followed && *shown.borrow() != wanted {
+        println!("        {word}: read back, it is a tentative answer like any other");
+    }
 
     if reply.notify {
         until(

@@ -37,7 +37,7 @@ Milestones, decisions and open problems are in [PLAN.md](PLAN.md).
 | Stay signed in from one start to the next | Partial | Not with WebView2 on Windows when the organization forbids it; `[engine] kind = "chromium"` avoids that |
 | Start from the local cache, read offline | Done | What was synced |
 | Changes made offline go out later | Done | Marks and moves. Writing a message needs the server |
-| Ready-made files for the three OS | Partial | Not signed by Apple or Microsoft. No Intel Mac, no Windows or Linux on ARM |
+| Ready-made files for the three OS | Partial | Not signed by Microsoft; signed by Apple once the project has a [certificate](packaging/macos/SIGNING.md). No Intel Mac, no Windows or Linux on ARM |
 | Tray icon, close to tray | Partial | Not tried by hand yet. Linux needs a desktop that shows tray icons (GNOME: the AppIndicator extension); closing quits elsewhere |
 | Single instance, second start brings the window to front | Partial | The hand-over is tested; the window coming to the front was not tried by hand yet |
 | Start at login | Missing | |
@@ -114,7 +114,7 @@ Milestones, decisions and open problems are in [PLAN.md](PLAN.md).
 | Feature | State | Note |
 |---|---|---|
 | See the calendar | Missing | Read-only first |
-| Answer an invitation | Partial | When, where, conflicts, link to join, answers with a message or another time, cancellations. On a real mailbox the meeting shows but is not answered yet: `rustlook-dev write-check --meetings` has to try it first. Not tried on a real invitation |
+| Answer an invitation | Partial | When, where, conflicts, link to join, answers with a message or another time, follow, cancellations. Allowed on a real mailbox, but the answers were not tried there yet: `rustlook-dev write-check --meetings` does it. |
 | Meeting reminders | Missing | |
 | Contacts, profile card | Partial | A click on the sender or a recipient shows what the directory knows of them. No list of contacts, and the manager is not told |
 

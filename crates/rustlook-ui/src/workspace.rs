@@ -1187,8 +1187,8 @@ impl Workspace {
             "quit" => cx.quit(),
             "compose" | "reply" | "reply_all" | "forward" => self.write(command, window, cx),
             "reply_with_agent" => agent::open(self, window, cx),
-            "accept_meeting" | "tentative_meeting" | "decline_meeting" | "propose_time"
-            | "remove_meeting" | "join_meeting" => {
+            "accept_meeting" | "tentative_meeting" | "decline_meeting" | "follow_meeting"
+            | "propose_time" | "remove_meeting" | "join_meeting" => {
                 // The message being written has the pane, and the meeting is not in sight.
                 if self.compose.is_none() {
                     self.meeting_command(command, window, cx);
@@ -2902,6 +2902,7 @@ impl Render for Workspace {
             AcceptMeeting => "accept_meeting",
             TentativeMeeting => "tentative_meeting",
             DeclineMeeting => "decline_meeting",
+            FollowMeeting => "follow_meeting",
             ProposeTime => "propose_time",
             RemoveMeeting => "remove_meeting",
             JoinMeeting => "join_meeting",

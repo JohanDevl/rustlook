@@ -304,6 +304,7 @@ impl DemoSource {
                 conflict_count: 1,
                 can_answer: true,
                 can_propose: true,
+                can_follow: true,
                 ..organized("Grace Hopper", soon, HOUR)
             },
         );
@@ -909,7 +910,7 @@ impl MailSource for DemoSource {
             if reply.notify {
                 let word = match reply.answer {
                     MeetingAnswer::Accept => "Accepted",
-                    MeetingAnswer::Tentative => "Tentative",
+                    MeetingAnswer::Tentative | MeetingAnswer::Follow => "Tentative",
                     MeetingAnswer::Decline => "Declined",
                 };
                 let sent = state.folder_of(FolderKind::Sent)?;

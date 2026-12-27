@@ -43,8 +43,8 @@
 > [!NOTE]
 > Early development. Rustlook reads, searches, files and writes mail on a Microsoft 365
 > mailbox, on Windows, Linux and macOS; every kind of change it makes was tried on a real one
-> first. The automatic replies and the invitations to meetings can only be looked at, until
-> changing them was tried too.
+> first, except the answers to invitations, which were not tried there yet. The automatic replies
+> can only be looked at, until changing them was tried too.
 > [ROADMAP.md](ROADMAP.md) says what works, what is missing and what comes next;
 > [PLAN.md](PLAN.md) tracks the milestones, the decisions and the open problems.
 
@@ -123,8 +123,9 @@ Each [release](https://github.com/JohanDevl/rustlook/releases) has ready-made fi
 | Windows (x64) | `rustlook-<version>-windows-x64.exe`: a single program, nothing to install |
 | Linux (x64) | `rustlook-<version>-linux-x86_64.AppImage` (make it executable, run it), or `rustlook_<version>_amd64.deb` |
 
-They are not signed by Apple or Microsoft: macOS asks to confirm the first opening (right
-click the app, Open), and Windows SmartScreen may warn (More info, Run anyway).
+The Windows files are not signed: SmartScreen may warn (More info, Run anyway). The notes of each
+release say whether its macOS files are signed by Apple. If they are not, macOS refuses to open
+Rustlook the first time: allow it in System Settings > Privacy & Security, **Open Anyway**.
 `SHA256SUMS.txt` gives the checksum of each file. `rustlook-dev`, also in each release, runs
 the read and write checks that try Rustlook on a new machine.
 
@@ -135,6 +136,7 @@ every push to `main`, `.github/workflows/release.yml` reads that version: if the
 (`scripts/package/`), creates the tag on that commit and publishes the release. A version
 with a suffix (`0.3.0-rc.1`) gives a pre-release. A pull request to `main` that does not change
 the version, or that takes one already released, cannot be merged.
+[Signing the macOS packages](packaging/macos/SIGNING.md) says how to have them signed by Apple.
 
 Every push to `develop` builds the same files as a **nightly**, to try what comes next before it
 is released: a [pre-release](https://github.com/JohanDevl/rustlook/releases) named
@@ -259,12 +261,11 @@ mailbox while you write, and `Enter` on a draft opens it again. Nothing is sent 
 confirm, unless you allow AI agents to send.
 
 An invitation shows when and where the meeting takes place, what else is in your calendar at
-that time, and a button to join it online. You can accept it, accept it tentatively or decline
-it, add a message, propose another time, or change your calendar without telling the organizer.
+that time, and a button to join it online. You can accept it, accept it tentatively, decline
+it or, where Outlook allows it, follow it without attending, add a message, propose another time, or change your calendar without telling the organizer.
 A button only prepares the answer: it leaves once you send it. A cancellation offers to remove
-the meeting from your calendar. For now this works in `rustlook --demo` only. On a real mailbox
-the meeting shows, and `o` opens Outlook on the web to answer: Rustlook refuses to until
-`rustlook-dev write-check --meetings` has tried it there.
+the meeting from your calendar. These answers were not tried on a real mailbox yet: check the first
+ones in Outlook on the web, which `o` opens.
 
 Closing the window leaves Rustlook running: its icon in the menu bar (macOS) or in the
 notification area (Windows, Linux) brings the window back, and so does starting Rustlook

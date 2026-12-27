@@ -2,7 +2,8 @@
 //!
 //! This is where the answers of `rustlook_bridge::owa` become what the cache stores. The
 //! calls that change the mailbox are refused here unless they are allowed, and the app only
-//! allows those that were checked on a real mailbox with its owner watching ([`PROVEN`]).
+//! allows those that were checked on a real mailbox with its owner watching ([`PROVEN`], which
+//! names the one exception).
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -130,6 +131,7 @@ fn meeting(details: MeetingDetails) -> Meeting {
             meetings::Standing::Organizer => Standing::Organizer,
             meetings::Standing::Accepted => Standing::Accepted,
             meetings::Standing::Tentative => Standing::Tentative,
+            meetings::Standing::Followed => Standing::Followed,
             meetings::Standing::Declined => Standing::Declined,
         },
         out_of_date: details.out_of_date,
@@ -139,6 +141,7 @@ fn meeting(details: MeetingDetails) -> Meeting {
         join_url: details.join_url,
         can_answer: details.possible.answer,
         can_propose: details.possible.propose_time,
+        can_follow: details.possible.follow,
         can_remove: details.possible.remove,
     }
 }
@@ -230,8 +233,11 @@ pub use crate::source::Writes;
 /// one setting of each area (messages, display, view, calendar, junk mail) is changed, read
 /// back, and put back, and the others stay as they were.
 ///
-/// The automatic replies have only been read there so far, and no invitation was answered:
-/// `rustlook-dev write-check --meetings` is what tries it.
+/// The automatic replies have only been read there so far.
+///
+/// `meetings` is the one exception to the rule: on 2026-12-27 the owner of the project chose
+/// to allow it before its trial. No answer to an invitation has run on a real mailbox yet, and
+/// `rustlook-dev write-check --meetings` still has to try them.
 pub const PROVEN: Writes = Writes {
     marks: true,
     moves: true,
@@ -240,7 +246,7 @@ pub const PROVEN: Writes = Writes {
     attachments: true,
     settings: true,
     replies: false,
-    meetings: false,
+    meetings: true,
 };
 
 /// Whether replies and forwards made from their original (`ReplyToItem`, `ReplyAllToItem`,
@@ -681,6 +687,7 @@ impl MailSource for OwaSource {
                 match reply.answer {
                     MeetingAnswer::Accept => write::MeetingAnswer::Accept,
                     MeetingAnswer::Tentative => write::MeetingAnswer::Tentative,
+                    MeetingAnswer::Follow => write::MeetingAnswer::Follow,
                     MeetingAnswer::Decline => write::MeetingAnswer::Decline,
                 },
                 html.as_deref(),
@@ -688,7 +695,7 @@ impl MailSource for OwaSource {
                 reply.notify,
             )?;
             let answer = self.write(self.writes.meetings, request).await?;
-            owa::ews::response_messages(&answer)?;
+            owa::ews::check_flat_answer(&answer)?;
             Ok(())
         })
     }

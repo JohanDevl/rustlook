@@ -741,12 +741,12 @@ fn the_app_only_writes_what_was_proven_on_a_real_mailbox() {
     assert_eq!(proven(Writes::ALL), PROVEN);
     assert_eq!(proven(Writes::NONE), Writes::NONE);
     // Every kind was tried on a real mailbox with its owner (see PLAN.md), except changing
-    // the automatic replies and answering an invitation.
+    // the automatic replies, which stays off, and answering an invitation, which the owner
+    // of the project allowed before its trial.
     assert_eq!(
         PROVEN,
         Writes {
             replies: false,
-            meetings: false,
             ..Writes::ALL
         }
     );
@@ -826,9 +826,10 @@ fn calendar() -> Arc<MockBridge> {
     Arc::new(MockBridge::new(|request: &Request| {
         Ok(Response::ok(match request.headers["Action"].as_str() {
             "GetItem" => fixture("get-meeting-request.json"),
-            "CreateItem" => json!({"Body": {"ResponseMessages": {"Items": [
-                {"ResponseClass": "Success", "ResponseCode": "NoError", "Items": []}
-            ]}}}),
+            "GetCalendarEvent" => fixture("get-calendar-event.json"),
+            "RespondToMeetingMessage" => json!({"Body": {
+                "ResponseClass": "Success", "ResponseCode": "NoError"
+            }}),
             other => panic!("unexpected call to {other}"),
         }))
     }))
@@ -842,7 +843,8 @@ async fn an_invitation_is_read_into_the_cache_shape() {
     assert_eq!(meeting.organizer.address, "grace.hopper@example.com");
     assert_eq!(meeting.standing, rustlook_store::Standing::Unanswered);
     assert_eq!(meeting.conflicts, ["Point hebdomadaire"]);
-    assert!(meeting.can_answer && meeting.can_propose && !meeting.can_remove);
+    assert!(meeting.can_answer && meeting.can_propose && meeting.can_follow);
+    assert!(!meeting.can_remove);
 }
 
 #[tokio::test]
@@ -871,15 +873,15 @@ async fn an_invitation_is_answered_in_its_current_version_and_only_when_allowed(
         ..Writes::NONE
     });
     source.answer_meeting("INVITATION", &reply).await.unwrap();
-    assert_eq!(actions(&bridge), ["GetItem", "CreateItem SendAndSaveCopy"]);
+    assert_eq!(actions(&bridge), ["GetItem", "RespondToMeetingMessage"]);
     let requests = bridge.requests();
-    let item = &requests[1].body.as_ref().unwrap()["Body"]["Items"][0];
-    assert_eq!(item["__type"], "TentativelyAcceptItem:#Exchange");
+    let sent = &requests[1].body.as_ref().unwrap()["Body"];
+    assert_eq!(sent["Response"], "Tentative");
     assert_eq!(
-        item["ReferenceItemId"]["ChangeKey"],
+        sent["MeetingMessageId"]["ChangeKey"],
         "CwAAABYAAADkkkkkkkkkkkkkkkkkkkkkkkkkkkkk"
     );
-    let html = item["Body"]["Value"].as_str().unwrap();
+    let html = sent["Notes"]["Value"].as_str().unwrap();
     assert!(
         html.contains("&lt;b&gt;Plutôt jeudi&lt;/b&gt; ?"),
         "what was typed is text: {html}"

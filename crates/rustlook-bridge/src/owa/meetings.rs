@@ -5,8 +5,9 @@
 //! if Outlook Web refused them, the message would still open.
 //!
 //! The details use a whole base shape rather than a list of properties, so that no property
-//! name has to be guessed: whatever Outlook Web leaves out is simply not known. They follow
-//! the documented Exchange Web Services types, not a capture of Outlook Web.
+//! name has to be guessed: whatever Outlook Web leaves out is simply not known. `GetItem`
+//! never says where a meeting takes place, even when asked: `GetCalendarEvent` does, which
+//! reads the meeting in the calendar.
 
 use serde_json::{Value, json};
 
@@ -67,6 +68,9 @@ pub fn kind_of_class(class: Option<&str>) -> Option<ItemKind> {
     })
 }
 
+/// How Outlook Web numbers following a meeting, among the ways to attend one.
+pub(crate) const FOLLOW: u64 = 3;
+
 /// Where someone stands with a meeting.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum Standing {
@@ -76,6 +80,8 @@ pub enum Standing {
     Organizer,
     Accepted,
     Tentative,
+    /// Not attending, but kept posted. To the organizer, a tentative answer.
+    Followed,
     Declined,
 }
 
@@ -94,6 +100,8 @@ fn standing(word: &str) -> Standing {
 pub struct Possible {
     pub answer: bool,
     pub propose_time: bool,
+    /// Following the meeting without attending it.
+    pub follow: bool,
     /// Taking a meeting that was called off out of the calendar.
     pub remove: bool,
 }
@@ -139,6 +147,18 @@ pub fn get_meeting_request(id: &str) -> Request {
     service_request("GetItem", envelope("GetItem", body), true)
 }
 
+/// Asks for a meeting of the calendar.
+pub fn get_calendar_event_request(id: &str) -> Request {
+    let body = json!({
+        "EventIds": [item_id(id)],
+        "ItemShape": {
+            "__type": "ItemResponseShape:#Exchange",
+            "BaseShape": "AllProperties",
+        },
+    });
+    service_request("GetCalendarEvent", envelope("GetCalendarEvent", body), true)
+}
+
 fn text<'a>(item: &'a Value, key: &str) -> &'a str {
     item.get(key).and_then(Value::as_str).unwrap_or_default()
 }
@@ -151,14 +171,23 @@ fn date(item: &Value, key: &str) -> Option<i64> {
     parse_date(text(item, key))
 }
 
-/// The place is a text, or an object that has a name.
+/// The places of a meeting, by name. A link is no place: it is where to join online.
 fn location(item: &Value) -> String {
-    let place = item.get("Location").unwrap_or(&Value::Null);
-    let name = place
-        .as_str()
-        .or_else(|| place.get("DisplayName")?.as_str())
-        .unwrap_or_default();
-    name.trim().to_owned()
+    let name = |place: &Value| {
+        let name = place
+            .as_str()
+            .or_else(|| place.get("DisplayName")?.as_str())?
+            .trim();
+        let link = name.starts_with("https://") || name.starts_with("http://");
+        (!name.is_empty() && !link).then(|| name.to_owned())
+    };
+    let listed = item.get("Locations").and_then(Value::as_array);
+    let names: Vec<String> = listed.into_iter().flatten().filter_map(name).collect();
+    if names.is_empty() {
+        item.get("Location").and_then(name).unwrap_or_default()
+    } else {
+        names.join("; ")
+    }
 }
 
 fn organizer(item: &Value) -> Person {
@@ -213,6 +242,8 @@ fn possible(item: &Value, details: &MeetingDetails) -> Possible {
         return Possible {
             answer,
             propose_time: answer && may_propose,
+            // Only the calendar says it.
+            follow: false,
             remove: details.kind == ItemKind::Cancellation && offers("RemoveItem"),
         };
     }
@@ -223,6 +254,7 @@ fn possible(item: &Value, details: &MeetingDetails) -> Possible {
     Possible {
         answer,
         propose_time: answer && may_propose,
+        follow: false,
         remove: details.kind == ItemKind::Cancellation,
     }
 }
@@ -265,14 +297,28 @@ pub fn parse_meeting(answer: &Value) -> Result<MeetingDetails, BridgeError> {
 fn first_item(answer: &Value) -> Result<&Value, BridgeError> {
     response_message(answer)?
         .pointer("/Items/0")
-        .ok_or_else(|| BridgeError::Decode("GetItem gave no item".into()))
+        .ok_or_else(|| BridgeError::Decode("the answer has no item".into()))
 }
 
 fn own_standing(item: &Value) -> Standing {
-    match standing(text(item, "MyResponseType")) {
+    let known = match standing(text(item, "MyResponseType")) {
         Standing::Unanswered => standing(text(item, "ResponseType")),
         known => known,
+    };
+    if known == Standing::Tentative && followed(item) {
+        Standing::Followed
+    } else {
+        known
     }
+}
+
+/// Whether a tentative answer was to follow the meeting. Outlook Web reads it in either
+/// property, which are left out of a meeting that has none.
+fn followed(item: &Value) -> bool {
+    ["Attendance", "ResponseMode"]
+        .iter()
+        .filter_map(|key| item.get(key))
+        .any(|mode| mode.as_u64() == Some(FOLLOW) || mode.as_str() == Some("Follow"))
 }
 
 /// The answer somebody sent. The class of the message says it too.
@@ -295,8 +341,10 @@ fn sent_standing(item: &Value) -> Standing {
 }
 
 fn join_url(item: &Value) -> Option<String> {
-    Some(text(item, "JoinOnlineMeetingUrl"))
-        .filter(|url| !url.is_empty())
+    ["OnlineMeetingJoinUrl", "JoinOnlineMeetingUrl"]
+        .iter()
+        .map(|key| text(item, key))
+        .find(|url| !url.is_empty())
         .map(str::to_owned)
 }
 
@@ -322,6 +370,8 @@ fn complete(details: &mut MeetingDetails, calendar_item: &Value) {
     if details.recurring || flag(calendar_item, "AllowNewTimeProposal") == Some(false) {
         details.possible.propose_time = false;
     }
+    details.possible.follow =
+        details.possible.answer && flag(calendar_item, "IsFollowableMeeting") == Some(true);
 }
 
 /// The meeting a message is about.
@@ -331,7 +381,9 @@ pub async fn meeting(bridge: &dyn Bridge, id: &str) -> Result<MeetingDetails, Br
     if let Some(calendar_item) = details.calendar_item.clone() {
         // The message alone is enough to show the meeting: one that was declined or removed
         // is no longer in the calendar.
-        let found = bridge.send(get_meeting_request(&calendar_item)).await;
+        let found = bridge
+            .send(get_calendar_event_request(&calendar_item))
+            .await;
         match found.as_ref().map(|answer| first_item(&answer.body)) {
             Ok(Ok(item)) => complete(&mut details, item),
             Ok(Err(error)) => tracing::debug!(%error, "the calendar does not have the meeting"),
@@ -346,7 +398,9 @@ pub async fn calendar_standing(
     bridge: &dyn Bridge,
     calendar_item: &str,
 ) -> Result<Standing, BridgeError> {
-    let answer = bridge.send(get_meeting_request(calendar_item)).await?;
+    let answer = bridge
+        .send(get_calendar_event_request(calendar_item))
+        .await?;
     Ok(own_standing(first_item(&answer.body)?))
 }
 
@@ -359,7 +413,16 @@ mod tests {
 
     /// The answer for one item, made of the invitation of the fixture with some changes.
     fn changed(changes: Value) -> Value {
-        let mut answer = fixture("get-meeting-request.json");
+        changed_in("get-meeting-request.json", changes)
+    }
+
+    /// The same for the meeting in the calendar.
+    fn changed_event(changes: Value) -> Value {
+        changed_in("get-calendar-event.json", changes)
+    }
+
+    fn changed_in(name: &str, changes: Value) -> Value {
+        let mut answer = fixture(name);
         let item = answer
             .pointer_mut("/Body/ResponseMessages/Items/0/Items/0")
             .and_then(Value::as_object_mut)
@@ -416,7 +479,7 @@ mod tests {
         assert_eq!(meeting.start, parse_date("2026-12-17T13:00:00Z"));
         assert_eq!(meeting.end, parse_date("2026-12-17T14:00:00Z"));
         assert!(!meeting.all_day && !meeting.recurring && !meeting.out_of_date);
-        assert_eq!(meeting.location, "Salle Turing");
+        assert_eq!(meeting.location, "", "only the calendar knows the place");
         assert_eq!(meeting.organizer.address, "grace.hopper@example.com");
         assert_eq!(meeting.standing, Standing::Unanswered);
         assert_eq!(meeting.conflicts, ["Point hebdomadaire"]);
@@ -426,6 +489,7 @@ mod tests {
             Possible {
                 answer: true,
                 propose_time: true,
+                follow: false,
                 remove: false
             }
         );
@@ -485,42 +549,105 @@ mod tests {
         assert!(parse_meeting(&changed(json!({"ItemClass": "IPM.Note"}))).is_err());
     }
 
+    #[test]
+    fn the_places_are_named_and_a_link_is_not_one() {
+        let place = |item: Value| location(&item);
+        assert_eq!(place(json!({"Location": " Salle B "})), "Salle B");
+        assert_eq!(
+            place(json!({"Location": {"DisplayName": "Salle B"}, "Locations": []})),
+            "Salle B"
+        );
+        assert_eq!(
+            place(json!({
+                "Location": {"DisplayName": "Salle B"},
+                "Locations": [
+                    {"DisplayName": "Salle B"},
+                    {"DisplayName": "https://teams.microsoft.com/l/meetup-join/x"},
+                    {"DisplayName": ""},
+                    {"DisplayName": "Salle C"},
+                ],
+            })),
+            "Salle B; Salle C"
+        );
+        assert_eq!(
+            place(json!({"Location": {"DisplayName": "https://example.com"}})),
+            ""
+        );
+    }
+
+    /// Outlook Web with the invitation of the fixture, and `event` in the calendar.
+    fn outlook(event: Result<Value, BridgeError>) -> MockBridge {
+        let event = std::sync::Mutex::new(Some(event));
+        MockBridge::new(move |request| {
+            assert!(request.idempotent);
+            let body = &request.body.as_ref().unwrap()["Body"];
+            match request.headers["Action"].as_str() {
+                "GetItem" => {
+                    assert_eq!(body["ItemIds"][0]["Id"], "INVITATION");
+                    Ok(Response::ok(fixture("get-meeting-request.json")))
+                }
+                "GetCalendarEvent" => {
+                    assert_eq!(body["__type"], "GetCalendarEventRequest:#Exchange");
+                    let id = body["EventIds"][0]["Id"].as_str().unwrap();
+                    assert!(id.contains("calendar"), "{id}");
+                    event.lock().unwrap().take().unwrap().map(Response::ok)
+                }
+                other => panic!("unexpected call to {other}"),
+            }
+        })
+    }
+
+    #[tokio::test]
+    async fn the_calendar_knows_the_place_and_whether_the_meeting_can_be_followed() {
+        let read = async |event: Value| meeting(&outlook(Ok(event)), "INVITATION").await.unwrap();
+        let known = read(fixture("get-calendar-event.json")).await;
+        assert_eq!(known.location, "Salle Turing");
+        assert_eq!(known.standing, Standing::Unanswered);
+        assert_eq!(known.conflicts, ["Point hebdomadaire"]);
+        assert!(known.join_url.is_some());
+        assert!(known.possible.answer && known.possible.follow);
+        let other = read(changed_event(json!({"IsFollowableMeeting": false}))).await;
+        assert!(other.possible.answer && !other.possible.follow);
+    }
+
     #[tokio::test]
     async fn the_calendar_knows_the_answer_given_since() {
-        let bridge = MockBridge::new(|request| {
-            let id = &request.body.as_ref().unwrap()["Body"]["ItemIds"][0]["Id"];
-            assert!(request.idempotent);
-            Ok(Response::ok(if id == "INVITATION" {
-                fixture("get-meeting-request.json")
-            } else {
-                changed(json!({
-                    "__type": "CalendarItem:#Exchange",
-                    "ItemClass": "IPM.Appointment",
-                    "MyResponseType": "Tentative",
-                    "ConflictingMeetingCount": 0,
-                    "ConflictingMeetings": [],
-                    "JoinOnlineMeetingUrl": "https://teams.microsoft.com/l/meetup-join/x",
-                }))
-            }))
-        });
-        let meeting = meeting(&bridge, "INVITATION").await.unwrap();
-        assert_eq!(meeting.standing, Standing::Tentative);
-        assert_eq!(meeting.conflict_count, 0);
-        assert!(meeting.join_url.is_some());
-        assert_eq!(bridge.requests().len(), 2);
+        for (changes, standing) in [
+            (json!({"ResponseType": "Accept"}), Standing::Accepted),
+            (json!({"ResponseType": "Tentative"}), Standing::Tentative),
+            (
+                json!({"ResponseType": "Tentative", "Attendance": 0}),
+                Standing::Tentative,
+            ),
+            (
+                json!({"ResponseType": "Tentative", "Attendance": 3}),
+                Standing::Followed,
+            ),
+            (
+                json!({"ResponseType": "Tentative", "ResponseMode": "Follow"}),
+                Standing::Followed,
+            ),
+            (
+                json!({"ResponseType": "Accept", "Attendance": 3}),
+                Standing::Accepted,
+            ),
+        ] {
+            let bridge = outlook(Ok(changed_event(changes.clone())));
+            let meeting = meeting(&bridge, "INVITATION").await.unwrap();
+            assert_eq!(meeting.standing, standing, "{changes}");
+            assert_eq!(bridge.requests().len(), 2);
+        }
     }
 
     #[tokio::test]
     async fn a_meeting_gone_from_the_calendar_still_shows() {
-        let bridge = MockBridge::new(|request| {
-            let id = &request.body.as_ref().unwrap()["Body"]["ItemIds"][0]["Id"];
-            if id == "INVITATION" {
-                Ok(Response::ok(fixture("get-meeting-request.json")))
-            } else {
-                Err(BridgeError::http(500, "gone", None))
-            }
-        });
-        let meeting = meeting(&bridge, "INVITATION").await.unwrap();
-        assert_eq!(meeting.location, "Salle Turing");
+        let gone = json!({"Body": {"ResponseMessages": {"Items": [
+            {"ResponseClass": "Error", "ResponseCode": "ErrorItemNotFound"}
+        ]}}});
+        for event in [Ok(gone), Err(BridgeError::http(500, "gone", None))] {
+            let meeting = meeting(&outlook(event), "INVITATION").await.unwrap();
+            assert_eq!(meeting.organizer.address, "grace.hopper@example.com");
+            assert!(meeting.possible.answer && !meeting.possible.follow);
+        }
     }
 }

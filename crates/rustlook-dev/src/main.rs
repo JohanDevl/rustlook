@@ -143,8 +143,8 @@ enum Command {
         #[arg(long)]
         automatic_replies: bool,
         /// Answers invitations another account sent you for this, called "Rustlook write
-        /// check" and what to try: accept, tentative, decline, propose, silent, remove. The
-        /// answers go to that account, and the calendar changes.
+        /// check" and what to try: accept, tentative, follow, decline, propose, silent,
+        /// remove. The answers go to that account, and the calendar changes.
         #[arg(long)]
         meetings: bool,
         /// Only counts what earlier checks left in the mailbox. Changes nothing.
