@@ -224,13 +224,26 @@ impl Default for Sync {
     }
 }
 
-/// Read, and without effect until notifications are built (milestone M6).
+/// What tells of new mail outside the window. Only the inbox of each mailbox counts.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Notifications {
-    /// A system notification for each new message of the inbox.
+    /// A system notification for each new message.
     pub enabled: bool,
+    /// Neither notifications nor sound for now. The unread count still shows.
     pub do_not_disturb: bool,
+    /// A sound with the notifications. Off by default: the OS silences the notifications by
+    /// itself when the user asked it for quiet, but it does not silence this sound.
+    pub sound: bool,
+    /// How many messages are unread, on the icon of Rustlook.
+    pub badge: bool,
+}
+
+impl Notifications {
+    /// Whether new mail is announced now.
+    pub fn announces(&self) -> bool {
+        self.enabled && !self.do_not_disturb
+    }
 }
 
 impl Default for Notifications {
@@ -238,6 +251,8 @@ impl Default for Notifications {
         Notifications {
             enabled: true,
             do_not_disturb: false,
+            sound: false,
+            badge: true,
         }
     }
 }
@@ -504,7 +519,7 @@ mod tests {
         assert_eq!(config.general.theme, Theme::System);
         assert_eq!(config.general.language, Language::Auto);
         assert!(config.general.close_to_tray);
-        assert!(config.notifications.enabled);
+        assert!(config.notifications.announces() && !config.notifications.sound);
         assert!(
             !config.mcp.enabled,
             "the MCP server is off unless asked for"
@@ -536,6 +551,8 @@ mod tests {
             [notifications]
             enabled = false
             do_not_disturb = true
+            sound = true
+            badge = false
 
             [images]
             trusted_senders = ["news@example.com", "@example.org"]
@@ -567,7 +584,15 @@ mod tests {
             config.sync.initial_folder_messages, 50,
             "an unset key keeps its default"
         );
-        assert!(!config.notifications.enabled && config.notifications.do_not_disturb);
+        assert_eq!(
+            config.notifications,
+            Notifications {
+                enabled: false,
+                do_not_disturb: true,
+                sound: true,
+                badge: false,
+            }
+        );
         assert_eq!(
             config.mcp,
             Mcp {

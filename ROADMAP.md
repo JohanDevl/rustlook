@@ -8,7 +8,7 @@ Milestones, decisions and open problems are in [PLAN.md](PLAN.md).
 - **Partial**: works with the limit the note gives.
 - **Missing**: nothing in the app yet.
 
-**Parity: 47 %** (18 done, 18 partial, 21 missing of 57). Partial counts half.
+**Parity: 50 %** (18 done, 21 partial, 18 missing of 57). Partial counts half.
 
 | Area | Parity | Done | Partial | Missing |
 |---|---|---|---|---|
@@ -17,7 +17,7 @@ Milestones, decisions and open problems are in [PLAN.md](PLAN.md).
 | [Filing](#filing) | 33 % | 2 | 2 | 5 |
 | [Writing](#writing) | 46 % | 4 | 3 | 5 |
 | [Search and navigation](#search-and-navigation) | 100 % | 4 | 0 | 0 |
-| [Notifications](#notifications) | 10 % | 0 | 1 | 4 |
+| [Notifications](#notifications) | 40 % | 0 | 4 | 1 |
 | [Calendar and people](#calendar-and-people) | 13 % | 0 | 1 | 3 |
 | [Look and settings](#look-and-settings) | 67 % | 1 | 2 | 0 |
 
@@ -25,10 +25,9 @@ Milestones, decisions and open problems are in [PLAN.md](PLAN.md).
 
 | # | Feature | Note |
 |---|---|---|
-| 1 | Notifications, badge, sound | Rustlook stays in the tray with its window closed. The check every few minutes is enough to start with |
-| 2 | Start at login | In the tray, without a window |
-| 3 | Real time | Listen, from inside the page, to the notification channel Outlook on the web opens for itself. `GetFolderChangeDigest` is the fallback: a light call that says what changed |
-| 4 | Calendar, read-only | The calls are still to be found with `rustlook-dev discover` |
+| 1 | Start at login | In the tray, without a window |
+| 2 | Real time | Listen, from inside the page, to the notification channel Outlook on the web opens for itself. `GetFolderChangeDigest` is the fallback: a light call that says what changed |
+| 3 | Calendar, read-only | The calls are still to be found with `rustlook-dev discover` |
 
 ## Sign-in and app
 
@@ -105,10 +104,10 @@ Milestones, decisions and open problems are in [PLAN.md](PLAN.md).
 | Feature | State | Note |
 |---|---|---|
 | New mail shows up by itself | Partial | Checked every 30 seconds in front, every 5 minutes otherwise |
-| Desktop notification, click opens the message | Missing | `[notifications]` in `config.toml` is read and does nothing yet |
+| Desktop notification, click opens the message | Partial | Mail of the inbox only. Tested in the window tests, not tried by hand on the three OS yet. On Linux a notification stays once its message is read |
 | Reply, mark as read or archive from the notification | Missing | |
-| Badge, sound | Missing | |
-| Quiet during Do not disturb | Missing | |
+| Badge, sound | Partial | A number in the Dock of macOS, a dot on the tray icon elsewhere, no number on the taskbar of Windows. The sound is off by default. Not tried by hand yet |
+| Quiet during Do not disturb | Partial | The OS holds the notifications back, and Rustlook has a switch of its own. The sound does not follow the OS |
 
 ## Calendar and people
 

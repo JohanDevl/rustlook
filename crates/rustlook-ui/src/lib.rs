@@ -24,6 +24,7 @@ use rustlook_core::update::{Build, Package};
 use rustlook_mcp::{Hub, Machine};
 
 pub mod agent;
+pub mod chime;
 pub mod compose;
 pub mod dates;
 pub mod i18n;
@@ -32,6 +33,7 @@ pub mod keymap;
 pub mod logo;
 pub mod mail_view;
 pub mod mailboxes;
+pub mod notifications;
 pub mod palette;
 pub mod person;
 pub mod pictures;
@@ -362,6 +364,7 @@ pub fn run() {
     application.on_reopen(shell::show);
     application.run(move |cx| {
         gpui_kit::init(cx);
+        notifications::identify(cx);
         logo::show_in_dock();
         theme::apply(config.general.theme, config.general.font_size, cx);
         for problem in keymap::init(cx, &config.keys) {
@@ -414,7 +417,12 @@ pub fn run() {
         let tray = Tray::new(requests)
             .inspect_err(|error| tracing::warn!(%error, "no tray icon: closing the window quits"))
             .ok();
-        shell::init(mailboxes, tray, instance, cx);
+        shell::init(mailboxes.clone(), tray, instance, cx);
+        notifications::init(mailboxes, cx);
+        if !demo {
+            // The demo mailbox never gets new mail.
+            notifications::ask_permission();
+        }
         cx.on_app_quit(|cx| {
             shell::shut_down(cx);
             async {}

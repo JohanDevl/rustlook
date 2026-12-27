@@ -79,6 +79,19 @@ pub fn has_tray(cx: &App) -> bool {
         .is_some_and(|shell| shell.tray.is_some())
 }
 
+/// Shows how many messages are unread on the icons of Rustlook, nothing for none.
+pub fn show_unread(unread: i64, cx: &App) {
+    let Some(shell) = cx.try_global::<Shell>() else {
+        return;
+    };
+    if let Some(tray) = &shell.tray
+        && let Err(error) = tray.show_unread(unread)
+    {
+        tracing::debug!(%error, "the tray icon could not be changed");
+    }
+    crate::logo::badge_dock(unread);
+}
+
 /// Keeps where the window is, for the next one.
 pub fn remember_bounds(bounds: WindowBounds, cx: &mut App) {
     if cx.has_global::<Shell>() {

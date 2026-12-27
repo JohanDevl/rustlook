@@ -42,6 +42,8 @@ struct State {
     offline: bool,
     signed_out: bool,
     refusal: Option<String>,
+    /// The folder whose messages cannot be listed.
+    broken_folder: Option<String>,
     /// Whether replies and forwards are saved as new messages, as when Outlook Web refuses to
     /// make them from their original.
     plain_replies: bool,
@@ -303,6 +305,11 @@ impl DemoSource {
         self.lock().refusal = Some(reason.to_owned());
     }
 
+    /// The messages of this folder cannot be listed, while everything else answers.
+    pub fn fail_messages_of(&self, folder_remote_id: Option<&str>) {
+        self.lock().broken_folder = folder_remote_id.map(str::to_owned);
+    }
+
     /// Whether a move gives the message a new id, as some servers do.
     pub fn set_new_ids_on_move(&self, enabled: bool) {
         self.lock().new_ids_on_move = enabled;
@@ -423,6 +430,11 @@ impl MailSource for DemoSource {
         Box::pin(async move {
             let mut state = self.lock();
             state.enter(format!("messages {folder_remote_id} {offset} {limit}"))?;
+            if state.broken_folder.as_deref() == Some(folder_remote_id) {
+                return Err(SourceError::Unavailable(
+                    "the folder does not answer".into(),
+                ));
+            }
             let mut headers: Vec<&NewMessage> = state
                 .messages
                 .iter()

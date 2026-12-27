@@ -33,6 +33,10 @@ and gets the JSON answer back.
 so that the app starts instantly and search works offline. On Unix the folder is created with
 mode `0700`. The cache is not encrypted by Rustlook: use full-disk encryption.
 
+**Notifications show mail outside Rustlook.** The sender, the subject and the first words of new
+mail go to the notifications of your system, which may keep them and show them on the lock screen.
+Your system has settings for that; **Settings > New mail alerts** turns them off.
+
 **No telemetry.** Rustlook reaches your mailbox only through the page you signed in to, on the
 Microsoft domains that Outlook on the web uses. It makes two other kinds of requests itself:
 for the remote pictures of a message, and to GitHub for its own updates.

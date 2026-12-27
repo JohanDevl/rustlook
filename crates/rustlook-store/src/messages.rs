@@ -254,6 +254,15 @@ impl Store {
         Ok(messages)
     }
 
+    /// When the newest cached message of the folder was received.
+    pub fn newest_received(&self, folder_id: i64) -> Result<Option<i64>> {
+        Ok(self.lock()?.query_row(
+            "SELECT max(received_at) FROM messages WHERE folder_id = ?1",
+            [folder_id],
+            |row| row.get(0),
+        )?)
+    }
+
     pub fn count_messages(&self, folder_id: i64) -> Result<i64> {
         Ok(self.lock()?.query_row(
             "SELECT count(*) FROM messages WHERE folder_id = ?1",

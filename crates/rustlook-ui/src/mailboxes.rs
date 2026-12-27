@@ -11,9 +11,9 @@ use gpui_kit::{App, AppContext as _, Context, Entity, EventEmitter, Subscription
 use rustlook_core::config::Config;
 use rustlook_core::paths::FIRST_MAILBOX;
 use rustlook_core::source::Session;
-use rustlook_core::store::FolderKind;
+use rustlook_core::store::Message;
 
-use crate::state::{Activity, AppState, StateEvent, runtime};
+use crate::state::{Activity, AppState, Place, StateEvent, runtime};
 
 /// Where the files of the mailboxes are: makes room for one more, and clears it.
 pub trait Host {
@@ -37,6 +37,10 @@ pub enum MailboxesEvent {
     Elsewhere(Entity<AppState>, StateEvent),
     /// The mailbox that was being added is one Rustlook has already: it was not added.
     AlreadyHere(String),
+    /// New mail in the inbox of a mailbox, shown or not, newest first.
+    MailArrived(Entity<AppState>, Vec<Message>),
+    /// The window has to show this place of a mailbox.
+    Reveal(Entity<AppState>, Place),
 }
 
 struct Mailbox {
@@ -70,9 +74,7 @@ impl Summary {
             .map(|name| if name.is_empty() { &address } else { name }.to_owned());
         Summary {
             name,
-            unread: state
-                .folder_of_kind(FolderKind::Inbox)
-                .map_or(0, |inbox| inbox.unread_count),
+            unread: state.inbox_unread(),
             signed_out: matches!(
                 state.activity,
                 Activity::SignInRequired | Activity::OtherMailbox(_)
@@ -185,6 +187,17 @@ impl Mailboxes {
             let before = self.shown().clone();
             before.update(cx, |state, cx| state.set_shown(false, cx));
             self.now_shows(index, cx);
+        }
+    }
+
+    /// Goes to a place of a mailbox, in the window when there is one: it may have a message to
+    /// save first. The next window opens there otherwise.
+    pub fn reveal(&mut self, state: &Entity<AppState>, place: Place, cx: &mut Context<Self>) {
+        if cx.windows().is_empty() {
+            self.show(state, cx);
+            state.update(cx, |state, cx| state.go_to(place, cx));
+        } else {
+            cx.emit(MailboxesEvent::Reveal(state.clone(), place));
         }
     }
 
@@ -316,10 +329,15 @@ impl Mailboxes {
     }
 
     fn on_event(&mut self, state: Entity<AppState>, event: &StateEvent, cx: &mut Context<Self>) {
-        if let StateEvent::AlreadyHere(address) = event {
-            self.drop_duplicate(&state, address, cx);
-        } else if state != *self.shown() {
-            cx.emit(MailboxesEvent::Elsewhere(state, event.clone()));
+        match event {
+            StateEvent::AlreadyHere(address) => self.drop_duplicate(&state, address, cx),
+            StateEvent::MailArrived(messages) => {
+                cx.emit(MailboxesEvent::MailArrived(state, messages.clone()));
+            }
+            _ if state != *self.shown() => {
+                cx.emit(MailboxesEvent::Elsewhere(state, event.clone()));
+            }
+            _ => {}
         }
     }
 

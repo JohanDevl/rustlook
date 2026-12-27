@@ -239,6 +239,113 @@ async fn new_changed_and_deleted_messages_are_picked_up() {
     assert_eq!((inbox.total_count, inbox.unread_count), (7, 2));
 }
 
+/// The subjects of the new mail to announce.
+fn arrivals(world: &World) -> Vec<String> {
+    let arrived = world.engine.take_arrivals().unwrap();
+    arrived.into_iter().map(|message| message.subject).collect()
+}
+
+#[tokio::test]
+async fn new_mail_is_told_once_and_the_first_sync_brings_none() {
+    let world = World::synced().await;
+    assert!(arrivals(&world).is_empty(), "a mailbox is not news");
+
+    let text = || BodyContent::Text(String::new());
+    // The server may list a message a little after a newer one.
+    for (id, subject, at) in [
+        ("new-1", "Older", NOW + HOUR),
+        ("new-2", "Newer", NOW + HOUR + 1),
+    ] {
+        world
+            .source
+            .add_message("inbox", incoming(id, subject, at), text());
+    }
+    world.engine.sync(world.account).await.unwrap();
+    assert_eq!(arrivals(&world), ["Newer", "Older"]);
+    assert!(arrivals(&world).is_empty());
+
+    world.source.add_message(
+        "inbox",
+        incoming("late", "Late", NOW + HOUR - 60_000),
+        text(),
+    );
+    world.engine.sync(world.account).await.unwrap();
+    assert_eq!(arrivals(&world), ["Late"]);
+}
+
+#[tokio::test]
+async fn what_is_not_new_mail_is_not_told() {
+    let world = World::synced().await;
+    let text = || BodyContent::Text(String::new());
+    // Read on another device already, put back in the inbox from a folder the cache does not
+    // have it from, and new in another folder.
+    let read = NewMessage {
+        is_read: true,
+        ..incoming("read", "Read elsewhere", NOW + HOUR)
+    };
+    world.source.add_message("inbox", read, text());
+    let old = incoming("old", "Put back", NOW - 1000 * HOUR);
+    world.source.add_message("inbox", old, text());
+    let sorted = incoming("sorted", "Sorted by a rule", NOW + HOUR);
+    world.source.add_message("projects", sorted, text());
+    world.engine.sync(world.account).await.unwrap();
+    assert!(world.cached("read") && world.cached("old") && world.cached("sorted"));
+    assert!(arrivals(&world).is_empty());
+
+    // The cache has this one in another folder: it was moved, not received.
+    world.source.relocate_message("sorted", "inbox");
+    world.engine.sync(world.account).await.unwrap();
+    assert!(arrivals(&world).is_empty());
+
+    // Read before anybody asked.
+    let quick = incoming("quick", "Quick", NOW + 2 * HOUR);
+    world.source.add_message("inbox", quick, text());
+    world.engine.sync(world.account).await.unwrap();
+    let quick = world.id("quick");
+    world.engine.mark_read(&[quick], true).unwrap();
+    assert!(arrivals(&world).is_empty());
+}
+
+#[tokio::test]
+async fn new_mail_is_told_when_the_sync_fails_after_the_inbox() {
+    let world = World::synced().await;
+    world.source.add_message(
+        "inbox",
+        incoming("new-1", "Fresh news", NOW + HOUR),
+        BodyContent::Text(String::new()),
+    );
+    let archived = incoming("filed", "Filed", NOW + HOUR);
+    world
+        .source
+        .add_message("archive", archived, BodyContent::Text(String::new()));
+    world.source.fail_messages_of(Some("archive"));
+    assert!(world.engine.sync(world.account).await.is_err());
+    assert_eq!(arrivals(&world), ["Fresh news"]);
+
+    world.source.fail_messages_of(None);
+    world.engine.sync(world.account).await.unwrap();
+    assert!(arrivals(&world).is_empty(), "it was told already");
+}
+
+#[tokio::test]
+async fn mail_that_comes_to_an_emptied_inbox_is_told() {
+    let world = World::synced().await;
+    for id in world.source.server_folder("inbox") {
+        world.source.remove_message(&id);
+    }
+    world.engine.sync(world.account).await.unwrap();
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap();
+    world.source.add_message(
+        "inbox",
+        incoming("new-1", "Fresh news", now.as_millis() as i64),
+        BodyContent::Text(String::new()),
+    );
+    world.engine.sync(world.account).await.unwrap();
+    assert_eq!(arrivals(&world), ["Fresh news"]);
+}
+
 #[tokio::test]
 async fn opening_a_message_learns_whether_its_sender_is_a_colleague_and_a_sync_keeps_it() {
     let world = World::synced().await;
