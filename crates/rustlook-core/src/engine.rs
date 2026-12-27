@@ -10,7 +10,9 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
-use rustlook_store::{Account, Folder, FolderKind, MessageBody, NewMessage, Store, StoreError};
+use rustlook_store::{
+    Account, Folder, FolderKind, Message, MessageBody, NewMessage, Store, StoreError,
+};
 
 use crate::config;
 use crate::html::{Document, sanitize, sanitize_rich};
@@ -139,6 +141,10 @@ const SENT_DRAFT_LINGER: std::time::Duration = std::time::Duration::from_secs(18
 /// How long a photo, or knowing that someone has none, is trusted before asking again.
 const PHOTO_FRESHNESS_SECONDS: i64 = 7 * 24 * 3600;
 
+/// How much older than the newest message of the inbox a message may be and still be new mail:
+/// the server may list two messages in another order than the one they were received in.
+const LATE_ARRIVAL_MILLIS: i64 = 10 * 60 * 1000;
+
 /// Whether two addresses are the same one, which the case does not change. Two unknown ones
 /// are not.
 fn same_address(one: &str, other: &str) -> bool {
@@ -163,6 +169,8 @@ pub struct MailEngine {
     writes: Writes,
     /// The drafts sent a moment ago, by server id.
     sent: Arc<std::sync::Mutex<HashMap<String, std::time::Instant>>>,
+    /// The new mail nobody was told about yet, by message id.
+    arrived: Arc<std::sync::Mutex<Vec<i64>>>,
     /// Where downloaded attachments are kept.
     pub(crate) attachment_dir: Option<Arc<std::path::PathBuf>>,
 }
@@ -175,6 +183,7 @@ impl MailEngine {
             options,
             writes: Writes::ALL,
             sent: Arc::default(),
+            arrived: Arc::default(),
             attachment_dir: None,
         }
     }
@@ -213,6 +222,85 @@ impl MailEngine {
         };
         sent.retain(|_, at| at.elapsed() < SENT_DRAFT_LINGER);
         sent.keys().cloned().collect()
+    }
+
+    /// The mail that came to the inbox since this was last asked, newest first, without what
+    /// was read, moved or deleted in the meantime.
+    ///
+    /// Apart from the report of a sync on purpose: a sync that fails half-way has cached new
+    /// mail all the same, and the next one would not find it new any more.
+    pub fn take_arrivals(&self) -> EngineResult<Vec<Message>> {
+        let ids = match self.arrived.lock() {
+            Ok(mut arrived) => std::mem::take(&mut *arrived),
+            Err(_) => return Ok(Vec::new()),
+        };
+        let mut messages = Vec::new();
+        for id in ids {
+            if let Some(message) = self.unread_in_inbox(id)? {
+                messages.push(message);
+            }
+        }
+        messages.sort_by_key(|message| std::cmp::Reverse(message.received_at));
+        Ok(messages)
+    }
+
+    /// The message with this id while it waits in the inbox to be read.
+    pub fn unread_in_inbox(&self, message_id: i64) -> EngineResult<Option<Message>> {
+        let Some(message) = self.store.message(message_id)?.filter(|it| !it.is_read) else {
+            return Ok(None);
+        };
+        let folder = self.store.folder(message.folder_id)?;
+        let in_inbox = folder.is_some_and(|folder| folder.kind == FolderKind::Inbox);
+        Ok(in_inbox.then_some(message))
+    }
+
+    /// From when on a message the inbox did not have is new mail. `None` for a folder that
+    /// announces none: only the inbox does, once its first sync has filled it.
+    fn new_mail_since(&self, folder: &Folder) -> EngineResult<Option<i64>> {
+        if folder.kind != FolderKind::Inbox || folder.synced_at.is_none() {
+            return Ok(None);
+        }
+        // The clock of the server when it can be told, else the one of this computer.
+        let known = self.store.newest_received(folder.id)?.or(folder.synced_at);
+        Ok(known.map(|known| known - LATE_ARRIVAL_MILLIS))
+    }
+
+    /// Those of `messages` that are new mail: unread, just received, and not a message the
+    /// cache has in another folder.
+    fn new_mail(
+        &self,
+        account_id: i64,
+        since: Option<i64>,
+        messages: &[NewMessage],
+    ) -> EngineResult<Vec<String>> {
+        let Some(since) = since else {
+            return Ok(Vec::new());
+        };
+        let mut found = Vec::new();
+        for message in messages {
+            if !message.is_read
+                && !message.is_draft
+                && message.received_at.is_some_and(|at| at >= since)
+                && self
+                    .store
+                    .message_by_remote_id(account_id, &message.remote_id)?
+                    .is_none()
+            {
+                found.push(message.remote_id.clone());
+            }
+        }
+        Ok(found)
+    }
+
+    /// Keeps the messages just cached for [`MailEngine::take_arrivals`].
+    fn remember_arrivals(&self, account_id: i64, remote_ids: &[String]) -> EngineResult<()> {
+        for remote_id in remote_ids {
+            let message = self.store.message_by_remote_id(account_id, remote_id)?;
+            if let (Some(message), Ok(mut arrived)) = (message, self.arrived.lock()) {
+                arrived.push(message.id);
+            }
+        }
+        Ok(())
     }
 
     /// Whether nothing at all may be changed.
@@ -342,6 +430,7 @@ impl MailEngine {
         };
         let cached: HashMap<String, Option<String>> =
             self.store.remote_keys(folder.id)?.into_iter().collect();
+        let new_since = self.new_mail_since(&folder)?;
         let mut report = FolderReport::default();
         let mut seen: HashSet<String> = HashSet::new();
         let mut oldest_seen: Option<i64> = None;
@@ -372,7 +461,9 @@ impl MailEngine {
                 })
                 .cloned()
                 .collect();
+            let new_mail = self.new_mail(folder.account_id, new_since, &changed)?;
             let stats = self.store.upsert_messages(folder.id, &changed)?;
+            self.remember_arrivals(folder.account_id, &new_mail)?;
             report.inserted += stats.inserted;
             report.updated += stats.updated;
             for message in &page.messages {

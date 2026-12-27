@@ -14,7 +14,7 @@ des fonctionnalités, comparé à Outlook, est dans [ROADMAP.md](ROADMAP.md).
 | **M3** | UI de lecture GPUI, au clavier | **Fait** (macOS vérifié ici, Windows et Linux par l'utilisateur) : dossiers, lecture, lu/non lu, suivi, archiver, supprimer, déplacer, au clavier ; chaque requête prouvée sur la vraie boîte. L'affichage du vrai courrier reste à valider par l'utilisateur |
 | **M4** | Recherche locale (FTS5) et serveur | **Fait** (macOS vérifié ici, Windows et Linux par l'utilisateur) : recherche locale avec opérateurs et surlignage, complément serveur fusionné sans doublon, vérifié sur la vraie boîte |
 | **M5** | Rédaction : nouveau message, réponses, transfert, brouillons, pièces jointes | **Fait** (macOS vérifié ici, Windows et Linux par l'utilisateur) : pièces jointes par `CreateAttachment` (une par fichier, à l'envoi, sans doublon après un échec), prouvées sur la vraie boîte le 2026-12-17 (`write-check --drafts --attachments --send-to-self --moves` : ajout, pas de doublon, envoi à soi-même reçu avec son fichier). Réponses et transferts créés à partir de l'original côté serveur (décision 37), prouvés sur la vraie boîte le 2026-12-18. Brouillon et envoi prouvés sur la vraie boîte (envoi à soi-même) |
-| M6 | Temps réel et notifications (bonus) | À faire. Les réglages `[notifications]` sont lus, sans effet |
+| M6 | Temps réel et notifications (bonus) | **En cours** : notifications, son, nombre de non lus et « Ne pas déranger » faits (décision 43), testés dans la fenêtre de test, à essayer à la main sur les trois OS. Reste le temps réel : le courrier est relevé toutes les 30 s ou 5 min |
 | M7 | Calendrier en lecture seule (bonus) | À faire |
 | M8 | Agents IA (bonus) | **Construit, à essayer sur la vraie boîte** : serveur MCP local (lecture par dossier ; brouillons, envoi, déplacement, suppression, chacun avec sa permission, tout désactivé par défaut), configuration en un clic de cinq clients, réponse rédigée par Claude Code ou Codex (`w`). Testé sur la boîte de démo en HTTP réel, et avec de faux agents (décision 39) |
 | M9 | Packaging et finitions (bonus) | **En cours** : releases automatiques à chaque push sur `main` qui porte une nouvelle version de `Cargo.toml` : tag `v<version>` créé puis release publiée (`.github/workflows/release.yml`) : `.dmg`/`.zip` de `Rustlook.app` (macOS arm64), `.exe` (Windows x64), AppImage, `.deb`, `.tar.gz` (Linux x64, Ubuntu 22.04), `rustlook-dev` pour chaque OS, sommes SHA-256, notes générées. Chaque push sur `develop` publie les mêmes fichiers en pré-release `nightly-<date>-<heure>` (UTC). **v0.1.0 et v0.2.0 publiées le 2026-12-17** (9 fichiers chacune). Paquet macOS lancé en local (signature ad hoc, icône, bundle) ; fichiers Windows et Linux contrôlés dans leur forme et leur contenu, pas encore lancés sur ces OS. Mises à jour depuis l'application, canaux stable et nightly. Reste : signature Apple et Microsoft, `.msi`, captures d'écran |
@@ -411,6 +411,23 @@ travail locales, non versionnées.
     - Le lien pour rejoindre vient de l'expéditeur : seules les pages `https` de Teams, Zoom,
       Google Meet et Webex ont un bouton.
     - Les agents ne peuvent pas répondre aux invitations.
+43. **Notifications par GPUI, décidées par le moteur.** GPUI sait déjà afficher une notification
+    du système sur les trois OS : aucune dépendance de plus.
+    - Le moteur dit ce qui est nouveau (`take_arrivals`) : non lu, dans la boîte de réception,
+      reçu après le plus récent message connu (à dix minutes près), et inconnu des autres
+      dossiers. Jamais à la première sync. Gardé à part du rapport de sync : une sync qui échoue
+      après la boîte de réception ne perd rien.
+    - `notifications` vit sans fenêtre et suit toutes les boîtes. Rien quand la boîte de réception
+      concernée est affichée au premier plan ; une seule notification au-delà de trois messages ;
+      retirée une fois le message lu, sauf sous Linux où le protocole ne le permet pas.
+    - Le clic retrouve le message par son identifiant du serveur, car macOS garde les
+      notifications d'une exécution à l'autre et le cache peut redonner ses propres numéros. Un
+      message en cours d'écriture est d'abord enregistré.
+    - Les notifications de GPUI sont muettes : le son est joué par Rustlook (`chime`), et
+      désactivé par défaut parce qu'il ne suit pas le mode Ne pas déranger du système.
+    - macOS n'affiche de notification que pour l'application lancée depuis son paquet, pas par
+      `cargo run`. L'autorisation est demandée au démarrage, sinon la première serait perdue.
+    - Une session expirée est signalée une fois : sans elle, plus aucun message n'arriverait.
 
 ## Problèmes ouverts
 
@@ -472,7 +489,7 @@ Ce qui dépend de l'utilisateur :
 
 Sans attendre :
 
-3. La suite est dans [ROADMAP.md](ROADMAP.md), section « Next » : notifications,
-   démarrage avec la session, puis temps réel (M6), calendrier (M7), dont les appels restent
-   à découvrir. Une release se publie en montant la version de `Cargo.toml`, puis en
-   fusionnant `develop` dans `main`.
+3. La suite est dans [ROADMAP.md](ROADMAP.md), section « Next » : démarrage avec la
+   session, puis temps réel (M6), calendrier (M7), dont les appels restent à découvrir. Une
+   release se publie en montant la version de `Cargo.toml`, puis en fusionnant `develop` dans
+   `main`.

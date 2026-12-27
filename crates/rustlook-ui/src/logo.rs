@@ -73,6 +73,26 @@ pub fn show_in_dock() {
     }
 }
 
+/// Shows how many messages are unread on the icon of the Dock, nothing for none.
+#[cfg(target_os = "macos")]
+pub fn badge_dock(unread: i64) {
+    use objc2::MainThreadMarker;
+    use objc2_app_kit::NSApplication;
+    use objc2_foundation::NSString;
+
+    let Some(main_thread) = MainThreadMarker::new() else {
+        return;
+    };
+    let label = (unread > 0).then(|| NSString::from_str(&unread.to_string()));
+    NSApplication::sharedApplication(main_thread)
+        .dockTile()
+        .setBadgeLabel(label.as_deref());
+}
+
+/// Elsewhere the icon of the notification area says it.
+#[cfg(not(target_os = "macos"))]
+pub fn badge_dock(_: i64) {}
+
 /// Elsewhere the icon comes from the executable (Windows) or from the desktop entry
 /// (Linux).
 #[cfg(not(target_os = "macos"))]

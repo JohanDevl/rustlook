@@ -11,21 +11,27 @@ use std::time::Duration;
 
 use gpui_kit::base::Root;
 use gpui_kit::test::{ElementSnapshot, TestEventExt, TestQueryExt, TestWindowExt};
-use gpui_kit::{AppContext as _, Entity, TestAppContext, Window, WindowHandle, px, size};
+use gpui_kit::{
+    AppContext as _, Entity, SystemNotification, SystemNotificationResponse, TestAppContext,
+    VisualTestContext, Window, WindowHandle, px, size,
+};
 use rustlook_core::compose::Draft;
 use rustlook_core::config::Config;
-use rustlook_core::config::{Engine, EngineKind, RemotePictures, UpdateChannel, Write};
+use rustlook_core::config::{
+    Engine, EngineKind, Notifications, RemotePictures, UpdateChannel, Write,
+};
 use rustlook_core::demo::DemoSource;
 use rustlook_core::engine::{MailEngine, SyncOptions};
 use rustlook_core::meetings::{MeetingAnswer, MeetingReply};
 use rustlook_core::source::{BodyContent, Key, Value, Writes};
-use rustlook_core::store::{FolderKind, NewMessage, Standing, Store};
+use rustlook_core::store::{FolderKind, NewMessage, Recipient, Standing, Store};
 use rustlook_core::update::{Asset, Build, Package, Release};
 use rustlook_mcp::Machine;
 use rustlook_ui::compose::{ComposeView, Status};
 use rustlook_ui::i18n::{self, Lang};
 use rustlook_ui::keymap;
 use rustlook_ui::mailboxes::{Host, Mailboxes};
+use rustlook_ui::notifications;
 use rustlook_ui::state::{
     Activity, AppState, Body, Density, EngineRuntime, MeetingView, Saved, ServerSearch,
     ServerStatus,
@@ -164,7 +170,12 @@ impl App {
             state
         });
         cx.run_until_parked();
-        let mailboxes = cx.update(|cx| Mailboxes::new(state.clone(), Vec::new(), mailbox.host, cx));
+        let mailboxes = cx.update(|cx| {
+            let mailboxes = Mailboxes::new(state.clone(), Vec::new(), mailbox.host, cx);
+            notifications::identify(cx);
+            notifications::init(mailboxes.clone(), cx);
+            mailboxes
+        });
         let window_mailboxes = mailboxes.clone();
         let mounted = Rc::new(RefCell::new(None));
         let slot = mounted.clone();
@@ -2582,6 +2593,7 @@ fn every_page_of_the_settings_fits_in_english(cx: &mut TestAppContext) {
         &[
             "Appearance",
             "Reading",
+            "New mail alerts",
             "What Rustlook may do",
             "AI agents",
             "Synchronization",
@@ -2622,6 +2634,7 @@ fn every_page_of_the_settings_fits_in_french(cx: &mut TestAppContext) {
         &[
             "Apparence",
             "Lecture",
+            "Alertes de nouveau courrier",
             "Ce que Rustlook peut faire",
             "Agents IA",
             "Synchronisation",
@@ -3385,6 +3398,248 @@ fn the_folders_agents_read_are_picked_in_each_mailbox(cx: &mut TestAppContext) {
         .unwrap();
     assert_eq!(told, 1);
     app.state.update(cx, |state, _| state.disconnect());
+}
+
+// ---------------------------------------------------------------------------------------
+// New mail, outside the window
+// ---------------------------------------------------------------------------------------
+
+/// Puts new mail in a folder of the "server".
+fn receive(source: &DemoSource, folder: &str, id: &str, subject: &str) {
+    let header = NewMessage {
+        remote_id: id.into(),
+        sender: Recipient::new("Katherine Johnson", "katherine.johnson@example.com"),
+        subject: subject.into(),
+        preview: "Hello,\n\nthe numbers are in.".into(),
+        received_at: Some(NOW + 60_000),
+        ..NewMessage::default()
+    };
+    source.add_message(folder, header, BodyContent::Text("Hello".into()));
+}
+
+impl App {
+    /// The user works in another program.
+    fn leave(&self, cx: &mut TestAppContext) {
+        VisualTestContext::from_window(self.window.into(), cx).deactivate_window();
+    }
+
+    fn close_window(&self, cx: &mut TestAppContext) {
+        cx.update_window(self.window.into(), |_, window, _| window.remove_window())
+            .unwrap();
+        cx.run_until_parked();
+    }
+
+    /// Looks for new mail in every mailbox, as the timer does.
+    fn check_mail(&self, cx: &mut TestAppContext) {
+        self.mailboxes
+            .update(cx, |mailboxes, cx| mailboxes.check_mail(cx));
+        cx.run_until_parked();
+    }
+
+    fn opened(&self, cx: &mut TestAppContext) -> Option<String> {
+        let shown = self.mailboxes.read_with(cx, |it, _| it.shown().clone());
+        shown.read_with(cx, |state, _| {
+            let opened = state.opened.as_ref();
+            opened.map(|opened| opened.message.remote_id.clone())
+        })
+    }
+}
+
+/// The titles of the notifications the OS shows now.
+fn on_the_desktop(cx: &TestAppContext) -> Vec<String> {
+    let delivered = cx.delivered_system_notifications().into_iter();
+    delivered.map(|it| it.title.to_string()).collect()
+}
+
+fn click_on(cx: &mut TestAppContext, notification: &SystemNotification) {
+    cx.simulate_system_notification_response(SystemNotificationResponse {
+        tag: notification.tag.clone(),
+        action_id: None,
+    });
+    cx.run_until_parked();
+}
+
+#[gpui_kit::test]
+fn new_mail_makes_a_notification_that_opens_it(cx: &mut TestAppContext) {
+    let app = App::start(cx);
+    assert!(on_the_desktop(cx).is_empty(), "the first sync is no news");
+    app.press(cx, &["g", "s"]);
+    app.leave(cx);
+    receive(&app.source, "inbox", "new-1", "Orbit");
+    app.check_mail(cx);
+    let shown = cx.delivered_system_notifications();
+    assert_eq!(shown.len(), 1);
+    assert_eq!(shown[0].title, "Katherine Johnson");
+    assert_eq!(shown[0].body, "Orbit\nHello, the numbers are in.");
+    app.check_mail(cx);
+    assert_eq!(cx.shown_system_notifications().len(), 1, "told once");
+
+    click_on(cx, &shown[0]);
+    assert_eq!(app.open_folder(cx), FolderKind::Inbox);
+    assert_eq!(app.selected(cx).as_deref(), Some("new-1"));
+    assert_eq!(app.opened(cx).as_deref(), Some("new-1"));
+    assert!(on_the_desktop(cx).is_empty());
+}
+
+#[gpui_kit::test]
+fn mail_that_comes_before_the_eyes_of_the_user_makes_no_notification(cx: &mut TestAppContext) {
+    let app = App::start(cx);
+    app.in_window(cx, |window, _| window.activate_window());
+    receive(&app.source, "inbox", "new-1", "Seen");
+    app.check_mail(cx);
+    assert_eq!(app.listed(cx).len(), 8);
+    assert!(cx.shown_system_notifications().is_empty());
+
+    // Another folder is in front: nothing shows it come.
+    app.press(cx, &["g", "s"]);
+    receive(&app.source, "inbox", "new-2", "Not seen");
+    app.check_mail(cx);
+    assert_eq!(cx.shown_system_notifications().len(), 1);
+}
+
+#[gpui_kit::test]
+fn the_settings_and_do_not_disturb_keep_quiet(cx: &mut TestAppContext) {
+    let app = App::start(cx);
+    let set = |cx: &mut TestAppContext, enabled, do_not_disturb| {
+        app.state.update(cx, |state, cx| {
+            let notifications = Notifications {
+                enabled,
+                do_not_disturb,
+                ..Notifications::default()
+            };
+            state.set_notifications(notifications, cx);
+        });
+    };
+    app.leave(cx);
+    set(cx, false, false);
+    receive(&app.source, "inbox", "new-1", "Off");
+    app.check_mail(cx);
+    set(cx, true, true);
+    receive(&app.source, "inbox", "new-2", "Quiet");
+    app.check_mail(cx);
+    assert!(cx.shown_system_notifications().is_empty());
+
+    // From the palette. What came in the meantime is not told afterwards.
+    app.in_window(cx, |window, cx| {
+        app.workspace.update(cx, |workspace, cx| {
+            workspace.perform("do_not_disturb", window, cx);
+        });
+    });
+    app.leave(cx);
+    receive(&app.source, "inbox", "new-3", "Back");
+    app.check_mail(cx);
+    let shown = cx.shown_system_notifications();
+    assert_eq!(shown.len(), 1);
+    assert!(shown[0].body.starts_with("Back"));
+}
+
+#[gpui_kit::test]
+fn much_mail_at_once_makes_one_notification(cx: &mut TestAppContext) {
+    let app = App::start(cx);
+    app.leave(cx);
+    for index in 0..5 {
+        receive(&app.source, "inbox", &format!("new-{index}"), "Many");
+    }
+    app.check_mail(cx);
+    assert_eq!(on_the_desktop(cx), ["5 new messages"]);
+
+    // One is read on another device, and as many come again.
+    app.source.edit_message("new-0", |it| it.is_read = true);
+    for index in 5..10 {
+        receive(&app.source, "inbox", &format!("new-{index}"), "Many");
+    }
+    app.check_mail(cx);
+    assert_eq!(on_the_desktop(cx), ["9 new messages"]);
+
+    app.press(cx, &["g", "s"]);
+    let shown = cx.delivered_system_notifications();
+    click_on(cx, &shown[0]);
+    assert_eq!(app.open_folder(cx), FolderKind::Inbox);
+    assert_eq!(app.opened(cx), None);
+}
+
+#[gpui_kit::test]
+fn a_notification_goes_once_its_message_is_read_or_gone(cx: &mut TestAppContext) {
+    let app = App::start(cx);
+    app.leave(cx);
+    receive(&app.source, "inbox", "new-1", "One");
+    receive(&app.source, "inbox", "new-2", "Two");
+    app.check_mail(cx);
+    assert_eq!(on_the_desktop(cx).len(), 2);
+    app.source.edit_message("new-1", |it| it.is_read = true);
+    app.check_mail(cx);
+    let left = cx.delivered_system_notifications();
+    assert_eq!(left.len(), 1);
+    assert!(left[0].body.starts_with("Two"));
+    app.source.remove_message("new-2");
+    app.check_mail(cx);
+    assert!(on_the_desktop(cx).is_empty());
+
+    // One that stayed on the desktop all the same leads to the inbox.
+    app.press(cx, &["g", "s"]);
+    click_on(cx, &left[0]);
+    assert_eq!(app.open_folder(cx), FolderKind::Inbox);
+    assert_eq!(app.opened(cx), None);
+}
+
+#[gpui_kit::test]
+fn a_notification_of_another_mailbox_saves_the_message_being_written(cx: &mut TestAppContext) {
+    let (app, _, second) = App::start_with_two(cx, None);
+    app.press(cx, &["g", "m", "c"]);
+    app.type_text(cx, "grace.hopper@example.com");
+    app.leave(cx);
+    receive(&second, "studio-inbox", "new-1", "Studio");
+    app.check_mail(cx);
+    let shown = cx.delivered_system_notifications();
+    assert_eq!(shown.len(), 1);
+    assert_eq!(
+        shown[0].title,
+        format!("Katherine Johnson · {SECOND}"),
+        "it names the mailbox when there are several"
+    );
+
+    click_on(cx, &shown[0]);
+    assert!(!app.composing(cx));
+    assert_eq!(app.written("drafts").len(), 1);
+    assert_eq!(app.shown_address(cx).as_deref(), Some(SECOND));
+    assert_eq!(app.opened(cx).as_deref(), Some("new-1"));
+}
+
+#[gpui_kit::test]
+fn without_a_window_the_next_one_opens_on_the_message(cx: &mut TestAppContext) {
+    let (app, _, second) = App::start_with_two(cx, None);
+    app.press(cx, &["g", "m"]);
+    app.close_window(cx);
+    receive(&second, "studio-inbox", "new-1", "Studio");
+    app.check_mail(cx);
+    let shown = cx.delivered_system_notifications();
+    assert_eq!(shown.len(), 1);
+    click_on(cx, &shown[0]);
+    let address = app.mailboxes.read_with(cx, |mailboxes, cx| {
+        let account = mailboxes.shown().read(cx).account.as_ref();
+        account.map(|account| account.address.clone())
+    });
+    assert_eq!(address.as_deref(), Some(SECOND));
+    assert_eq!(app.opened(cx).as_deref(), Some("new-1"));
+}
+
+#[gpui_kit::test]
+fn a_session_that_ends_out_of_sight_is_told_once(cx: &mut TestAppContext) {
+    let mailbox = Mailbox {
+        with_session: true,
+        ..Mailbox::default()
+    };
+    let app = App::start_on(cx, Config::default(), mailbox);
+    app.close_window(cx);
+    app.source.set_signed_out(true);
+    app.check_mail(cx);
+    app.check_mail(cx);
+    assert_eq!(on_the_desktop(cx), ["Sign in again"]);
+    assert_eq!(cx.shown_system_notifications().len(), 1);
+
+    app.state.update(cx, |state, cx| state.sign_in(cx));
+    cx.run_until_parked();
+    assert!(on_the_desktop(cx).is_empty());
 }
 
 impl App {

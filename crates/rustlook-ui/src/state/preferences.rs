@@ -68,6 +68,15 @@ impl AppState {
         self.change_config(|config| config.general.close_to_tray = stay, cx);
     }
 
+    /// What tells of new mail outside the window.
+    pub fn set_notifications(
+        &mut self,
+        notifications: config::Notifications,
+        cx: &mut Context<Self>,
+    ) {
+        self.change_config(|config| config.notifications = notifications, cx);
+    }
+
     /// Which builds are offered as updates.
     pub fn set_update_channel(&mut self, channel: UpdateChannel, cx: &mut Context<Self>) {
         self.config.updates.channel = channel;

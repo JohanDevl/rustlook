@@ -25,11 +25,13 @@ use rustlook_core::store::{
 use crate::updates::Updates;
 
 mod agents;
+mod arrivals;
 mod meetings;
 mod outlook;
 mod preferences;
 
 pub use agents::{AgentReply, Ask, ServerStatus, quote};
+pub use arrivals::Place;
 pub use meetings::{MeetingDone, MeetingView};
 pub use outlook::{Density, ListLook, MailboxSettings, Saved};
 
@@ -151,6 +153,8 @@ pub enum StateEvent {
     MeetingFailed(i64, String),
     /// The mailbox that was being added is one Rustlook has already, at this address.
     AlreadyHere(String),
+    /// New mail in the inbox, newest first.
+    MailArrived(Vec<Message>),
 }
 
 /// How many people of the list have their photo asked for, from the top: the others are
@@ -858,6 +862,8 @@ impl AppState {
         } else {
             self.reload(cx);
         }
+        // Whatever the outcome: the inbox comes first, and a later folder may have failed.
+        self.tell_arrivals(cx);
         self.follow_meeting(cx);
         if self.connected {
             self.drop_old_bodies();

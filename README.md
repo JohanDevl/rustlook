@@ -273,13 +273,32 @@ being written is saved in Drafts before the window closes. Settings has a switch
 instead (`[general] close_to_tray = false` in `config.toml`). Where the desktop shows no such
 icon, as GNOME without the AppIndicator extension, closing the window quits.
 
+**New mail.** A notification of your system tells the sender, the subject and the first words of
+each new message of the inbox, in every mailbox and with the window closed too. A click opens the
+message. More than three at once make a single notification, and none shows while that inbox is in
+front of you. The icon of Rustlook shows that messages are unread: their number in the Dock on
+macOS, a dot in the menu bar or in the notification area. **Settings > New mail alerts** has a
+switch for each, a sound, and "Do not disturb", which is in the command palette as well:
+
+```toml
+[notifications]
+enabled = true          # a notification for new mail
+do_not_disturb = false  # true: neither notification nor sound for now
+sound = false           # also plays while your system is set to not disturb
+badge = true            # unread messages on the icon
+```
+
+If your session ends while the window is closed, a notification tells you to sign in again. macOS
+asks once whether Rustlook may show notifications, and shows none for a copy started with
+`cargo run`.
+
 ## Settings
 
 `Cmd+,` or `Ctrl+,` opens two sets of settings in one window. Its search finds a setting by its
 name, its page or its description.
 
-**Rustlook** has the settings of the app on this computer: appearance, language, reading, what
-Rustlook may change in the mailbox, AI agents, synchronization, browser, keys, updates. They are saved in
+**Rustlook** has the settings of the app on this computer: appearance, language, reading, new mail
+alerts, what Rustlook may change in the mailbox, AI agents, synchronization, browser, keys, updates. They are saved in
 `config.toml` as you change them. `rustlook-dev paths` prints where that file, the cache and the
 browser profile live.
 
@@ -377,7 +396,9 @@ run. The text goes to the provider of the agent, with your own account there.
 - **Several mailboxes are new.** They were tested on invented mailboxes, not yet on two real
   accounts. Only Microsoft 365 work accounts are supported, there is no common inbox, and the first
   mailbox cannot be removed. Each mailbox runs a browser of its own, which takes memory.
-- **No notifications yet.** Rustlook only shows new mail in its window.
+- **Notifications have no buttons.** A click opens the message; replying or archiving is done in
+  the window. They were not tried by hand on every system yet, and mail that a rule sorts into
+  another folder than the inbox makes none.
 - **No push.** New mail is checked for every 30 seconds while the window is in front, every
   5 minutes otherwise (`[sync]` in `config.toml`).
 - **Windows keeps the session only where it can** (see Requirements).

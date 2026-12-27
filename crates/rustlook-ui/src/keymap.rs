@@ -58,6 +58,7 @@ actions!(
         RemoveMeeting,
         JoinMeeting,
         ToggleTheme,
+        ToggleDoNotDisturb,
         UpdateRustlook,
         ScrollDown,
         ScrollUp,
@@ -229,6 +230,7 @@ pub const COMMANDS: &[Command] = &[
     command!("remove_meeting", RemoveMeeting, RemoveMeeting, []),
     command!("join_meeting", JoinMeeting, JoinMeeting, []),
     command!("toggle_theme", ToggleTheme, ToggleTheme, []),
+    command!("do_not_disturb", DoNotDisturb, ToggleDoNotDisturb, []),
     command!("update", UpdateRustlook, UpdateRustlook, []),
     command!(
         "settings",

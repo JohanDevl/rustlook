@@ -50,8 +50,8 @@ use crate::palette::{self, Entry, Mode};
 use crate::person;
 use crate::shell;
 use crate::state::{
-    Activity, AgentReply, AppState, Body, Density, ListLook, Opened, ServerSearch, StateEvent,
-    face_of, quote,
+    Activity, AgentReply, AppState, Body, Density, ListLook, Opened, Place, ServerSearch,
+    StateEvent, face_of, quote,
 };
 use crate::updates::{Announcement, Status};
 
@@ -96,7 +96,7 @@ fn now_millis() -> i64 {
 /// `text` on one line: line breaks, tabs and runs of spaces become one space. A line of
 /// the list has room for one line of each text; a preview such as "Hello,\n\nHere is…"
 /// would otherwise spill over the next message.
-fn one_line(text: &str) -> String {
+pub(crate) fn one_line(text: &str) -> String {
     text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
@@ -507,6 +507,7 @@ fn folder_depth(folder: &Folder, folders: &[Folder]) -> usize {
 enum AfterCompose {
     CloseWindow,
     ShowMailbox(Entity<AppState>),
+    Reveal(Entity<AppState>, Place),
     AddMailbox,
 }
 
@@ -680,6 +681,27 @@ impl Workspace {
         self.turn_to_shown(window, cx);
     }
 
+    /// Shows a place of a mailbox the user asked for from outside the window. A message being
+    /// written is saved first: it would hide the one asked for.
+    fn reveal(
+        &mut self,
+        state: &Entity<AppState>,
+        place: Place,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let stays = self.state == *state && place == Place::AsLeft;
+        if stays || self.waits_for_compose(AfterCompose::Reveal(state.clone(), place), cx) {
+            return;
+        }
+        self.show_mailbox(state, window, cx);
+        if self.search_open && place != Place::AsLeft {
+            self.close_search(window, cx);
+        }
+        self.state.update(cx, |state, cx| state.go_to(place, cx));
+        self.focus_list(window, cx);
+    }
+
     fn add_mailbox(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if !self.mailboxes.read(cx).can_add()
             || self.waits_for_compose(AfterCompose::AddMailbox, cx)
@@ -815,6 +837,9 @@ impl Workspace {
                     .placement(Anchor::BottomLeft);
                 window.push_notification(notice, cx);
             }
+            MailboxesEvent::Reveal(state, place) => self.reveal(state, *place, window, cx),
+            // For the notifications, which do not need a window.
+            MailboxesEvent::MailArrived(..) => {}
         }
     }
 
@@ -926,6 +951,8 @@ impl Workspace {
             StateEvent::AgentFailed(reason) => Self::tell_agent_failed(reason, window, cx),
             // For the list of mailboxes, which drops the one that was being added.
             StateEvent::AlreadyHere(_) => {}
+            // For the notifications, by way of the list of mailboxes.
+            StateEvent::MailArrived(_) => {}
         }
     }
 
@@ -1154,6 +1181,7 @@ impl Workspace {
                 crate::settings::apply_theme(theme, window, cx);
                 self.tell_appearance(cx);
             }
+            "do_not_disturb" => self.toggle_do_not_disturb(window, cx),
             "settings" => crate::settings::open(self, window, cx),
             "update" => self.update_rustlook(window, cx),
             "quit" => cx.quit(),
@@ -1227,6 +1255,21 @@ impl Workspace {
             self.state
                 .update(cx, |state, cx| state.set_web_view(Some(dark), cx));
         }
+    }
+
+    /// Pauses what tells of new mail, or takes it up again.
+    fn toggle_do_not_disturb(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let mut notifications = self.state.read(cx).config().notifications.clone();
+        notifications.do_not_disturb = !notifications.do_not_disturb;
+        let notice = if notifications.do_not_disturb {
+            QUIET_ON
+        } else {
+            QUIET_OFF
+        };
+        self.state.update(cx, |state, cx| {
+            state.set_notifications(notifications, cx);
+        });
+        window.push_notification(notice.t(), cx);
     }
 
     /// Does the next step of an update: looks for one, installs it, starts again on it. An
@@ -1474,6 +1517,9 @@ impl Workspace {
                     Some(AfterCompose::CloseWindow) => return window.remove_window(),
                     Some(AfterCompose::ShowMailbox(state)) => {
                         this.show_mailbox(&state, window, cx);
+                    }
+                    Some(AfterCompose::Reveal(state, place)) => {
+                        this.reveal(&state, place, window, cx);
                     }
                     Some(AfterCompose::AddMailbox) => this.add_mailbox(window, cx),
                     None => {}
@@ -2686,6 +2732,11 @@ impl Workspace {
     }
 }
 
+const QUIET_ON: Pair = Pair(
+    "Do not disturb is on: new mail makes no notification and no sound",
+    "Ne pas déranger est activé : un nouveau message ne fait ni notification ni son",
+);
+const QUIET_OFF: Pair = Pair("Do not disturb is off", "Ne pas déranger est désactivé");
 const REMOVE_TITLE: Pair = Pair("Remove this mailbox?", "Retirer cette boîte ?");
 const REMOVE: Pair = Pair("Remove", "Retirer");
 const REMOVE_HELP: Pair = Pair(
@@ -2855,6 +2906,7 @@ impl Render for Workspace {
             RemoveMeeting => "remove_meeting",
             JoinMeeting => "join_meeting",
             ToggleTheme => "toggle_theme",
+            ToggleDoNotDisturb => "do_not_disturb",
             UpdateRustlook => "update",
             OpenSettings => "settings",
             Quit => "quit",

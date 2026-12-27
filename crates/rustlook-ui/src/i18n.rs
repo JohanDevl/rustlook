@@ -241,6 +241,7 @@ texts! {
     FocusMessages: "Focus the message list", "Aller à la liste des messages";
     FocusReader: "Focus the reading pane", "Aller au panneau de lecture";
     ToggleTheme: "Switch between light and dark", "Basculer entre clair et sombre";
+    DoNotDisturb: "Do not disturb: turn on or off", "Ne pas déranger : activer ou désactiver";
     Settings: "Settings", "Réglages";
     FilesNotYetNotice: "Rustlook cannot send files through Outlook Web on this mailbox yet: remove them to send the message, or keep it as a draft. See [mailbox] writes in the settings.", "Rustlook ne peut pas encore envoyer de fichiers par Outlook Web sur cette boîte : retirez-les pour envoyer le message, ou gardez-le en brouillon. Voir [mailbox] writes dans les réglages.";
     SettingsShared: "Shared with Outlook on the web: a change here is a change there. Nothing is changed before you save.", "Partagés avec Outlook sur le web : les modifier ici les modifie là-bas. Rien ne change avant l'enregistrement.";
@@ -291,6 +292,16 @@ texts! {
     LanguageFrench: "French (Français)", "Français";
     LanguageAuto: "Like the system", "Comme le système";
     FontSizeTitle: "Size of the text", "Taille du texte";
+    AlertsTitle: "New mail alerts", "Alertes de nouveau courrier";
+    AlertsHelp: "How Rustlook tells you about new mail in the inbox, even with its window closed.", "Comment Rustlook vous signale un nouveau message dans la boîte de réception, même fenêtre fermée.";
+    AlertsEnabled: "Show a notification for new mail", "Afficher une notification pour un nouveau message";
+    AlertsEnabledHelp: "With its sender, its subject and its first words. None while the inbox is in front of you.", "Avec son expéditeur, son objet et ses premiers mots. Aucune quand la boîte de réception est sous vos yeux.";
+    AlertsSound: "Play a sound with it", "Jouer un son avec elle";
+    AlertsSoundHelp: "Also when your system is set to not disturb: Rustlook cannot tell.", "Même quand votre système est réglé sur Ne pas déranger : Rustlook ne peut pas le savoir.";
+    AlertsQuiet: "Do not disturb", "Ne pas déranger";
+    AlertsQuietHelp: "Neither notification nor sound until you turn this off. Also in the command palette.", "Ni notification ni son tant que ce réglage est activé. Aussi dans la palette de commandes.";
+    AlertsBadge: "Show the number of unread messages on the icon", "Afficher le nombre de messages non lus sur l'icône";
+    AlertsBadgeHelp: "A number in the Dock of a Mac. A dot on the icon of the menu bar or of the notification area, with the number when you point at it.", "Un nombre dans le Dock d'un Mac. Un point sur l'icône de la barre des menus ou de la zone de notification, avec le nombre quand vous la survolez.";
     ReadingTitle: "Reading", "Lecture";
     MailViewTitle: "Drawing of the messages", "Affichage des messages";
     MailViewWeb: "As the sender made them", "Tels que l'expéditeur les a faits";
