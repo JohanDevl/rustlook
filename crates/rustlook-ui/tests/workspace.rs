@@ -20,10 +20,13 @@ use rustlook_core::engine::{MailEngine, SyncOptions};
 use rustlook_core::source::{BodyContent, Key, Value, Writes};
 use rustlook_core::store::{FolderKind, NewMessage, Store};
 use rustlook_core::update::{Asset, Build, Package, Release};
+use rustlook_mcp::Machine;
 use rustlook_ui::compose::{ComposeView, Status};
 use rustlook_ui::i18n::{self, Lang};
 use rustlook_ui::keymap;
-use rustlook_ui::state::{Activity, AppState, Body, Density, EngineRuntime, Saved, ServerSearch};
+use rustlook_ui::state::{
+    Activity, AppState, Body, Density, EngineRuntime, Saved, ServerSearch, ServerStatus,
+};
 use rustlook_ui::updates::{Source, Status as UpdateStatus, Updates};
 use rustlook_ui::workspace::Workspace;
 
@@ -49,6 +52,8 @@ struct Mailbox {
     filler: usize,
     /// How Rustlook is installed and where its updates come from, when it has any.
     updates: Option<(Package, Arc<Published>)>,
+    /// The home of a user who works with agents. Never the real one.
+    agents_home: Option<std::path::PathBuf>,
 }
 
 /// The language is one for the whole process, and the tests share it: those in English run
@@ -98,6 +103,10 @@ impl App {
             gpui_kit::init(cx);
             keymap::init(cx, &BTreeMap::new());
         });
+        if mailbox.agents_home.is_some() {
+            // Agents work on the threads of tokio, which wake the test when they like.
+            cx.executor().allow_parking();
+        }
         let source = Arc::new(DemoSource::sample(NOW, mailbox.filler));
         let store = Arc::new(Store::open_in_memory().unwrap());
         let files = tempfile::tempdir().unwrap();
@@ -132,6 +141,11 @@ impl App {
             }
             if let Some(path) = mailbox.config_path {
                 state = state.with_config_path(path);
+            }
+            if let Some(home) = mailbox.agents_home {
+                let folder = home.join("rustlook");
+                let programs = vec![home.join("bin"), "/bin".into(), "/usr/bin".into()];
+                state = state.with_agents(Machine { home, programs }, folder, cx);
             }
             state.load_cache(cx);
             state.sync(cx);
@@ -2542,7 +2556,12 @@ fn walk_the_settings(app: &App, cx: &mut TestAppContext, pages: &[&str]) {
 
 #[gpui_kit::test]
 fn every_page_of_the_settings_fits_in_english(cx: &mut TestAppContext) {
-    let app = App::start(cx);
+    let home = tempfile::tempdir().unwrap();
+    let mailbox = Mailbox {
+        agents_home: Some(home.path().into()),
+        ..Mailbox::default()
+    };
+    let app = App::start_on(cx, Config::default(), mailbox);
     walk_the_settings(
         &app,
         cx,
@@ -2550,6 +2569,7 @@ fn every_page_of_the_settings_fits_in_english(cx: &mut TestAppContext) {
             "Appearance",
             "Reading",
             "What Rustlook may do",
+            "AI agents",
             "Synchronization",
             "Connection",
             "Keys",
@@ -2575,8 +2595,10 @@ fn every_page_of_the_settings_fits_in_english(cx: &mut TestAppContext) {
 
 #[gpui_kit::test]
 fn every_page_of_the_settings_fits_in_french(cx: &mut TestAppContext) {
+    let home = tempfile::tempdir().unwrap();
     let mailbox = Mailbox {
         french: true,
+        agents_home: Some(home.path().into()),
         ..Mailbox::default()
     };
     let app = App::start_on(cx, Config::default(), mailbox);
@@ -2587,6 +2609,7 @@ fn every_page_of_the_settings_fits_in_french(cx: &mut TestAppContext) {
             "Apparence",
             "Lecture",
             "Ce que Rustlook peut faire",
+            "Agents IA",
             "Synchronisation",
             "Connexion",
             "Touches",
@@ -2608,4 +2631,286 @@ fn every_page_of_the_settings_fits_in_french(cx: &mut TestAppContext) {
             "Contacts et partage",
         ],
     );
+}
+
+// ---------------------------------------------------------------------------------------
+// AI agents
+// ---------------------------------------------------------------------------------------
+
+/// A client of the MCP server, as small as one can be.
+struct McpClient {
+    http: ureq::Agent,
+    url: String,
+    token: String,
+    session: Option<String>,
+}
+
+impl McpClient {
+    fn post(&mut self, message: &serde_json::Value) -> String {
+        let mut request = self
+            .http
+            .post(&self.url)
+            .header("Authorization", format!("Bearer {}", self.token))
+            .header("Content-Type", "application/json")
+            .header("Accept", "application/json, text/event-stream");
+        if let Some(session) = &self.session {
+            request = request.header("Mcp-Session-Id", session);
+        }
+        let mut answer = request.send(message.to_string()).unwrap();
+        if let Some(session) = answer.headers().get("mcp-session-id") {
+            self.session = Some(session.to_str().unwrap().to_owned());
+        }
+        answer.body_mut().read_to_string().unwrap()
+    }
+
+    fn connect(url: String, token: String) -> Self {
+        let mut client = McpClient {
+            http: ureq::Agent::new_with_defaults(),
+            url,
+            token,
+            session: None,
+        };
+        client.post(&serde_json::json!({
+            "jsonrpc": "2.0", "id": 1, "method": "initialize",
+            "params": {
+                "protocolVersion": "2025-06-18",
+                "capabilities": {},
+                "clientInfo": { "name": "test", "version": "0" },
+            },
+        }));
+        client.post(&serde_json::json!({
+            "jsonrpc": "2.0", "method": "notifications/initialized",
+        }));
+        client
+    }
+
+    fn call(&mut self, tool: &str, arguments: serde_json::Value) -> String {
+        self.post(&serde_json::json!({
+            "jsonrpc": "2.0", "id": 2, "method": "tools/call",
+            "params": { "name": tool, "arguments": arguments },
+        }))
+    }
+}
+
+/// A port nobody listens on.
+fn free_port() -> u16 {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    listener.local_addr().unwrap().port()
+}
+
+impl App {
+    /// Lets the work on other threads go on until `done`.
+    fn wait_for(&self, cx: &mut TestAppContext, done: impl Fn(&AppState) -> bool) {
+        for _ in 0..1000 {
+            cx.run_until_parked();
+            if self.read(cx, &done) {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        panic!("it did not happen");
+    }
+
+    fn agent(&self, cx: &mut TestAppContext) -> McpClient {
+        self.wait_for(cx, |state| {
+            matches!(state.server_status(), ServerStatus::Running(_))
+        });
+        let status = self.read(cx, |state| state.server_status().clone());
+        let ServerStatus::Running(endpoint) = status else {
+            unreachable!("it was just checked");
+        };
+        McpClient::connect(endpoint.url, endpoint.token)
+    }
+}
+
+#[gpui_kit::test]
+fn agents_get_in_only_once_allowed_and_each_right_is_given_on_its_own(cx: &mut TestAppContext) {
+    let home = tempfile::tempdir().unwrap();
+    let settings = home.path().join(".claude.json");
+    std::fs::write(&settings, r#"{ "theme": "dark" }"#).unwrap();
+    let path = home.path().join("config.toml");
+    let mut config = Config::default();
+    config.mcp.port = free_port();
+    let mailbox = Mailbox {
+        config_path: Some(path.clone()),
+        agents_home: Some(home.path().into()),
+        ..Mailbox::default()
+    };
+    let app = App::start_on(cx, config, mailbox);
+    assert_eq!(
+        app.read(cx, |state| state.server_status().clone()),
+        ServerStatus::Off
+    );
+
+    app.open_settings(cx, "AI agents");
+    app.click_label(cx, "Let AI agents reach this mailbox");
+    let mut agent = app.agent(cx);
+    let saved = Config::load(&path).unwrap().mcp;
+    assert!(saved.enabled && !saved.all_folders && saved.folders.is_empty());
+    assert!(!saved.drafts && !saved.send && !saved.moves && !saved.deletes);
+    let seen = agent.call("list_folders", serde_json::json!({}));
+    assert!(!seen.contains("Inbox"), "{seen}");
+
+    app.click_label(cx, "All folders, later ones included");
+    let seen = agent.call("list_folders", serde_json::json!({}));
+    assert!(seen.contains("Inbox"), "{seen}");
+
+    // Moving does not come with deleting.
+    app.state.update(cx, |state, cx| {
+        state.change_agent_access(|mcp| mcp.moves = true, cx);
+    });
+    let (id, archive) = app.read(cx, |state| {
+        let archive = state.folder_of_kind(FolderKind::Archive).unwrap().id;
+        (state.messages[0].id, archive)
+    });
+    let refused = agent.call(
+        "delete_messages",
+        serde_json::json!({ "message_ids": [id] }),
+    );
+    assert!(refused.contains("did not allow agents"), "{refused}");
+    agent.call(
+        "move_messages",
+        serde_json::json!({ "message_ids": [id], "folder_id": archive }),
+    );
+    // The window shows it, tells the user, and the server follows.
+    app.wait_for(cx, |state| state.messages.len() == 6);
+    app.wait_for(cx, |state| state.pending_actions == 0);
+    assert_eq!(app.source.server_message("demo-01").unwrap().0, "archive");
+    assert_eq!(app.notifications(cx), 1);
+
+    // With the window closed, what was done waits for the next one.
+    app.state.update(cx, |state, cx| {
+        state.change_agent_access(|mcp| mcp.deletes = true, cx);
+    });
+    cx.update_window(app.window.into(), |_, window, _| window.remove_window())
+        .unwrap();
+    cx.run_until_parked();
+    let ids = app.read(cx, |state| [state.messages[0].id, state.messages[1].id]);
+    for id in ids {
+        agent.call(
+            "delete_messages",
+            serde_json::json!({ "message_ids": [id] }),
+        );
+    }
+    app.wait_for(cx, |state| state.messages.len() == 4);
+    let state = app.state.clone();
+    let window = cx.open_window(size(px(1280.), px(820.)), move |window, cx| {
+        let workspace = cx.new(|cx| Workspace::new(state, window, cx));
+        Root::new(workspace, window, cx)
+    });
+    cx.run_until_parked();
+    let told = cx
+        .update_window(window.into(), |_, window, cx| {
+            use gpui_kit::component::WindowExt as _;
+            window.notifications(cx).len()
+        })
+        .unwrap();
+    assert_eq!(told, 1, "the two deletions are told together");
+
+    // Set up in Claude Code, beside what is there.
+    app.state.update(cx, |state, cx| {
+        state.install_client(rustlook_mcp::install::Client::ClaudeCode, cx);
+    });
+    let written = std::fs::read_to_string(&settings).unwrap();
+    assert!(written.contains(&agent.token) && written.contains("\"theme\""));
+
+    app.state.update(cx, |state, cx| {
+        state.change_agent_access(|mcp| mcp.enabled = false, cx)
+    });
+    app.wait_for(cx, |state| *state.server_status() == ServerStatus::Off);
+    app.state.update(cx, |state, _| state.disconnect());
+}
+
+/// A stand-in for Claude Code, which prints what `script` does.
+#[cfg(unix)]
+fn fake_claude(home: &std::path::Path, script: &str) {
+    let program = home.join("bin/claude");
+    std::fs::create_dir_all(program.parent().unwrap()).unwrap();
+    let text = home.join("claude.sh");
+    std::fs::write(&text, format!("#!/bin/sh\n{script}\n")).unwrap();
+    // Written by another process: Linux refuses to run a file that is still open for writing,
+    // which it is in a program another test starts at that moment.
+    let installed = std::process::Command::new("install")
+        .args(["-m", "755"])
+        .args([&text, &program])
+        .status()
+        .unwrap();
+    assert!(installed.success());
+}
+
+#[cfg(unix)]
+#[gpui_kit::test]
+fn w_has_an_agent_write_a_reply_that_opens_as_a_draft(cx: &mut TestAppContext) {
+    let home = tempfile::tempdir().unwrap();
+    fake_claude(
+        home.path(),
+        "grep 'What I want the reply to say' | sed 's/.*say: /Written: /'",
+    );
+    let mailbox = Mailbox {
+        agents_home: Some(home.path().into()),
+        ..Mailbox::default()
+    };
+    let app = App::start_on(cx, Config::default(), mailbox);
+    app.press(cx, &["w"]);
+    assert!(!app.has_dialog(cx), "no message is open");
+    app.press(cx, &["j", "w"]);
+    assert!(app.has_dialog(cx));
+    app.type_text(cx, "yes, on Friday");
+    app.press(cx, &["enter"]);
+    assert!(!app.has_dialog(cx));
+    app.wait_for(cx, |state| state.agent_reply().is_none());
+    let draft = app.draft(cx);
+    assert_eq!(draft.body, "Written: yes, on Friday");
+    assert_eq!(draft.subject, "RE: Release plan for 0.2");
+    assert!(draft.quote.unwrap().contains("keyboard shortcuts"));
+
+    // It is kept like anything the user types, and nothing is sent.
+    app.press(cx, &["escape"]);
+    assert!(!app.composing(cx));
+    assert_eq!(app.written("drafts").len(), 1);
+    assert!(app.written("sent").is_empty());
+}
+
+#[cfg(unix)]
+#[gpui_kit::test]
+fn a_reply_written_while_the_user_is_elsewhere_waits_for_them(cx: &mut TestAppContext) {
+    let home = tempfile::tempdir().unwrap();
+    let moved_on = home.path().join("moved-on");
+    fake_claude(
+        home.path(),
+        &format!(
+            "cat >/dev/null; until [ -e '{}' ]; do sleep 0.05; done; echo Done",
+            moved_on.display()
+        ),
+    );
+    let mailbox = Mailbox {
+        agents_home: Some(home.path().into()),
+        ..Mailbox::default()
+    };
+    let app = App::start_on(cx, Config::default(), mailbox);
+    app.press(cx, &["j", "w", "enter", "j"]);
+    std::fs::write(&moved_on, "").unwrap();
+    app.wait_for(cx, |state| {
+        matches!(
+            state.agent_reply(),
+            Some(rustlook_ui::state::AgentReply::Written { .. })
+        )
+    });
+    assert!(!app.composing(cx));
+    app.click(cx, "status-agent-open");
+    let draft = app.draft(cx);
+    assert_eq!(draft.body, "Done");
+    assert_eq!(draft.subject, "RE: Release plan for 0.2");
+    app.press(cx, &["escape"]);
+
+    // One that is stopped, or fails, leaves nothing behind.
+    fake_claude(home.path(), "sleep 60");
+    app.press(cx, &["w", "enter"]);
+    app.click(cx, "status-agent-stop");
+    assert!(app.read(cx, |state| state.agent_reply().is_none()));
+    fake_claude(home.path(), "echo 'Not signed in' >&2; exit 1");
+    app.press(cx, &["w", "enter"]);
+    app.wait_for(cx, |state| state.agent_reply().is_none());
+    assert!(!app.composing(cx));
+    assert_eq!(app.notifications(cx), 1);
 }

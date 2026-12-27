@@ -24,9 +24,11 @@ use rustlook_core::store::{
 
 use crate::updates::Updates;
 
+mod agents;
 mod outlook;
 mod preferences;
 
+pub use agents::{AgentReply, Ask, ServerStatus, quote};
 pub use outlook::{Density, ListLook, MailboxSettings, Saved};
 
 /// How many messages of a folder are listed at once.
@@ -130,6 +132,12 @@ pub enum StateEvent {
     ListChanged,
     /// Another message is selected.
     SelectionChanged,
+    /// An agent changed something in the mailbox: see [`AppState::take_agent_news`].
+    AgentActed,
+    /// The reply to this message, asked of an agent, is written.
+    AgentWrote(i64),
+    /// An agent could not write the reply it was asked for.
+    AgentFailed(String),
 }
 
 /// How many people of the list have their photo asked for, from the top: the others are
@@ -197,6 +205,8 @@ pub struct AppState {
     config_path: Option<PathBuf>,
     /// The updates of Rustlook itself, for a build that has any.
     updates: Option<Entity<Updates>>,
+    /// The AI agents of this computer, when they may be worked with.
+    agents: Option<agents::Agents>,
     /// Whether this is the in-memory demo mailbox.
     pub demo: bool,
     pub account: Option<Account>,
@@ -275,6 +285,7 @@ impl AppState {
             config,
             config_path: None,
             updates: None,
+            agents: None,
             demo,
             account: None,
             folders: Vec::new(),
@@ -835,6 +846,8 @@ impl AppState {
     /// Closes the connection to the mailbox, waiting for it: the engine behind it writes
     /// the session to disk on the way out. For the moment the app quits.
     pub fn disconnect(&mut self) {
+        // First, while there is a mailbox to answer them from.
+        self.stop_agents();
         self.sync_task = None;
         self.body_task = None;
         self.poll_task = None;
@@ -1520,32 +1533,44 @@ impl AppState {
     /// A reply to the open message, or to everyone on it, with the original quoted. `None`
     /// until the message is open with its body.
     pub fn reply_draft(&self, all: bool, labels: &QuoteLabels, date: &str) -> Option<Draft> {
-        self.with_original(labels, date, |original| {
+        self.reply_to(self.opened.as_ref()?.message.id, all, labels, date)
+    }
+
+    /// The same for any message whose body is in the cache.
+    fn reply_to(
+        &self,
+        message_id: i64,
+        all: bool,
+        labels: &QuoteLabels,
+        date: &str,
+    ) -> Option<Draft> {
+        self.with_original(message_id, labels, date, |original| {
             Draft::reply(original, &self.own_address(), all)
         })
     }
 
     /// A forward of the open message.
     pub fn forward_draft(&self, labels: &QuoteLabels, date: &str) -> Option<Draft> {
-        self.with_original(labels, date, Draft::forward)
+        self.with_original(
+            self.opened.as_ref()?.message.id,
+            labels,
+            date,
+            Draft::forward,
+        )
     }
 
     fn with_original(
         &self,
+        message_id: i64,
         labels: &QuoteLabels,
         date: &str,
         build: impl FnOnce(&Original<'_>) -> Draft,
     ) -> Option<Draft> {
-        let opened = self.opened.as_ref()?;
+        let store = self.engine.store();
         // The cache has the body as it was sanitized, whatever the reading pane shows of it.
-        let body = self.engine.store().body(opened.message.id).ok().flatten()?;
+        let body = store.body(message_id).ok().flatten()?;
         // And the recipients in full, which came with the body.
-        let message = self
-            .engine
-            .store()
-            .message(opened.message.id)
-            .ok()
-            .flatten()?;
+        let message = store.message(message_id).ok().flatten()?;
         Some(build(&Original {
             message: &message,
             html: &body.html,
@@ -1607,6 +1632,9 @@ impl AppState {
 
     /// Opens a message of the Drafts folder for editing.
     pub fn open_draft(&self, message_id: i64, cx: &Context<Self>) -> Task<Result<Draft, String>> {
+        if let Some(agents) = &self.agents {
+            agents.take_over(message_id);
+        }
         self.draft_task(cx, async move |engine, _| {
             engine.open_draft(message_id).await
         })

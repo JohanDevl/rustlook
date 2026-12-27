@@ -36,6 +36,7 @@ pub fn section(
         appearance(state, workspace, cx),
         reading(state),
         permissions(state, cx),
+        super::agents::agents(state, cx),
         synchronization(state),
         connection(state, browsers, cx),
         keys(state),
@@ -43,7 +44,7 @@ pub fn section(
     ])
 }
 
-fn page(title: Text, help: Text, icon: IconName) -> SettingPage {
+pub(super) fn page(title: Text, help: Text, icon: IconName) -> SettingPage {
     SettingPage::new(t(title))
         .description(t(help))
         .icon(Icon::new(icon))
@@ -51,7 +52,7 @@ fn page(title: Text, help: Text, icon: IconName) -> SettingPage {
 }
 
 /// The settings of the page called `title`, which the search finds by that name too.
-fn on_page(
+pub(super) fn on_page(
     title: Text,
     items: impl IntoIterator<Item = SettingItem>,
 ) -> impl Iterator<Item = SettingItem> {
@@ -91,7 +92,7 @@ fn choice<T: Copy + PartialEq + 'static>(
     )
 }
 
-fn number(
+pub(super) fn number(
     title: Text,
     range: std::ops::RangeInclusive<u32>,
     step: u32,

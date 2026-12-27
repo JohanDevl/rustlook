@@ -150,6 +150,7 @@ Everything is reachable from the keyboard. `Ctrl` is `Cmd` on macOS.
 | `Ctrl+R` | Check for new mail now |
 | `e`, `#`, `u`, `s`, `v` | Archive, delete (to Deleted Items), read/unread, flag, move to a folder |
 | `c`, `r`, `a`, `f` | New message, reply, reply all, forward |
+| `w` | Have an agent installed on this computer write a reply (see [AI agents](#ai-agents)) |
 | `Ctrl+Q` | Quit |
 
 While writing a message:
@@ -166,7 +167,7 @@ While writing a message:
 The text of a message is typed in Markdown (`**bold**`, `*italic*`, `- list`,
 `[link](https://…)`) and sent as HTML. The draft saves itself in the Drafts folder of the
 mailbox while you write, and `Enter` on a draft opens it again. Nothing is sent before you
-confirm.
+confirm, unless you allow AI agents to send.
 
 Closing the window leaves Rustlook running: its icon in the menu bar (macOS) or in the
 notification area (Windows, Linux) brings the window back, and so does starting Rustlook
@@ -181,7 +182,7 @@ icon, as GNOME without the AppIndicator extension, closing the window quits.
 name, its page or its description.
 
 **Rustlook** has the settings of the app on this computer: appearance, language, reading, what
-Rustlook may change in the mailbox, synchronization, browser, keys, updates. They are saved in
+Rustlook may change in the mailbox, AI agents, synchronization, browser, keys, updates. They are saved in
 `config.toml` as you change them. `rustlook-dev paths` prints where that file, the cache and the
 browser profile live.
 
@@ -206,7 +207,52 @@ writes = []                    # only read: no mark, no move, no draft, nothing 
 # kinds: "marks", "moves", "drafts", "send", "attachments", "settings", "replies"
 ```
 
-Left out, the default, Rustlook does what a mail client does. Sending always asks first.
+Left out, the default, Rustlook does what a mail client does. Sending from the window always
+asks first.
+
+## AI agents
+
+Rustlook works with the AI agents of your computer in two ways. The demo has neither.
+
+**Agents reach the mailbox (MCP).** Rustlook can host a local
+[MCP](https://modelcontextprotocol.io) server while it runs. It is off by default:
+**Settings > AI agents** turns it on, chooses what agents may do, and sets up Claude Code,
+Codex CLI, Copilot CLI, VS Code and Cursor in one click. For any other agent, the same page
+copies the configuration.
+
+An agent can list folders and messages, search, read a message, a conversation or an
+attachment, only in the folders you allow; none is allowed at first. Each change is a
+permission of its own, off until you turn it on:
+
+| Permission | What it lets agents do |
+|---|---|
+| Save drafts | Write new messages and replies in the Drafts folder. Rustlook tells you and offers to open them |
+| Send mail | Send the drafts they saved, **without asking you**. Never a draft of yours, nor one you opened since |
+| Move messages | Between the folders they may read |
+| Delete messages | To Deleted Items, never for good |
+
+```toml
+[mcp]
+enabled = false      # whether the server runs
+port = 40725         # on 127.0.0.1
+all_folders = false  # true: every folder, later ones included
+folders = []         # otherwise those picked in Settings, by their id on the server
+drafts = false
+send = false
+moves = false
+deletes = false
+```
+
+Rustlook tells you in its window when an agent saved a draft, sent, moved or deleted. A
+permission taken away stops the agents already connected too, and none goes further than
+`[mailbox] writes`. Read [SECURITY.md](SECURITY.md) before you let an agent send: a message it
+reads can try to trick it.
+
+**An agent writes a reply (`w`).** With Claude Code or Codex installed, Rustlook hands it the
+text of the open message, the messages before it and what you want to say. The reply opens as a
+draft, for you to change and send. The agent is started without your settings, your MCP servers,
+a shell or the web ([SECURITY.md](SECURITY.md) has the details), and the server above need not
+run. The text goes to the provider of the agent, with your own account there.
 
 ## Limits
 
@@ -263,10 +309,10 @@ sudo apt install build-essential pkg-config libfontconfig-dev libwayland-dev \
 | `rustlook-core` | Models, sync engine, actions. No UI dependency |
 | `rustlook-store` | SQLite cache, migrations, full-text search |
 | `rustlook-bridge` | Web engine, DevTools protocol, Outlook on the web endpoints |
-| `rustlook-mcp` | Placeholder for a local MCP server for AI agents (read, search and draft, never send). Not built yet |
+| `rustlook-mcp` | AI agents: the local MCP server, its setup in their settings, the replies they write |
 | `rustlook-dev` | Developer tools |
 
-Dependencies point one way: `ui -> core -> (bridge, store)` and `mcp -> core`.
+Dependencies point one way: `ui -> mcp -> core -> (bridge, store)`.
 
 ## Contributing
 
@@ -290,6 +336,9 @@ The logo is in `assets/logo`: `rustlook.svg` is its source, with PNG sizes, `rus
 Microsoft mark.
 
 ## License
+
+Parts of `rustlook-mcp` are adapted from rusty-teams, under the
+[MIT license](crates/rustlook-mcp/LICENSE-rusty-teams).
 
 Licensed under either of [Apache License, Version 2.0](LICENSE-APACHE) or
 [MIT license](LICENSE-MIT) at your option.

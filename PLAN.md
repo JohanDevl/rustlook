@@ -16,7 +16,7 @@ des fonctionnalités, comparé à Outlook, est dans [ROADMAP.md](ROADMAP.md).
 | **M5** | Rédaction : nouveau message, réponses, transfert, brouillons, pièces jointes | **Fait** (macOS vérifié ici, Windows et Linux par l'utilisateur) : pièces jointes par `CreateAttachment` (une par fichier, à l'envoi, sans doublon après un échec), prouvées sur la vraie boîte le 2026-12-17 (`write-check --drafts --attachments --send-to-self --moves` : ajout, pas de doublon, envoi à soi-même reçu avec son fichier). Réponses et transferts créés à partir de l'original côté serveur (décision 37), prouvés sur la vraie boîte le 2026-12-18. Brouillon et envoi prouvés sur la vraie boîte (envoi à soi-même) |
 | M6 | Temps réel et notifications (bonus) | À faire. Les réglages `[notifications]` sont lus, sans effet |
 | M7 | Calendrier en lecture seule (bonus) | À faire |
-| M8 | Serveur MCP (bonus) | À faire : `rustlook-mcp` ne fait que lister les outils prévus, `[mcp]` est lu sans effet |
+| M8 | Agents IA (bonus) | **Construit, à essayer sur la vraie boîte** : serveur MCP local (lecture par dossier ; brouillons, envoi, déplacement, suppression, chacun avec sa permission, tout désactivé par défaut), configuration en un clic de cinq clients, réponse rédigée par Claude Code ou Codex (`w`). Testé sur la boîte de démo en HTTP réel, et avec de faux agents (décision 39) |
 | M9 | Packaging et finitions (bonus) | **En cours** : releases automatiques à chaque push sur `main` qui porte une nouvelle version de `Cargo.toml` : tag `v<version>` créé puis release publiée (`.github/workflows/release.yml`) : `.dmg`/`.zip` de `Rustlook.app` (macOS arm64), `.exe` (Windows x64), AppImage, `.deb`, `.tar.gz` (Linux x64, Ubuntu 22.04), `rustlook-dev` pour chaque OS, sommes SHA-256, notes générées. Chaque push sur `develop` publie les mêmes fichiers en pré-release `nightly-<date>-<heure>` (UTC). **v0.1.0 et v0.2.0 publiées le 2026-12-17** (9 fichiers chacune). Paquet macOS lancé en local (signature ad hoc, icône, bundle) ; fichiers Windows et Linux contrôlés dans leur forme et leur contenu, pas encore lancés sur ces OS. Mises à jour depuis l'application, canaux stable et nightly. Reste : signature Apple et Microsoft, `.msi`, captures d'écran |
 
 **Essais sur la vraie boîte (macOS, 2026-12-16).** Lecture : `read-check` passe (propriétaire,
@@ -46,7 +46,7 @@ teste et vérifie les moteurs sur les trois OS à chaque commit.
 
 - Workspace Cargo de six crates : `rustlook-bridge`, `rustlook-store`, `rustlook-core`,
   `rustlook-ui` (binaire `rustlook`), `rustlook-mcp`, `rustlook-dev`.
-  Sens des dépendances : `ui -> core -> (bridge, store)` et `mcp -> core`.
+  Sens des dépendances : `ui -> mcp -> core -> (bridge, store)`.
 - `rustlook-bridge` :
   - client CDP minimal (`cdp`) sur WebSocket local, ou servi par le moteur lui-même ;
   - moteur Chromium (`engine::chromium`) : détection Chrome, Edge, Chromium, Brave, profil
@@ -243,7 +243,8 @@ travail locales, non versionnées.
     comme du texte. Le Markdown d'un brouillon est gardé dans le cache à côté du brouillon,
     pour le rouvrir tel qu'il a été tapé.
 20. **Rien ne part sans confirmation.** L'envoi passe par un seul appel du moteur
-    (`send_draft`), que seule la boîte de dialogue de confirmation déclenche. Un envoi
+    (`send_draft`), que seule la boîte de dialogue de confirmation déclenche, sauf si
+    l'utilisateur a donné aux agents le droit d'envoyer (décision 39). Un envoi
     échoué laisse le brouillon et n'est jamais rejoué tout seul.
 21. **Le brouillon vit sur le serveur**, dans le dossier Brouillons, comme dans Outlook :
     enregistré 1,5 s après la dernière frappe, les appels en file pour ne jamais créer
@@ -353,6 +354,20 @@ travail locales, non versionnées.
     demande la fenêtre par une socket Unix ou un tube nommé, puis s'arrête. Pendant la
     fermeture du premier, il attend puis prend la suite. Un échec ici n'empêche jamais
     l'application de démarrer. La démo n'est pas concernée.
+39. **Agents IA : chaque droit est séparé et désactivé par défaut.** Le serveur MCP vit dans
+    l'application (un seul processus par profil de navigateur, décision 15), sur 127.0.0.1,
+    avec un jeton gardé dans son propre fichier et une vérification de `Host` et `Origin`.
+    Lire se règle dossier par dossier ; enregistrer des brouillons, envoyer, déplacer et
+    supprimer ont chacun leur permission, relue à chaque appel et bornée par `[mailbox]`.
+    L'envoi ne demande alors plus de confirmation, à la demande de l'utilisateur ; en échange,
+    un agent n'envoie que les brouillons qu'il a créés depuis le démarrage et que personne n'a
+    ouverts, un par un, sans nouvel essai après un échec. Supprimer s'arrête aux éléments
+    supprimés. La fenêtre annonce chaque changement. **Réponse rédigée (`w`)** : l'agent reçoit
+    le texte et rend du texte. Vérifié contre une fausse API locale : Claude Code n'a aucun
+    outil ; Codex n'a ni shell, ni web, ni serveur MCP, mais garde un outil d'édition de fichiers
+    (retenu par son bac à sable en lecture seule) et des sous-agents. Les autres agents ne
+    sont pas proposés, faute d'avoir pu vérifier la même chose. Une partie du code vient de
+    rusty-teams (MIT, `crates/rustlook-mcp/LICENSE-rusty-teams`).
 
 ## Problèmes ouverts
 
@@ -399,12 +414,11 @@ Ce qui dépend de l'utilisateur :
 
 1. Transmettre le détail des essais Windows et Linux, pour le noter ici.
 2. Utiliser l'application sur sa boîte (macOS) et signaler ce qui ne va pas : affichage
-   des mails, actions, rédaction.
+   des mails, actions, rédaction, agents IA (serveur, configuration des clients, `w`).
 
 Sans attendre :
 
 3. La suite est dans [ROADMAP.md](ROADMAP.md), section « Next » : notifications,
-   démarrage avec la session, puis temps réel (M6), serveur MCP (M8), calendrier (M7). M8 passe
-   avant M7 : il s'appuie sur le cache et les brouillons, alors que les appels du calendrier
-   restent à découvrir. Une release se publie en montant la version de `Cargo.toml`, puis en
+   démarrage avec la session, puis temps réel (M6), calendrier (M7), dont les appels restent
+   à découvrir. Une release se publie en montant la version de `Cargo.toml`, puis en
    fusionnant `develop` dans `main`.

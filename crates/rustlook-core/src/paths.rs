@@ -72,6 +72,12 @@ impl AppPaths {
         self.data_dir.join("attachments")
     }
 
+    /// What Rustlook keeps for AI agents: the token of the MCP server, and the empty folder
+    /// they are started in.
+    pub fn agents_dir(&self) -> PathBuf {
+        self.data_dir.join("agents")
+    }
+
     pub fn log_dir(&self) -> PathBuf {
         self.data_dir.join(LOG_DIR)
     }

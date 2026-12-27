@@ -13,6 +13,7 @@ publish = false
 [workspace.dependencies]
 rustlook-bridge = { path = "crates/rustlook-bridge" }
 rustlook-core = { path = "crates/rustlook-core" }
+rustlook-mcp = { path = "crates/rustlook-mcp" }
 rustlook-store = { path = "crates/rustlook-store" }
 
 ammonia = "4.2"

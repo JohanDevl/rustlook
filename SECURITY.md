@@ -68,16 +68,42 @@ start, Rustlook tells its Chromium profile to restore the last session, the way 
 where you left off" does in a browser. Rustlook itself reads and writes no cookie. On Windows
 with WebView2 this is not possible; see the README.
 
-**Nothing is sent without you.** A message only leaves after you confirm it in a dialog. A
-send that failed is never retried by itself.
+**Nothing is sent without you.** A message only leaves after you confirm it in a dialog, unless
+you gave AI agents the permission to send. A send that failed is never retried by itself.
 
-**Agents will not be able to send.** The local MCP server is not built yet: nothing listens
-today. It will be off by default, and its tools will read, search and create drafts, never
-send, delete or move mail.
+**AI agents get nothing until you allow it.** The local MCP server is off by default. Turned on
+in Settings, it listens on `127.0.0.1` only. A request needs a random token of 256 bits and is
+refused when its `Host` or its `Origin` is not local, so that a web page cannot reach it. The
+token is in a file of its own that only your user can read (mode `0600` on Unix), and in the
+settings of the agents you set up; it is never logged, and "New token" locks them all out.
+
+- An agent sees only the folders you allow. Others answer as if they did not exist.
+- Saving drafts, sending, moving and deleting are four separate permissions, all off. They are
+  checked at each call, and never go beyond what Rustlook itself may do in the mailbox.
+- With the permission to send, an agent sends without a confirmation in Rustlook, but only the
+  drafts it saved since Rustlook started and that you have not opened. If the send fails, the
+  agent cannot try that draft again.
+- Deleting moves to Deleted Items. No tool deletes for good.
+- Rustlook tells you what agents changed: at once, or when its window opens again.
+
+What an agent reads goes to its provider. Mail is also written by strangers, and a message can
+hold instructions meant for the agent (prompt injection). Rustlook marks mail as untrusted,
+removes invisible characters, and turns the pictures of an agent's draft into links, but none
+of this is a guarantee. **An agent that may read and send can be tricked into sending your mail
+to someone else.** Allow sending only with that in mind, and for as few folders as you can.
+
+**An agent that writes a reply (`w`) gets text and gives text back.** Rustlook starts Claude Code
+or Codex in an empty folder, without your settings or your MCP servers, and hands it the
+conversation. Claude Code (2.1.358) was checked to have no tool at all. Codex has no switch for
+that. Version 0.174 was checked to have no shell, no web search and no MCP server; it keeps a
+tool that edits files, held back only by its read-only sandbox, and one that starts sub-agents,
+whose own tools were not checked. The reply opens as a draft. The text goes to the provider of
+the agent.
 
 ## What Rustlook does not protect against
 
-- Another program running as your user. It can read the cache and the browser profile, and it
+- Another program running as your user. It can read the cache, the token of the MCP server and
+  the browser profile, and it
   can connect to the local DevTools port while Rustlook runs (Linux and macOS).
 - A compromised machine or browser.
 - Changes on Microsoft's side. Rustlook relies on internal APIs of Outlook on the web.

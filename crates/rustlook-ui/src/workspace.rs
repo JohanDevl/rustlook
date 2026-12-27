@@ -32,12 +32,14 @@ use gpui_kit::{
 };
 use jiff::tz::TimeZone;
 use rustlook_core::attachments::opens_safely;
-use rustlook_core::compose::{Draft, QuoteLabels};
+use rustlook_core::compose::Draft;
 use rustlook_core::html::find_matches;
 use rustlook_core::source::WriteKind;
 use rustlook_core::store::{Folder, FolderKind, Message, Recipient};
 use rustlook_core::store::{HIGHLIGHT_END, HIGHLIGHT_START};
+use rustlook_mcp::Quote;
 
+use crate::agent;
 use crate::compose::{ComposeEvent, ComposeView};
 use crate::dates::{self, DateGroup};
 use crate::i18n::{Text, language, t};
@@ -47,7 +49,8 @@ use crate::palette::{self, Entry, Mode};
 use crate::person;
 use crate::shell;
 use crate::state::{
-    Activity, AppState, Body, Density, ListLook, Opened, ServerSearch, StateEvent, face_of,
+    Activity, AgentReply, AppState, Body, Density, ListLook, Opened, ServerSearch, StateEvent,
+    face_of, quote,
 };
 use crate::updates::{Announcement, Status};
 
@@ -568,6 +571,8 @@ impl Workspace {
             // What was found before the window opened. The window must be complete first.
             cx.defer_in(window, |this, window, cx| this.tell_update(window, cx));
         }
+        // What agents did while there was no window.
+        cx.defer_in(window, |this, window, cx| agent::tell(this, window, cx));
         // Messages are drawn by the web view of the OS when the settings ask for it and the
         // OS has one; the state then prepares pages for it.
         let wants_web =
@@ -698,6 +703,21 @@ impl Workspace {
                 // A new message starts at its top.
                 self.reader_scroll.set_offset(point(px(0.), px(0.)));
             }
+            StateEvent::AgentActed => agent::tell(self, window, cx),
+            StateEvent::AgentWrote(message_id) => {
+                // Only over the message it answers: the status bar keeps it otherwise.
+                let opened = self.state.read(cx).opened.as_ref();
+                if opened.is_some_and(|opened| opened.message.id == *message_id)
+                    && !window.has_active_dialog(cx)
+                {
+                    self.open_agent_reply(window, cx);
+                }
+            }
+            StateEvent::AgentFailed(reason) => {
+                let notice = Notification::error(format!("{}: {reason}", agent::FAILED.t()))
+                    .placement(Anchor::BottomLeft);
+                window.push_notification(notice, cx);
+            }
         }
     }
 
@@ -744,7 +764,7 @@ impl Workspace {
         }
     }
 
-    fn focus_list(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn focus_list(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.list.update(cx, |list, cx| list.focus(window, cx));
     }
 
@@ -828,7 +848,7 @@ impl Workspace {
             "archive" | "delete" | "move" if !self.state.read(cx).may(WriteKind::Moves) => {
                 window.push_notification(t(Text::ReadOnlyNotice), cx);
             }
-            "compose" | "reply" | "reply_all" | "forward"
+            "compose" | "reply" | "reply_all" | "forward" | "reply_with_agent"
                 if !self.state.read(cx).may(WriteKind::Drafts) =>
             {
                 window.push_notification(t(Text::ReadOnlyNotice), cx);
@@ -924,6 +944,7 @@ impl Workspace {
             "update" => self.update_rustlook(window, cx),
             "quit" => cx.quit(),
             "compose" | "reply" | "reply_all" | "forward" => self.write(command, window, cx),
+            "reply_with_agent" => agent::open(self, window, cx),
             "send" | "attach" | "remove_attachment" | "discard_draft" => {
                 if let Some(compose) = self.compose.clone() {
                     compose.update(cx, |compose, cx| match command {
@@ -1095,26 +1116,11 @@ impl Workspace {
         let draft = if command == "compose" {
             Some(Draft::new())
         } else {
-            let labels = QuoteLabels {
-                from: t(Text::From).into(),
-                sent: t(Text::Sent).into(),
-                to: t(Text::To).into(),
-                cc: t(Text::Cc).into(),
-                subject: t(Text::Subject).into(),
-                forwarded: t(Text::ForwardedMessage).into(),
-            };
             let state = self.state.read(cx);
-            let date = state
+            let Quote { labels, date } = state
                 .opened
                 .as_ref()
-                .map(|opened| {
-                    let message = &opened.message;
-                    dates::long(
-                        message.sent_at.or(message.received_at),
-                        &TimeZone::system(),
-                        language(),
-                    )
-                })
+                .map(|opened| quote(&opened.message))
                 .unwrap_or_default();
             match command {
                 "reply" => state.reply_draft(false, &labels, &date),
@@ -1149,8 +1155,27 @@ impl Workspace {
         self.open_compose(draft, window, cx);
     }
 
+    /// Opens the reply an agent has written, once nothing else is being written.
+    pub(crate) fn open_agent_reply(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.compose.is_some() {
+            window.push_notification(t(Text::UpdateCloseMessage), cx);
+            return;
+        }
+        let draft = self
+            .state
+            .update(cx, |state, cx| state.take_agent_reply(cx));
+        if let Some(draft) = draft {
+            self.open_compose(draft, window, cx);
+        }
+    }
+
     /// Opens a message of the Drafts folder in the compose pane.
-    fn edit_draft(&mut self, message_id: i64, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn edit_draft(
+        &mut self,
+        message_id: i64,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if self.compose.is_some() {
             return;
         }
@@ -1680,6 +1705,7 @@ impl Workspace {
 
     fn render_opened(&self, opened: Opened, cx: &mut Context<Self>) -> impl IntoElement {
         let message = &opened.message;
+        let agents = self.state.read(cx).has_agents();
         let zone = TimeZone::system();
         let muted = cx.theme().muted_foreground;
         let subject = if message.subject.trim().is_empty() {
@@ -1928,6 +1954,15 @@ impl Workspace {
                                                 "forward",
                                                 cx,
                                             ))
+                                            .when(agents, |bar| {
+                                                bar.child(action(
+                                                    "read-agent",
+                                                    IconName::Bot,
+                                                    Text::ReplyWithAgent,
+                                                    "reply_with_agent",
+                                                    cx,
+                                                ))
+                                            })
                                             .child(action(
                                                 "open-in-outlook",
                                                 IconName::ExternalLink,
@@ -2142,6 +2177,29 @@ impl Workspace {
         let update = state
             .updates()
             .and_then(|updates| Self::update_label(updates.read(cx).status()));
+        let agent_reply = state.agent_reply().map(|reply| match reply {
+            AgentReply::Writing { agent, .. } => h_flex()
+                .gap_1()
+                .child(format!("{} {}", agent.name(), agent::WRITING.t()))
+                .child(
+                    Button::new("status-agent-stop")
+                        .ghost()
+                        .xsmall()
+                        .label(agent::STOP.t())
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.state.update(cx, |state, cx| state.stop_agent(cx));
+                        })),
+                )
+                .into_any_element(),
+            AgentReply::Written { agent, .. } => Button::new("status-agent-open")
+                .primary()
+                .xsmall()
+                .label(format!("{} {}", agent::OPEN_REPLY.t(), agent.name()))
+                .on_click(cx.listener(|this, _, window, cx| {
+                    this.open_agent_reply(window, cx);
+                }))
+                .into_any_element(),
+        });
         // The welcome screen has its own button.
         let can_sign_in = state.can_sign_in() && state.account.is_some();
         StatusBar::new()
@@ -2171,6 +2229,7 @@ impl Workspace {
                                 })),
                         )
                     })
+                    .children(agent_reply)
                     .when(pending > 0, |bar| {
                         bar.child(format!("{pending} {}", t(Text::PendingActions)))
                     })
@@ -2326,6 +2385,7 @@ impl Render for Workspace {
             Reply => "reply",
             ReplyAll => "reply_all",
             Forward => "forward",
+            ReplyWithAgent => "reply_with_agent",
             Compose => "compose",
             Search => "search",
             GoToInbox => "go_inbox",

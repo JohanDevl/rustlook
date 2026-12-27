@@ -72,7 +72,11 @@ impl AppState {
     }
 
     /// Changes something in `config.toml` that nothing in the window follows at once.
-    fn change_config(&mut self, change: impl FnOnce(&mut config::Config), cx: &mut Context<Self>) {
+    pub(super) fn change_config(
+        &mut self,
+        change: impl FnOnce(&mut config::Config),
+        cx: &mut Context<Self>,
+    ) {
         change(&mut self.config);
         self.save_config();
         cx.notify();
@@ -149,6 +153,7 @@ impl AppState {
         self.change_config(|config| config.mailbox.allow(write, allowed), cx);
         let writes = self.config.mailbox.permissions().and(self.granted);
         self.engine = self.engine.clone().allowing(writes);
+        self.share_rights();
         cx.notify();
     }
 

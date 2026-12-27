@@ -17,7 +17,9 @@ use rustlook_core::paths::AppPaths;
 use rustlook_core::source::Session;
 use rustlook_core::store::Store;
 use rustlook_core::update::{Build, Package};
+use rustlook_mcp::Machine;
 
+pub mod agent;
 pub mod compose;
 pub mod dates;
 pub mod i18n;
@@ -229,6 +231,9 @@ pub fn run() {
                 // The settings of the demo mailbox are not worth keeping.
                 if let Some(path) = config_path {
                     state = state.with_config_path(path);
+                }
+                if let (Some(machine), Some(paths)) = (Machine::detect(), AppPaths::detect()) {
+                    state = state.with_agents(machine, paths.agents_dir(), cx);
                 }
             }
             if let Some(updates) = updates {
