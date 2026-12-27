@@ -2,7 +2,7 @@
 //!
 //! Closing the window leaves Rustlook running when the settings say so and something can
 //! bring the window back. The window is closed for good, on every OS: the one that comes
-//! back is a new one on the same [`AppState`], so it shows the folder, the search and the
+//! back is a new one on the same [`Mailboxes`], so it shows the folder, the search and the
 //! message that were there.
 
 use gpui_kit::component::TitleBar;
@@ -13,7 +13,7 @@ use gpui_kit::{
 use rustlook_core::APP_NAME;
 
 use crate::instance::Instance;
-use crate::state::AppState;
+use crate::mailboxes::Mailboxes;
 use crate::tray::Tray;
 use crate::workspace::Workspace;
 
@@ -26,7 +26,7 @@ pub enum Request {
 }
 
 struct Shell {
-    state: Entity<AppState>,
+    mailboxes: Entity<Mailboxes>,
     window: Option<AnyWindowHandle>,
     /// A window is on its way.
     opening: bool,
@@ -39,9 +39,14 @@ struct Shell {
 impl Global for Shell {}
 
 /// To be called once, before the window is shown.
-pub fn init(state: Entity<AppState>, tray: Option<Tray>, instance: Option<Instance>, cx: &mut App) {
+pub fn init(
+    mailboxes: Entity<Mailboxes>,
+    tray: Option<Tray>,
+    instance: Option<Instance>,
+    cx: &mut App,
+) {
     cx.set_global(Shell {
-        state,
+        mailboxes,
         window: None,
         opening: false,
         bounds: None,
@@ -62,8 +67,10 @@ fn stays(close_to_tray: bool, has_tray: bool) -> bool {
 }
 
 fn close_to_tray(cx: &App) -> bool {
-    cx.try_global::<Shell>()
-        .is_some_and(|shell| shell.state.read(cx).config().general.close_to_tray)
+    cx.try_global::<Shell>().is_some_and(|shell| {
+        let shown = shell.mailboxes.read(cx).shown();
+        shown.read(cx).config().general.close_to_tray
+    })
 }
 
 /// Whether the desktop shows an icon for Rustlook.
@@ -93,10 +100,10 @@ pub fn show(cx: &mut App) {
         // The app is still starting: its window comes by itself.
         return;
     };
-    let (window, opening, state, bounds) = (
+    let (window, opening, mailboxes, bounds) = (
         shell.window,
         shell.opening,
-        shell.state.clone(),
+        shell.mailboxes.clone(),
         shell.bounds,
     );
     cx.activate(true);
@@ -110,10 +117,10 @@ pub fn show(cx: &mut App) {
     }
     cx.update_global::<Shell, _>(|shell, _| shell.opening = true);
     // What came while no window was there.
-    state.update(cx, |state, cx| state.check_mail(cx));
+    mailboxes.update(cx, |mailboxes, cx| mailboxes.check_mail(cx));
     let options = window_options(bounds, cx);
     let opened = gpui_kit::open_window(options, cx, move |window, cx| {
-        cx.new(|cx| Workspace::new(state, window, cx))
+        cx.new(|cx| Workspace::new(mailboxes, window, cx))
     });
     cx.spawn(async move |cx| {
         let opened = opened.await;
@@ -134,20 +141,20 @@ pub fn show(cx: &mut App) {
 }
 
 /// For the moment the app quits: later starts wait for its end, and the engine behind the
-/// session is closed so that it writes the session to disk.
+/// each session is closed so that it writes the session to disk.
 pub fn shut_down(cx: &mut App) {
     if !cx.has_global::<Shell>() {
         return;
     }
-    let state = cx.update_global::<Shell, _>(|shell, _| {
+    let mailboxes = cx.update_global::<Shell, _>(|shell, _| {
         if let Some(instance) = &mut shell.instance {
             instance.stop_listening();
         }
         // Taken down by hand: Windows would keep the icon of a process that is gone.
         shell.tray = None;
-        shell.state.clone()
+        shell.mailboxes.clone()
     });
-    state.update(cx, |state, _| state.disconnect());
+    mailboxes.update(cx, |mailboxes, cx| mailboxes.disconnect(cx));
 }
 
 fn window_options(bounds: Option<WindowBounds>, cx: &App) -> WindowOptions {

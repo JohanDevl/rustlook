@@ -21,6 +21,7 @@ use super::fields::{self, TextField};
 use super::{CHANNELS, REMOTE_PICTURES, THEMES, channel_label, remote_label, theme_label};
 use crate::i18n::{self, Text, t};
 use crate::keymap;
+use crate::mailboxes::Mailboxes;
 use crate::shell;
 use crate::state::AppState;
 use crate::updates::Updates;
@@ -28,6 +29,7 @@ use crate::workspace::Workspace;
 
 pub fn section(
     state: &Entity<AppState>,
+    mailboxes: &Entity<Mailboxes>,
     workspace: &WeakEntity<Workspace>,
     browsers: &Entity<Browsers>,
     cx: &App,
@@ -36,7 +38,7 @@ pub fn section(
         appearance(state, workspace, cx),
         reading(state),
         permissions(state, cx),
-        super::agents::agents(state, cx),
+        super::agents::agents(mailboxes, cx),
         synchronization(state),
         connection(state, browsers, cx),
         keys(state),

@@ -15,7 +15,7 @@ use rustlook_mcp::Event;
 use rustlook_mcp::writer::Found;
 
 use crate::i18n::{Pair, Text, t};
-use crate::state::{AgentReply, Ask};
+use crate::state::{AgentReply, AppState, Ask};
 use crate::workspace::{Workspace, folder_name};
 
 pub(crate) const WRITING: Pair = Pair("is writing a reply…", "écrit une réponse…");
@@ -173,19 +173,17 @@ impl Render for Question {
     }
 }
 
-/// Tells what agents did through the server, while there was no window too.
-pub(crate) fn tell(workspace: &Workspace, window: &mut Window, cx: &mut Context<Workspace>) {
-    let news = workspace
-        .state()
-        .clone()
-        .update(cx, |state, _| state.take_agent_news());
+/// Tells what agents did through the server in a mailbox, whichever one the window shows, and
+/// while there was no window too.
+pub(crate) fn tell(state: &Entity<AppState>, window: &mut Window, cx: &mut Context<Workspace>) {
+    let news = state.update(cx, |state, _| state.take_agent_news());
     for event in &news {
-        tell_one(workspace, event, window, cx);
+        tell_one(state, event, window, cx);
     }
 }
 
 fn tell_one(
-    workspace: &Workspace,
+    state: &Entity<AppState>,
     event: &Event,
     window: &mut Window,
     cx: &mut Context<Workspace>,
@@ -214,7 +212,7 @@ fn tell_one(
             titled(subject)
         ),
         Event::Moved { count, folder_id } => {
-            let folders = &workspace.state().read(cx).folders;
+            let folders = &state.read(cx).folders;
             let folder = folders.iter().find(|folder| folder.id == *folder_id);
             format!(
                 "{} {} ({count})",
@@ -235,13 +233,18 @@ fn tell_one(
             .t()
         ),
     };
+    let text = match state.read(cx).sender_to_show() {
+        Some(mailbox) => format!("{text} [{mailbox}]"),
+        None => text,
+    };
     // Over the folders: the web view of the reading pane would cover it on the right.
     let notice = Notification::info(text).placement(Anchor::BottomLeft);
     let notice = match event {
         Event::DraftSaved { message_id, .. } => {
             let (owner, id) = (cx.entity().downgrade(), *message_id);
+            let state = state.clone();
             notice.action(move |_, _, cx| {
-                let owner = owner.clone();
+                let (owner, state) = (owner.clone(), state.clone());
                 Button::new("agent-draft-open")
                     .primary()
                     .xsmall()
@@ -252,6 +255,7 @@ fn tell_one(
                             if workspace.compose().is_some() {
                                 window.push_notification(t(Text::UpdateCloseMessage), cx);
                             } else {
+                                workspace.show_mailbox(&state, window, cx);
                                 workspace.edit_draft(id, window, cx);
                             }
                         });

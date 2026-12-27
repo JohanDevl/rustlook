@@ -209,6 +209,13 @@ window or Dock icon (Chromium headless; on Windows, WebView2 in a hidden window)
 browser profile, so the next start goes straight to your mail. If the session expires, the
 status bar offers to sign in again and the cache stays readable in the meantime.
 
+**Several mailboxes.** "Add a mailbox", in the folder pane or in the palette, opens a sign-in for
+another Microsoft 365 work account. The window shows one mailbox at a time: pick it in the folder
+pane, or go to the next one with `g m`. The others keep in step in the background, and each is
+found again as you left it. A message leaves from the mailbox it was written in, and the
+confirmation names it. "Remove this mailbox" deletes the copy and the session of an added mailbox
+from this computer; nothing changes on the server. The settings of Rustlook are the same for all.
+
 Everything is reachable from the keyboard. `Ctrl` is `Cmd` on macOS.
 
 | Keys | Action |
@@ -220,6 +227,7 @@ Everything is reachable from the keyboard. `Ctrl` is `Cmd` on macOS.
 | `Space` / `Shift+Space` | Scroll the message |
 | `/` | Search: words, `from:`, `to:`, `subject:`, `has:attachment`, `is:unread`, `is:flagged`, `before:`, `after:`. The cache answers at once; `Enter` also asks the server |
 | `g i`, `g s`, `g d` | Go to Inbox, Sent Items, Drafts |
+| `g m` | Show the next mailbox, when there are several |
 | `Ctrl+K` | Command palette: every command and every folder |
 | `Ctrl+1` / `2` / `3` | Focus the folders, the list, the reading pane |
 | `i` / `Shift+I` | Show the remote pictures of the open message / always for this sender (by default only colleagues' load by themselves; see Settings) |
@@ -299,6 +307,10 @@ Rustlook works with the AI agents of your computer in two ways. The demo has nei
 Codex CLI, Copilot CLI, VS Code and Cursor in one click. For any other agent, the same page
 copies the configuration.
 
+With several mailboxes, you choose which ones agents reach: all of them, later ones included, or
+those you pick. Only the first one is picked at the start, so a mailbox you add stays closed to
+agents until you open it. The permissions below hold for every mailbox they reach.
+
 An agent can list folders and messages, search, read a message, a conversation or an
 attachment, only in the folders you allow; none is allowed at first. Each change is a
 permission of its own, off until you turn it on:
@@ -314,6 +326,8 @@ permission of its own, off until you turn it on:
 [mcp]
 enabled = false      # whether the server runs
 port = 40725         # on 127.0.0.1
+all_mailboxes = false  # true: every mailbox, later ones included
+mailboxes = [1]      # otherwise those picked in Settings: 1 is the first one
 all_folders = false  # true: every folder, later ones included
 folders = []         # otherwise those picked in Settings, by their id on the server
 drafts = false
@@ -348,7 +362,10 @@ run. The text goes to the provider of the agent, with your own account there.
   another client opens as plain text.
 - **Files are added to the draft when it is sent**, not while it is written (up to 25 MB in
   all). A draft saved by Rustlook shows its files in Outlook only once it was sent.
-- **One account, mail only.** No calendar, no contacts, no shared mailboxes, no rules.
+- **Mail only.** No calendar, no contacts, no shared mailboxes, no rules.
+- **Several mailboxes are new.** They were tested on invented mailboxes, not yet on two real
+  accounts. Only Microsoft 365 work accounts are supported, there is no common inbox, and the first
+  mailbox cannot be removed. Each mailbox runs a browser of its own, which takes memory.
 - **No notifications yet.** Rustlook only shows new mail in its window.
 - **No push.** New mail is checked for every 30 seconds while the window is in front, every
   5 minutes otherwise (`[sync]` in `config.toml`).

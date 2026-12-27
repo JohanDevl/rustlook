@@ -20,7 +20,7 @@ use tokio::sync::Mutex;
 use crate::cdp::CdpChannel;
 use crate::engine::locate::find_installed_browser;
 use crate::engine::session_restore::keep_session;
-use crate::engine::{BoxFuture, Engine, OpenedPage};
+use crate::engine::{BoxFuture, Engine, OpenedPage, delete_profile};
 use crate::error::BridgeError;
 
 const PORT_FILE: &str = "DevToolsActivePort";
@@ -575,6 +575,13 @@ impl Engine for ChromiumEngine {
             }
             let _ = std::fs::remove_file(self.config.profile_dir.join(PORT_FILE));
             Ok(())
+        })
+    }
+
+    fn forget(&self) -> BoxFuture<'_, Result<(), BridgeError>> {
+        Box::pin(async move {
+            self.stop().await?;
+            delete_profile(&self.config.profile_dir).await
         })
     }
 }

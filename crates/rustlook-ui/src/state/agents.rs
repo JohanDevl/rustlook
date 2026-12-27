@@ -12,6 +12,7 @@ use gpui_kit::{Context, Task};
 use jiff::tz::TimeZone;
 use rustlook_core::compose::{Draft, QuoteLabels};
 use rustlook_core::config::Mcp;
+use rustlook_core::paths::FIRST_MAILBOX;
 use rustlook_core::store::Message;
 use rustlook_mcp::install::{Client, Installed, Setup};
 use rustlook_mcp::writer::{self, Agent, Found, Stop};
@@ -66,9 +67,12 @@ pub enum AgentReply {
 }
 
 pub(super) struct Agents {
+    /// The number of this mailbox. The first one runs the server, for all of them.
+    number: u32,
     machine: Machine,
     /// Where the token is, and the empty folder agents work in.
     folder: PathBuf,
+    /// What the server knows of the mailboxes: the same for all of them.
     hub: Arc<Hub>,
     /// The server that runs. Its changes take the lock in turn.
     server: Arc<tokio::sync::Mutex<Option<Server>>>,
@@ -87,7 +91,7 @@ pub(super) struct Agents {
 impl Agents {
     /// The user goes on with a draft: an agent may no longer send it.
     pub(super) fn take_over(&self, draft_id: i64) {
-        self.hub.take_over(draft_id);
+        self.hub.take_over(self.number, draft_id);
     }
 
     /// Keeps `event` until a window tells it. Moves to one folder, and deletions, add up.
@@ -143,21 +147,46 @@ pub fn quote(message: &Message) -> Quote {
 }
 
 impl AppState {
-    /// With the agents of `machine`. What Rustlook keeps for them is in `folder`. The server
-    /// starts when the settings say so.
+    /// The first mailbox, with the agents of `machine`. What Rustlook keeps for them is in
+    /// `folder`. The server starts when the settings say so.
     pub fn with_agents(
         mut self,
         machine: Machine,
         folder: PathBuf,
         cx: &mut Context<Self>,
     ) -> Self {
+        let hub = Hub::new(self.config.mcp.clone(), Arc::new(quote));
+        self.join_agents(FIRST_MAILBOX, hub, machine, folder, cx);
+        if self.config.mcp.enabled {
+            self.serve(Reason::Switch, cx);
+        }
+        self
+    }
+
+    /// The mailbox `number`, beside the first one: `hub` is the one of that mailbox, whose
+    /// server works on this one too once the user allows it.
+    pub fn with_agents_beside(
+        mut self,
+        number: u32,
+        hub: Arc<Hub>,
+        machine: Machine,
+        folder: PathBuf,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        self.join_agents(number, hub, machine, folder, cx);
+        self
+    }
+
+    fn join_agents(
+        &mut self,
+        number: u32,
+        hub: Arc<Hub>,
+        machine: Machine,
+        folder: PathBuf,
+        cx: &mut Context<Self>,
+    ) {
         let (sender, mut events) = unbounded_channel();
-        let hub = Hub::new(
-            self.engine.clone(),
-            self.config.mcp.clone(),
-            Arc::new(quote),
-            sender,
-        );
+        hub.join(number, self.engine.clone(), sender);
         let events = cx.spawn(async move |this, cx| {
             while let Some(event) = events.recv().await {
                 if this
@@ -169,6 +198,7 @@ impl AppState {
             }
         });
         self.agents = Some(Agents {
+            number,
             machine,
             folder,
             hub,
@@ -181,15 +211,16 @@ impl AppState {
             news: Vec::new(),
             _events: events,
         });
-        if self.config.mcp.enabled {
-            self.serve(Reason::Switch, cx);
-        }
-        self
     }
 
     /// Whether this mailbox can be worked on with agents. The demo cannot.
     pub fn has_agents(&self) -> bool {
         self.agents.is_some()
+    }
+
+    /// What the server for agents knows of the mailboxes, for one more to join.
+    pub fn agent_hub(&self) -> Option<Arc<Hub>> {
+        self.agents.as_ref().map(|agents| agents.hub.clone())
     }
 
     // -----------------------------------------------------------------------------------
@@ -221,7 +252,7 @@ impl AppState {
         if let Some(agents) = &self.agents {
             agents
                 .hub
-                .update(self.engine.clone(), self.config.mcp.clone());
+                .update(agents.number, self.engine.clone(), self.config.mcp.clone());
         }
     }
 
@@ -230,10 +261,10 @@ impl AppState {
         self.serve(Reason::Token, cx);
     }
 
-    /// Starts, moves or stops the server, as the settings say now.
+    /// Starts, moves or stops the server, as the settings say now. Only the first mailbox does.
     fn serve(&mut self, reason: Reason, cx: &mut Context<Self>) {
         let (enabled, port) = (self.config.mcp.enabled, self.config.mcp.port);
-        let Some(agents) = &mut self.agents else {
+        let Some(agents) = self.agents.as_mut().filter(|it| it.number == FIRST_MAILBOX) else {
             return;
         };
         agents.status = if enabled {
@@ -329,6 +360,7 @@ impl AppState {
         let Some(agents) = self.agents.take() else {
             return;
         };
+        agents.hub.leave(agents.number);
         // What still waits for its turn finds that it is too late.
         agents.turn.fetch_add(1, Ordering::SeqCst);
         runtime().block_on(async {

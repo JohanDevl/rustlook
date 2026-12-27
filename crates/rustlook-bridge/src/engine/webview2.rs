@@ -40,7 +40,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 use windows::core::{HSTRING, PCWSTR, PWSTR, w};
 
 use crate::cdp::{CdpChannel, CdpCommand, CdpEvent};
-use crate::engine::{BoxFuture, Engine, OpenedPage};
+use crate::engine::{BoxFuture, Engine, OpenedPage, delete_profile};
 use crate::error::BridgeError;
 
 const WINDOW_CLASS: PCWSTR = w!("RustlookWebView");
@@ -84,6 +84,8 @@ pub struct WebView2Config {
     pub user_data_dir: PathBuf,
     /// The page the WebView opens on.
     pub start_url: String,
+    /// Whether it may sign in by itself with the account of Windows.
+    pub os_sign_in: bool,
 }
 
 /// What the other threads ask of the UI thread.
@@ -276,6 +278,13 @@ impl Engine for WebView2Engine {
             Ok(())
         })
     }
+
+    fn forget(&self) -> BoxFuture<'_, Result<(), BridgeError>> {
+        Box::pin(async move {
+            self.stop().await?;
+            delete_profile(&self.config.user_data_dir).await
+        })
+    }
 }
 
 impl Drop for WebView2Engine {
@@ -460,19 +469,19 @@ fn create_window() -> windows::core::Result<HWND> {
     }
 }
 
-fn environment_options() -> ICoreWebView2EnvironmentOptions {
+fn environment_options(os_sign_in: bool) -> ICoreWebView2EnvironmentOptions {
     let options = CoreWebView2EnvironmentOptions::default();
     // SAFETY: setters of a freshly created options object.
     unsafe {
         options.set_additional_browser_arguments(BROWSER_ARGUMENTS.to_owned());
-        // Single sign-on with the Windows account, as Edge does.
-        options.set_allow_single_sign_on_using_os_primary_account(true);
+        // Single sign-on with the Windows account, as Edge does, where it is the one wanted.
+        options.set_allow_single_sign_on_using_os_primary_account(os_sign_in);
     }
     options.into()
 }
 
 fn create_environment(config: &WebView2Config) -> Result<ICoreWebView2Environment, String> {
-    let options = environment_options();
+    let options = environment_options(config.os_sign_in);
     let folder = HSTRING::from(config.user_data_dir.as_os_str());
     let (sender, receiver) = mpsc::channel();
     CreateCoreWebView2EnvironmentCompletedHandler::wait_for_async_operation(

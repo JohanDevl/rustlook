@@ -69,6 +69,9 @@ pub enum Activity {
     SignInRequired,
     /// The browser window is shown and the user is signing in to Microsoft 365.
     SigningIn,
+    /// Somebody else signed in, at this address: that session was dropped, and the user has
+    /// to sign in as the owner of this mailbox.
+    OtherMailbox(String),
     Failed(String),
 }
 
@@ -138,6 +141,8 @@ pub enum StateEvent {
     AgentWrote(i64),
     /// An agent could not write the reply it was asked for.
     AgentFailed(String),
+    /// The mailbox that was being added is one Rustlook has already, at this address.
+    AlreadyHere(String),
 }
 
 /// How many people of the list have their photo asked for, from the top: the others are
@@ -230,6 +235,12 @@ pub struct AppState {
     sync_task: Option<Task<()>>,
     body_task: Option<Task<()>>,
     poll_task: Option<Task<()>>,
+    /// Stops the connection or the sign-in under way.
+    connecting: Option<tokio::task::AbortHandle>,
+    /// The addresses of the other mailboxes of the window.
+    others: Vec<String>,
+    /// Whether this is the mailbox the window shows, out of several.
+    shown: bool,
     search_task: Option<Task<()>>,
     inline_task: Option<Task<()>>,
     pictures_task: Option<Task<()>>,
@@ -249,6 +260,7 @@ impl EventEmitter<StateEvent> for AppState {}
 fn activity_for(error: &EngineError) -> Activity {
     match error {
         EngineError::Source(SourceError::SignInRequired) => Activity::SignInRequired,
+        EngineError::OtherMailbox(address) => Activity::OtherMailbox(address.clone()),
         EngineError::Source(SourceError::Unavailable(_)) | EngineError::ActionsPending(_) => {
             Activity::Offline
         }
@@ -302,6 +314,9 @@ impl AppState {
             sync_task: None,
             body_task: None,
             poll_task: None,
+            connecting: None,
+            others: Vec::new(),
+            shown: true,
             search_task: None,
             inline_task: None,
             pictures_task: None,
@@ -357,7 +372,36 @@ impl AppState {
 
     /// Whether the user can be offered to sign in.
     pub fn can_sign_in(&self) -> bool {
-        self.session.is_some() && self.activity == Activity::SignInRequired
+        self.session.is_some()
+            && matches!(
+                self.activity,
+                Activity::SignInRequired | Activity::OtherMailbox(_)
+            )
+    }
+
+    /// Tells this mailbox which ones are beside it.
+    pub(crate) fn set_others(&mut self, others: Vec<String>, cx: &mut Context<Self>) {
+        if self.others != others {
+            self.others = others;
+            cx.notify();
+        }
+    }
+
+    /// The address mail leaves from, when there are several mailboxes to tell apart.
+    pub fn sender_to_show(&self) -> Option<&str> {
+        let account = self.account.as_ref()?;
+        (!self.others.is_empty()).then_some(account.address.as_str())
+    }
+
+    /// Whether the window shows this mailbox. New mail is looked for less often in the
+    /// others.
+    pub(crate) fn set_shown(&mut self, shown: bool, cx: &mut Context<Self>) {
+        if self.shown != shown {
+            self.shown = shown;
+            if self.poll_task.is_some() {
+                self.start_polling(cx);
+            }
+        }
     }
 
     /// Runs engine work off the UI thread and hands the result back. `None` when the work
@@ -371,6 +415,23 @@ impl AppState {
             EngineRuntime::Gpui => cx.background_spawn(async move { Some(future.await) }),
             EngineRuntime::Tokio => {
                 let handle = runtime().spawn(future);
+                cx.background_spawn(async move { handle.await.ok() })
+            }
+        }
+    }
+
+    /// The same for what opens the connection, which can take minutes and is stopped when
+    /// the mailbox is removed.
+    fn connection_task<T: Send + 'static>(
+        &mut self,
+        cx: &Context<Self>,
+        future: impl Future<Output = T> + Send + 'static,
+    ) -> Task<Option<T>> {
+        match self.engine_runtime {
+            EngineRuntime::Gpui => self.engine_task(cx, future),
+            EngineRuntime::Tokio => {
+                let handle = runtime().spawn(future);
+                self.connecting = Some(handle.abort_handle());
                 cx.background_spawn(async move { handle.await.ok() })
             }
         }
@@ -737,15 +798,26 @@ impl AppState {
         let engine = self.engine.clone();
         let known = self.account.as_ref().map(|account| account.id);
         let session = self.session.clone().filter(|_| !self.connected);
-        let work = self.engine_task(cx, async move {
-            if let Some(session) = session
+        let others = self.others.clone();
+        let work = self.connection_task(cx, async move {
+            if let Some(session) = &session
                 && !session.connect().await?
             {
                 return Err(SourceError::SignInRequired.into());
             }
-            let account_id = match known {
-                Some(id) => id,
-                None => engine.identify().await?.id,
+            let account_id = match (known, &session) {
+                (Some(id), Some(session)) => {
+                    // The user may have signed in as somebody else since.
+                    let checked = engine.check_owner(id).await;
+                    if let Err(EngineError::OtherMailbox(_)) = &checked {
+                        // At once: nothing of this mailbox may go out through that session.
+                        session.forget().await;
+                    }
+                    checked?;
+                    id
+                }
+                (Some(id), None) => id,
+                (None, _) => engine.identify_beside(&others).await?.id,
             };
             engine.sync(account_id).await.map(|_| ())
         });
@@ -758,6 +830,9 @@ impl AppState {
     fn sync_finished(&mut self, outcome: Option<EngineResult<()>>, cx: &mut Context<Self>) {
         // After a failure the connection is looked at again before the next sync.
         self.connected = matches!(outcome, Some(Ok(())));
+        if let Some(Err(EngineError::AlreadyHere(address))) = &outcome {
+            cx.emit(StateEvent::AlreadyHere(address.clone()));
+        }
         self.activity = match outcome {
             Some(Ok(())) => Activity::Idle,
             Some(Err(error)) => {
@@ -781,7 +856,10 @@ impl AppState {
     pub fn check_mail(&mut self, cx: &mut Context<Self>) {
         if !matches!(
             self.activity,
-            Activity::Syncing | Activity::SigningIn | Activity::SignInRequired
+            Activity::Syncing
+                | Activity::SigningIn
+                | Activity::SignInRequired
+                | Activity::OtherMailbox(_)
         ) {
             self.sync(cx);
         }
@@ -793,7 +871,9 @@ impl AppState {
         let background = Duration::from_secs(self.config.sync.poll_background_seconds);
         self.poll_task = Some(cx.spawn(async move |this, cx| {
             loop {
-                let Ok(in_front) = this.update(cx, |_, cx| cx.active_window().is_some()) else {
+                let Ok(in_front) =
+                    this.update(cx, |state, cx| state.shown && cx.active_window().is_some())
+                else {
                     break;
                 };
                 let wait = if in_front { focused } else { background };
@@ -816,7 +896,7 @@ impl AppState {
         }
         self.activity = Activity::SigningIn;
         cx.notify();
-        let work = self.engine_task(cx, async move { session.sign_in().await });
+        let work = self.connection_task(cx, async move { session.sign_in().await });
         self.sync_task = Some(cx.spawn(async move |this, cx| {
             let outcome = work.await;
             _ = this.update(cx, |state, cx| match outcome {
@@ -846,17 +926,35 @@ impl AppState {
     /// Closes the connection to the mailbox, waiting for it: the engine behind it writes
     /// the session to disk on the way out. For the moment the app quits.
     pub fn disconnect(&mut self) {
+        if let Some(session) = self.release() {
+            runtime().block_on(session.disconnect());
+        }
+    }
+
+    /// Stops the work on this mailbox and hands over its connection, to be closed. `None`
+    /// when there is nothing to close.
+    pub(crate) fn release(&mut self) -> Option<Arc<dyn Session>> {
         // First, while there is a mailbox to answer them from.
         self.stop_agents();
         self.sync_task = None;
         self.body_task = None;
         self.poll_task = None;
-        let Some(session) = self.session.take() else {
-            return;
-        };
-        if self.engine_runtime == EngineRuntime::Tokio {
-            runtime().block_on(session.disconnect());
+        self.session
+            .take()
+            .filter(|_| self.engine_runtime == EngineRuntime::Tokio)
+    }
+
+    /// The same for a mailbox the user removes: a sign-in under way ends too, so that it
+    /// does not bring the browser back.
+    pub(crate) fn retire(&mut self) -> Option<Arc<dyn Session>> {
+        if let Some(connecting) = self.connecting.take() {
+            connecting.abort();
         }
+        self.photo_task = None;
+        self.search_task = None;
+        let session = self.session.take();
+        self.release();
+        session
     }
 
     /// Sends the queued actions to the server in the background.

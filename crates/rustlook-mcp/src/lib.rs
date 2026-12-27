@@ -1,7 +1,7 @@
 //! How AI agents work with Rustlook.
 //!
 //! - [`server`]: the MCP server the app hosts on this computer, off by default. Its tools
-//!   read the folders the user allowed. Saving a draft, sending it, moving and deleting each
+//!   read the mailboxes and the folders the user allowed. Saving a draft, sending it, moving and deleting each
 //!   have a permission of their own, all off until the user turns them on.
 //! - [`install`]: writes that server into the settings of the agents that can use it.
 //! - [`writer`]: has an agent installed on this computer write a reply to one message, from
@@ -11,6 +11,7 @@
 mod auth;
 mod files;
 mod hub;
+mod ids;
 pub mod install;
 mod machine;
 mod server;

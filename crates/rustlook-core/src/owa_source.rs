@@ -675,4 +675,12 @@ impl Session for LiveBridge {
             }
         })
     }
+
+    fn forget(&self) -> BoxFuture<'_, ()> {
+        Box::pin(async move {
+            if let Err(error) = self.forget_session().await {
+                tracing::warn!(%error, "the session could not be deleted");
+            }
+        })
+    }
 }

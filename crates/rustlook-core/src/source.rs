@@ -227,6 +227,10 @@ pub trait Session: Send + Sync {
 
     /// Closes the connection. The session itself stays for the next start.
     fn disconnect(&self) -> BoxFuture<'_, ()>;
+
+    /// Closes the connection and forgets the session: the user signs in from nothing the
+    /// next time, with any account.
+    fn forget(&self) -> BoxFuture<'_, ()>;
 }
 
 /// A mailbox on a server.

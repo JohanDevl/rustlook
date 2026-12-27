@@ -3,9 +3,13 @@
 //! The binary is a thin shell around [`run`]. The modules are public so that the UI tests can
 //! mount the real window.
 
+use std::cell::Cell;
+use std::path::PathBuf;
+use std::rc::Rc;
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
-use gpui_kit::{AppContext as _, QuitMode};
+use gpui_kit::{App, AppContext as _, Context, Entity, QuitMode};
 use rustlook_core::bridge::engine::{self as web_engine, EngineConfig};
 use rustlook_core::bridge::{LiveBridge, LiveOptions};
 use rustlook_core::config::{self, Config};
@@ -13,11 +17,11 @@ use rustlook_core::demo::DemoSource;
 use rustlook_core::engine::{MailEngine, SyncOptions};
 use rustlook_core::logging;
 use rustlook_core::owa_source::{self, OwaSource};
-use rustlook_core::paths::AppPaths;
+use rustlook_core::paths::{AppPaths, FIRST_MAILBOX};
 use rustlook_core::source::Session;
 use rustlook_core::store::Store;
 use rustlook_core::update::{Build, Package};
-use rustlook_mcp::Machine;
+use rustlook_mcp::{Hub, Machine};
 
 pub mod agent;
 pub mod compose;
@@ -27,6 +31,7 @@ pub mod instance;
 pub mod keymap;
 pub mod logo;
 pub mod mail_view;
+pub mod mailboxes;
 pub mod palette;
 pub mod person;
 pub mod pictures;
@@ -39,6 +44,7 @@ pub mod updates;
 pub mod workspace;
 
 use instance::Claim;
+use mailboxes::{Host, Mailboxes};
 use shell::Request;
 use state::{AppState, EngineRuntime};
 use tray::Tray;
@@ -83,9 +89,8 @@ struct Backend {
 }
 
 /// An invented mailbox in memory.
-fn demo_backend(config: &Config, filler: usize) -> Backend {
-    let now = jiff::Timestamp::now().as_millisecond();
-    let source = Arc::new(DemoSource::sample(now, filler));
+fn demo_backend(config: &Config, source: DemoSource) -> Backend {
+    let source = Arc::new(source);
     let store = Arc::new(Store::open_in_memory().expect("an in-memory cache opens"));
     Backend {
         engine: MailEngine::new(store, source, SyncOptions::from(&config.sync)),
@@ -94,14 +99,14 @@ fn demo_backend(config: &Config, filler: usize) -> Backend {
     }
 }
 
-/// The user's mailbox, through Outlook Web in Rustlook's own browser profile, with the cache
-/// on disk.
+/// A mailbox of the user, through Outlook Web in a browser profile Rustlook has for it alone,
+/// with its cache on disk. `number` says which one.
 ///
 /// The mailbox is only read unless the settings allow some changes, and then only those
 /// whose requests have been proven on a real mailbox: the engine refuses every other action
 /// before it reaches the cache or the server.
-fn live_backend(config: &Config) -> Result<Backend, String> {
-    let paths = AppPaths::detect().ok_or("the OS gives no home folder")?;
+fn live_backend(config: &Config, paths: &AppPaths, number: u32) -> Result<Backend, String> {
+    let paths = paths.of_mailbox(number);
     let database = paths.database();
     if let Some(folder) = database.parent() {
         std::fs::create_dir_all(folder)
@@ -123,6 +128,8 @@ fn live_backend(config: &Config) -> Result<Backend, String> {
             config::EngineKind::Chromium => web_engine::EngineKind::Chromium,
         };
         engine.browser_path = config.engine.browser_path.clone();
+        // The account of Windows opens the first mailbox: another one asks who signs in.
+        engine.os_sign_in = number == FIRST_MAILBOX;
         Arc::new(LiveBridge::new(web_engine::create(engine), options))
     };
     // What the settings ask for, within what has been proven on a real mailbox.
@@ -139,6 +146,154 @@ fn live_backend(config: &Config) -> Result<Backend, String> {
         session: Some(bridge),
         demo: false,
     })
+}
+
+/// The mailbox of `backend` in the window, with what every mailbox shares.
+fn mailbox_state(
+    backend: Backend,
+    config: Config,
+    updates: Option<Entity<Updates>>,
+    cx: &mut Context<AppState>,
+) -> AppState {
+    let mut state = AppState::new(backend.engine, config, backend.demo);
+    if let Some(session) = backend.session {
+        state = state.with_session(session);
+        state.start_polling(cx);
+    }
+    if let Some(updates) = updates {
+        state = state.with_updates(updates);
+    }
+    state.load_cache(cx);
+    state
+}
+
+/// How long the files of a removed mailbox may stay in use, before the next start deletes
+/// them.
+const FILES_RELEASE: Duration = Duration::from_secs(10);
+
+/// The mailboxes of the user, each in its folder.
+struct LiveHost {
+    paths: AppPaths,
+    config_path: Option<PathBuf>,
+    updates: Option<Entity<Updates>>,
+    /// What the server for agents knows of the mailboxes.
+    agents: Option<Arc<Hub>>,
+}
+
+impl LiveHost {
+    /// The state of the mailbox `number`, added beside the first one.
+    fn state(
+        &self,
+        number: u32,
+        backend: Backend,
+        config: &Config,
+        cx: &mut App,
+    ) -> Entity<AppState> {
+        let (config, updates) = (config.clone(), self.updates.clone());
+        cx.new(|cx| {
+            let mut state = mailbox_state(backend, config, updates, cx);
+            if let Some(path) = self.config_path.clone() {
+                state = state.with_config_path(path);
+            }
+            if let (Some(machine), Some(hub)) = (Machine::detect(), self.agents.clone()) {
+                let folder = self.paths.agents_dir();
+                state = state.with_agents_beside(number, hub, machine, folder, cx);
+            }
+            state
+        })
+    }
+
+    /// The mailboxes added in earlier runs. Those that were removed, or that nobody finished
+    /// adding, are deleted. One that cannot be opened is left alone.
+    fn restore(&self, config: &Config, cx: &mut App) -> Vec<(u32, Entity<AppState>)> {
+        let mut restored = Vec::new();
+        for number in self.paths.added_mailboxes() {
+            if self.paths.is_removed(number) {
+                self.delete(number, None);
+                continue;
+            }
+            let backend = match live_backend(config, &self.paths, number) {
+                Ok(backend) => backend,
+                Err(problem) => {
+                    tracing::error!(%problem, number, "a mailbox could not be opened");
+                    continue;
+                }
+            };
+            match backend.engine.store().accounts() {
+                Ok(accounts) if accounts.is_empty() => {
+                    drop(backend);
+                    if self.mark_removed(number).is_ok() {
+                        self.delete(number, None);
+                    }
+                }
+                Ok(_) => {
+                    let state = self.state(number, backend, config, cx);
+                    state.update(cx, |state, cx| state.sync(cx));
+                    restored.push((number, state));
+                }
+                Err(error) => tracing::error!(%error, number, "a mailbox could not be read"),
+            }
+        }
+        restored
+    }
+}
+
+impl Host for LiveHost {
+    fn open(&self, config: &Config, cx: &mut App) -> Result<(u32, Entity<AppState>), String> {
+        let number = self
+            .paths
+            .add_mailbox()
+            .map_err(|error| error.to_string())?;
+        let backend = live_backend(config, &self.paths, number)?;
+        Ok((number, self.state(number, backend, config, cx)))
+    }
+
+    fn mark_removed(&self, number: u32) -> Result<(), String> {
+        self.paths
+            .mark_removed(number)
+            .map_err(|error| error.to_string())
+    }
+
+    fn delete(&self, number: u32, session: Option<Arc<dyn Session>>) {
+        let paths = self.paths.clone();
+        state::runtime().spawn(async move {
+            if let Some(session) = session {
+                session.forget().await;
+            }
+            // Work that was under way may hold the cache open a little longer.
+            let deadline = Instant::now() + FILES_RELEASE;
+            while let Err(error) = paths.delete_removed(number) {
+                if Instant::now() >= deadline {
+                    tracing::warn!(%error, "the files of a mailbox go at the next start");
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(200)).await;
+            }
+        });
+    }
+}
+
+/// The invented mailboxes of the demo: a second one can be added to the first.
+#[derive(Default)]
+struct DemoHost {
+    added: Cell<u32>,
+}
+
+impl Host for DemoHost {
+    fn open(&self, config: &Config, cx: &mut App) -> Result<(u32, Entity<AppState>), String> {
+        self.added.set(self.added.get() + 1);
+        let source = DemoSource::second(jiff::Timestamp::now().as_millisecond());
+        let backend = demo_backend(config, source);
+        let config = config.clone();
+        let state = cx.new(|cx| mailbox_state(backend, config, None, cx));
+        Ok((FIRST_MAILBOX + self.added.get(), state))
+    }
+
+    fn mark_removed(&self, _: u32) -> Result<(), String> {
+        Ok(())
+    }
+
+    fn delete(&self, _: u32, _: Option<Arc<dyn Session>>) {}
 }
 
 /// Starts the app and returns when it quits.
@@ -182,9 +337,13 @@ pub fn run() {
     };
 
     let backend = if arguments.demo {
-        demo_backend(&config, arguments.demo_messages)
+        let now = jiff::Timestamp::now().as_millisecond();
+        demo_backend(&config, DemoSource::sample(now, arguments.demo_messages))
     } else {
-        match live_backend(&config) {
+        let opened = AppPaths::detect()
+            .ok_or_else(|| "the OS gives no home folder".to_owned())
+            .and_then(|paths| live_backend(&config, &paths, FIRST_MAILBOX));
+        match opened {
             Ok(backend) => backend,
             Err(problem) => {
                 eprintln!("{problem}");
@@ -223,30 +382,39 @@ pub fn run() {
                 updates
             })
         });
+        let demo = backend.demo;
         let state = cx.new(|cx| {
-            let mut state = AppState::new(backend.engine, config, backend.demo);
-            if let Some(session) = backend.session {
-                state = state.with_session(session);
-                state.start_polling(cx);
+            let mut state = mailbox_state(backend, config.clone(), updates.clone(), cx);
+            if !demo {
                 // The settings of the demo mailbox are not worth keeping.
-                if let Some(path) = config_path {
+                if let Some(path) = config_path.clone() {
                     state = state.with_config_path(path);
                 }
                 if let (Some(machine), Some(paths)) = (Machine::detect(), AppPaths::detect()) {
                     state = state.with_agents(machine, paths.agents_dir(), cx);
                 }
             }
-            if let Some(updates) = updates {
-                state = state.with_updates(updates);
-            }
-            state.load_cache(cx);
             state.sync(cx);
             state
         });
+        let (added, host): (_, Option<Rc<dyn Host>>) = match AppPaths::detect() {
+            _ if demo => (Vec::new(), Some(Rc::new(DemoHost::default()))),
+            Some(paths) => {
+                let host = LiveHost {
+                    paths,
+                    config_path,
+                    updates,
+                    agents: state.read(cx).agent_hub(),
+                };
+                (host.restore(&config, cx), Some(Rc::new(host)))
+            }
+            None => (Vec::new(), None),
+        };
+        let mailboxes = Mailboxes::new(state, added, host, cx);
         let tray = Tray::new(requests)
             .inspect_err(|error| tracing::warn!(%error, "no tray icon: closing the window quits"))
             .ok();
-        shell::init(state, tray, instance, cx);
+        shell::init(mailboxes, tray, instance, cx);
         cx.on_app_quit(|cx| {
             shell::shut_down(cx);
             async {}

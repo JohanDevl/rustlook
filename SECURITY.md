@@ -20,6 +20,11 @@ and gets the JSON answer back.
   `Authorization`, `Cookie` and token-like parameters) before they are written. Unit tests
   cover the filter.
 - The browser profile is used by Rustlook only. Your everyday browser profile is never opened.
+- Each mailbox has a browser profile and a cache of its own. After each connection Rustlook checks
+  who is signed in, before it synchronizes: if it is somebody else, it deletes that session. When
+  Outlook on the web does not say who it is, Rustlook goes on.
+- Removing a mailbox deletes its session, its cache and its attachments from this computer, at the
+  latest when Rustlook starts again.
 - On Linux and macOS the DevTools port listens on `127.0.0.1` only, on a random port, and
   closes when Rustlook exits. On Windows Rustlook uses the DevTools API of WebView2, which
   opens no port.
@@ -78,6 +83,9 @@ token is in a file of its own that only your user can read (mode `0600` on Unix)
 settings of the agents you set up; it is never logged, and "New token" locks them all out.
 
 - An agent sees only the folders you allow. Others answer as if they did not exist.
+- With several mailboxes, an agent sees only those you pick; at the start, the first one. A
+  mailbox you add stays closed until you open it, unless you chose "all mailboxes". The ids an
+  agent works with hold their mailbox, so that a change never lands in another one.
 - Saving drafts, sending, moving and deleting are four separate permissions, all off. They are
   checked at each call, and never go beyond what Rustlook itself may do in the mailbox.
 - With the permission to send, an agent sends without a confirmation in Rustlook, but only the
@@ -90,7 +98,9 @@ What an agent reads goes to its provider. Mail is also written by strangers, and
 hold instructions meant for the agent (prompt injection). Rustlook marks mail as untrusted,
 removes invisible characters, and turns the pictures of an agent's draft into links, but none
 of this is a guarantee. **An agent that may read and send can be tricked into sending your mail
-to someone else.** Allow sending only with that in mind, and for as few folders as you can.
+to someone else.** Allow sending only with that in mind, and for as few folders as you can. The
+same goes from one mailbox to another: a message in one could have an agent send what it read in
+another one. Open to agents only the mailboxes that may meet.
 
 **An agent that writes a reply (`w`) gets text and gives text back.** Rustlook starts Claude Code
 or Codex in an empty folder, without your settings or your MCP servers, and hands it the

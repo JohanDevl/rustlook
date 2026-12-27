@@ -24,6 +24,7 @@ use rustlook_mcp::Machine;
 use rustlook_ui::compose::{ComposeView, Status};
 use rustlook_ui::i18n::{self, Lang};
 use rustlook_ui::keymap;
+use rustlook_ui::mailboxes::{Host, Mailboxes};
 use rustlook_ui::state::{
     Activity, AppState, Body, Density, EngineRuntime, Saved, ServerSearch, ServerStatus,
 };
@@ -54,6 +55,8 @@ struct Mailbox {
     updates: Option<(Package, Arc<Published>)>,
     /// The home of a user who works with agents. Never the real one.
     agents_home: Option<std::path::PathBuf>,
+    /// Where more mailboxes come from, when some can be added.
+    host: Option<Rc<dyn Host>>,
 }
 
 /// The language is one for the whole process, and the tests share it: those in English run
@@ -83,8 +86,10 @@ struct App {
     workspace: Entity<Workspace>,
     /// Where the attachments the tests open are downloaded. Gone with the test.
     files: tempfile::TempDir,
+    /// The first mailbox, and its "server".
     state: Entity<AppState>,
     source: Arc<DemoSource>,
+    mailboxes: Entity<Mailboxes>,
 }
 
 impl App {
@@ -152,11 +157,12 @@ impl App {
             state
         });
         cx.run_until_parked();
-        let window_state = state.clone();
+        let mailboxes = cx.update(|cx| Mailboxes::new(state.clone(), Vec::new(), mailbox.host, cx));
+        let window_mailboxes = mailboxes.clone();
         let mounted = Rc::new(RefCell::new(None));
         let slot = mounted.clone();
         let window = cx.open_window(size(px(1280.), px(820.)), move |window, cx| {
-            let workspace = cx.new(|cx| Workspace::new(window_state, window, cx));
+            let workspace = cx.new(|cx| Workspace::new(window_mailboxes, window, cx));
             *slot.borrow_mut() = Some(workspace.clone());
             Root::new(workspace, window, cx)
         });
@@ -169,6 +175,7 @@ impl App {
             files,
             state,
             source,
+            mailboxes,
         }
     }
 
@@ -2743,7 +2750,7 @@ fn agents_get_in_only_once_allowed_and_each_right_is_given_on_its_own(cx: &mut T
     );
 
     app.open_settings(cx, "AI agents");
-    app.click_label(cx, "Let AI agents reach this mailbox");
+    app.click_label(cx, "Let AI agents reach your mailboxes");
     let mut agent = app.agent(cx);
     let saved = Config::load(&path).unwrap().mcp;
     assert!(saved.enabled && !saved.all_folders && saved.folders.is_empty());
@@ -2793,9 +2800,9 @@ fn agents_get_in_only_once_allowed_and_each_right_is_given_on_its_own(cx: &mut T
         );
     }
     app.wait_for(cx, |state| state.messages.len() == 4);
-    let state = app.state.clone();
+    let mailboxes = app.mailboxes.clone();
     let window = cx.open_window(size(px(1280.), px(820.)), move |window, cx| {
-        let workspace = cx.new(|cx| Workspace::new(state, window, cx));
+        let workspace = cx.new(|cx| Workspace::new(mailboxes, window, cx));
         Root::new(workspace, window, cx)
     });
     cx.run_until_parked();
@@ -2913,4 +2920,499 @@ fn a_reply_written_while_the_user_is_elsewhere_waits_for_them(cx: &mut TestAppCo
     app.wait_for(cx, |state| state.agent_reply().is_none());
     assert!(!app.composing(cx));
     assert_eq!(app.notifications(cx), 1);
+}
+
+// ---------------------------------------------------------------------------------------
+// Several mailboxes
+// ---------------------------------------------------------------------------------------
+
+/// Gives the window more mailboxes, each on the "server" that is staged for it.
+#[derive(Default)]
+struct MoreMailboxes {
+    staged: RefCell<Vec<Arc<DemoSource>>>,
+    opened: std::cell::Cell<u32>,
+    /// The mailboxes removed for good, and whether each still had a connection to close.
+    deleted: RefCell<Vec<(u32, bool)>>,
+    /// The home and the access of the agents that work with the first mailbox.
+    agents: RefCell<Option<(std::path::PathBuf, Arc<rustlook_mcp::Hub>)>>,
+}
+
+impl MoreMailboxes {
+    /// One more mailbox can be added: the one of `source`, where nobody is signed in yet.
+    fn stage(&self, source: DemoSource) -> Arc<DemoSource> {
+        source.set_signed_out(true);
+        let source = Arc::new(source);
+        self.staged.borrow_mut().push(source.clone());
+        source
+    }
+}
+
+impl Host for MoreMailboxes {
+    fn open(
+        &self,
+        config: &Config,
+        cx: &mut gpui_kit::App,
+    ) -> Result<(u32, Entity<AppState>), String> {
+        let source = self.staged.borrow_mut().pop().ok_or("no room")?;
+        self.opened.set(self.opened.get() + 1);
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        let engine = MailEngine::new(store, source.clone(), SyncOptions::default());
+        let config = config.clone();
+        let number = 1 + self.opened.get();
+        let agents = self.agents.borrow().clone();
+        let state = cx.new(|cx| {
+            let state = AppState::new(engine, config, true).with_session(source);
+            match agents {
+                Some((home, hub)) => {
+                    let folder = home.join("rustlook");
+                    let programs = Vec::new();
+                    state.with_agents_beside(number, hub, Machine { home, programs }, folder, cx)
+                }
+                None => state,
+            }
+        });
+        Ok((number, state))
+    }
+
+    fn mark_removed(&self, number: u32) -> Result<(), String> {
+        assert_ne!(number, 1, "the first mailbox is never removed");
+        Ok(())
+    }
+
+    fn delete(&self, number: u32, session: Option<Arc<dyn rustlook_core::source::Session>>) {
+        self.deleted.borrow_mut().push((number, session.is_some()));
+    }
+}
+
+impl App {
+    /// The app with a second mailbox added from the window, which now shows it.
+    fn start_with_two(
+        cx: &mut TestAppContext,
+        config_path: Option<std::path::PathBuf>,
+    ) -> (App, Rc<MoreMailboxes>, Arc<DemoSource>) {
+        let host = Rc::new(MoreMailboxes::default());
+        let second = host.stage(DemoSource::second(NOW));
+        let mailbox = Mailbox {
+            host: Some(host.clone()),
+            config_path,
+            ..Mailbox::default()
+        };
+        let app = App::start_on(cx, Config::default(), mailbox);
+        app.click(cx, "add-mailbox");
+        (app, host, second)
+    }
+
+    /// The mailbox the window shows.
+    fn shown(&self, cx: &mut TestAppContext) -> Entity<AppState> {
+        cx.update(|cx| {
+            let shown = self.mailboxes.read(cx).shown().clone();
+            assert!(*self.workspace.read(cx).state() == shown);
+            shown
+        })
+    }
+
+    fn shown_address(&self, cx: &mut TestAppContext) -> Option<String> {
+        let shown = self.shown(cx);
+        cx.update(|cx| {
+            let account = shown.read(cx).account.as_ref();
+            account.map(|account| account.address.clone())
+        })
+    }
+}
+
+const FIRST: &str = "demo.user@example.com";
+const SECOND: &str = "demo.user@example.org";
+
+#[gpui_kit::test]
+fn one_mailbox_alone_shows_no_list_and_a_second_one_is_signed_in_to(cx: &mut TestAppContext) {
+    let app = App::start(cx);
+    assert!(!app.is_shown(cx, "add-mailbox"), "there is no room for one");
+    drop(app);
+
+    let (app, _, second) = App::start_with_two(cx, None);
+    assert_eq!(app.shown_address(cx).as_deref(), Some(SECOND));
+    assert!(second.calls().contains(&"sign_in".to_owned()));
+    let shown = app.shown(cx);
+    let (listed, unread) = cx.update(|cx| {
+        let state = shown.read(cx);
+        let inbox = state.folder_of_kind(FolderKind::Inbox).unwrap();
+        (state.listed().len(), inbox.unread_count)
+    });
+    assert_eq!((listed, unread), (2, 2));
+    assert_eq!(app.listed(cx).len(), 7, "the first one is as it was");
+}
+
+#[gpui_kit::test]
+fn each_mailbox_is_found_again_as_it_was_left(cx: &mut TestAppContext) {
+    let (app, _, second) = App::start_with_two(cx, None);
+    app.press(cx, &["j"]);
+    assert!(second.server_message("studio-01").unwrap().1.is_read);
+    app.press(cx, &["g", "m"]);
+    assert_eq!(app.shown_address(cx).as_deref(), Some(FIRST));
+    assert_eq!(app.selected(cx), None);
+
+    // The keys act on the mailbox that is shown, and on no other.
+    app.press(cx, &["j", "e"]);
+    assert_eq!(app.source.server_message("demo-01").unwrap().0, "archive");
+    assert_eq!(
+        second.server_message("studio-01").unwrap().0,
+        "studio-inbox"
+    );
+    app.press(cx, &["/"]);
+    app.type_text(cx, "keyboard");
+    app.press(cx, &["enter"]);
+    let searched = |state: &AppState| state.search.as_ref().map(|search| search.text.clone());
+    assert_eq!(app.read(cx, searched).as_deref(), Some("keyboard"));
+
+    app.in_window(cx, |window, cx| window.click(("mailbox", 1usize), cx));
+    let shown = app.shown(cx);
+    let (selected, search) = cx.update(|cx| {
+        let state = shown.read(cx);
+        let opened = state.opened.as_ref().unwrap();
+        (opened.message.remote_id.clone(), searched(state))
+    });
+    assert_eq!((selected.as_str(), search), ("studio-01", None));
+
+    // The search of the first one is there again, and Escape leaves it.
+    app.press(cx, &["g", "m"]);
+    assert_eq!(app.shown_address(cx).as_deref(), Some(FIRST));
+    assert_eq!(app.read(cx, searched).as_deref(), Some("keyboard"));
+    app.press(cx, &["escape"]);
+    assert_eq!(app.read(cx, searched), None);
+}
+
+#[gpui_kit::test]
+fn a_message_is_saved_and_sent_from_the_mailbox_it_was_written_in(cx: &mut TestAppContext) {
+    let (app, _, second) = App::start_with_two(cx, None);
+    let drafts = |source: &DemoSource, folder: &str| {
+        let ids = source.server_folder(folder);
+        ids.iter().filter(|id| id.starts_with("draft-")).count()
+    };
+    app.press(cx, &["c"]);
+    assert!(app.is_shown(cx, "compose-from"), "it says who writes");
+    app.type_text(cx, "grace.hopper@example.com");
+    app.press(cx, &["tab", "tab"]);
+    app.type_text(cx, "From the studio");
+
+    // Another mailbox is asked for: the message is saved first, where it belongs.
+    app.in_window(cx, |window, cx| window.click(("mailbox", 0usize), cx));
+    assert_eq!(app.shown_address(cx).as_deref(), Some(FIRST));
+    assert!(!app.composing(cx));
+    assert_eq!(drafts(&second, "studio-drafts"), 1);
+    assert_eq!(drafts(&app.source, "drafts"), 0);
+
+    // One that cannot be saved keeps the window on its mailbox.
+    app.press(cx, &["c"]);
+    app.type_text(cx, "grace.hopper@example.com");
+    app.source.set_offline(true);
+    app.in_window(cx, |window, cx| window.click(("mailbox", 1usize), cx));
+    assert!(app.composing(cx));
+    assert_eq!(app.shown_address(cx).as_deref(), Some(FIRST));
+    app.source.set_offline(false);
+    app.press(cx, &["secondary-enter"]);
+    assert!(app.has_dialog(cx));
+    app.press(cx, &["enter"]);
+    assert_eq!(app.written("sent").len(), 1);
+    assert_eq!(drafts(&second, "studio-sent"), 0);
+}
+
+#[gpui_kit::test]
+fn a_setting_changed_from_one_mailbox_holds_for_all(cx: &mut TestAppContext) {
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("config.toml");
+    let (app, ..) = App::start_with_two(cx, Some(path.clone()));
+    let second = app.shown(cx);
+    app.state.update(cx, |state, cx| {
+        state.allow_write(Write::Moves, false, cx);
+    });
+    cx.run_until_parked();
+    let may = |state: &AppState| state.may(rustlook_core::source::WriteKind::Moves);
+    assert!(!cx.update(|cx| may(second.read(cx))));
+
+    // The next change from the second one does not bring the old settings back.
+    second.update(cx, |state, cx| {
+        state.set_remote_pictures(RemotePictures::Ask, cx);
+    });
+    cx.run_until_parked();
+    app.state
+        .update(cx, |state, cx| state.set_close_to_tray(false, cx));
+    let saved = Config::load(&path).unwrap();
+    assert_eq!(saved.images.remote, RemotePictures::Ask);
+    assert!(!saved.mailbox.allows(Write::Moves));
+    assert!(!saved.general.close_to_tray);
+}
+
+#[gpui_kit::test]
+fn a_mailbox_is_removed_after_a_confirmation_and_the_first_one_never(cx: &mut TestAppContext) {
+    let (app, host, _) = App::start_with_two(cx, None);
+    app.click(cx, "remove-mailbox");
+    assert!(app.has_dialog(cx));
+    app.press(cx, &["escape"]);
+    assert_eq!(app.shown_address(cx).as_deref(), Some(SECOND));
+    assert!(host.deleted.borrow().is_empty());
+
+    app.click(cx, "remove-mailbox");
+    app.press(cx, &["enter"]);
+    assert_eq!(app.shown_address(cx).as_deref(), Some(FIRST));
+    assert_eq!(*host.deleted.borrow(), [(2, true)]);
+    assert!(!cx.update(|cx| app.mailboxes.read(cx).several()));
+
+    app.in_window(cx, |window, cx| {
+        app.workspace.update(cx, |workspace, cx| {
+            workspace.perform("remove_mailbox", window, cx);
+        });
+    });
+    assert!(!app.has_dialog(cx));
+    assert_eq!(host.deleted.borrow().len(), 1);
+    app.press(cx, &["j"]);
+    assert_eq!(app.selected(cx).as_deref(), Some("demo-01"));
+}
+
+#[gpui_kit::test]
+fn a_mailbox_that_is_already_there_is_not_added_twice(cx: &mut TestAppContext) {
+    let (app, host, _) = App::start_with_two(cx, None);
+    app.press(cx, &["g", "m"]);
+    host.stage(DemoSource::second(NOW));
+    app.click(cx, "add-mailbox");
+    assert_eq!(
+        app.shown_address(cx).as_deref(),
+        Some(SECOND),
+        "the one that was there is shown"
+    );
+    assert_eq!(cx.update(|cx| app.mailboxes.read(cx).states().count()), 2);
+    assert_eq!(*host.deleted.borrow(), [(3, true)]);
+    assert_eq!(app.notifications(cx), 1);
+}
+
+#[gpui_kit::test]
+fn an_addition_can_be_given_up_before_the_sign_in(cx: &mut TestAppContext) {
+    let host = Rc::new(MoreMailboxes::default());
+    let mailbox = Mailbox {
+        host: Some(host.clone()),
+        ..Mailbox::default()
+    };
+    let app = App::start_on(cx, Config::default(), mailbox);
+    host.stage(DemoSource::second(NOW)).set_offline(true);
+    app.click(cx, "add-mailbox");
+    let shown = app.shown(cx);
+    // The sign-in window was closed: the new mailbox waits for its user.
+    shown.update(cx, |state, cx| {
+        state.activity = Activity::SignInRequired;
+        cx.notify();
+    });
+    app.click(cx, "give-up-mailbox");
+    assert!(!app.has_dialog(cx), "there is nothing to lose");
+    assert_eq!(app.shown_address(cx).as_deref(), Some(FIRST));
+    assert_eq!(host.deleted.borrow().len(), 1);
+}
+
+#[gpui_kit::test]
+fn somebody_else_signing_in_leaves_the_mailbox_alone(cx: &mut TestAppContext) {
+    let mailbox = Mailbox {
+        with_session: true,
+        ..Mailbox::default()
+    };
+    let app = App::start_on(cx, Config::default(), mailbox);
+    assert_eq!(app.listed(cx).len(), 7);
+    app.source.set_signed_out(true);
+    app.press(cx, &["secondary-r"]);
+    assert_eq!(
+        app.read(cx, |state| state.activity.clone()),
+        Activity::SignInRequired
+    );
+
+    app.source.turn_into(DemoSource::second(NOW));
+    app.click(cx, "status-sign-in");
+    assert_eq!(
+        app.read(cx, |state| state.activity.clone()),
+        Activity::OtherMailbox(SECOND.to_owned())
+    );
+    assert_eq!(app.shown_address(cx).as_deref(), Some(FIRST));
+    assert_eq!(app.listed(cx).len(), 7, "nothing was mixed");
+    let calls = app.source.calls();
+    assert_eq!(
+        calls.last().map(String::as_str),
+        Some("forget"),
+        "{calls:?}"
+    );
+
+    // The right account this time.
+    app.source.turn_into(DemoSource::sample(NOW, 0));
+    app.click(cx, "status-sign-in");
+    assert_eq!(app.read(cx, |state| state.activity.clone()), Activity::Idle);
+}
+
+#[gpui_kit::test]
+fn agents_reach_another_mailbox_once_the_user_picks_it(cx: &mut TestAppContext) {
+    let home = tempfile::tempdir().unwrap();
+    let path = home.path().join("config.toml");
+    let mut config = Config::default();
+    config.mcp.port = free_port();
+    config.mcp.enabled = true;
+    config.mcp.all_folders = true;
+    config.mcp.deletes = true;
+    let host = Rc::new(MoreMailboxes::default());
+    let second = host.stage(DemoSource::second(NOW));
+    let mailbox = Mailbox {
+        config_path: Some(path.clone()),
+        agents_home: Some(home.path().into()),
+        host: Some(host.clone()),
+        ..Mailbox::default()
+    };
+    let app = App::start_on(cx, config, mailbox);
+    let mut agent = app.agent(cx);
+    let hub = app.read(cx, |state| state.agent_hub().unwrap());
+    *host.agents.borrow_mut() = Some((home.path().into(), hub));
+    app.click(cx, "add-mailbox");
+    assert_eq!(app.shown_address(cx).as_deref(), Some(SECOND));
+    let list = |agent: &mut McpClient| agent.call("list_folders", serde_json::json!({}));
+    let seen = list(&mut agent);
+    assert!(seen.contains(FIRST) && !seen.contains(SECOND), "{seen}");
+
+    // From the settings of any mailbox.
+    app.open_settings(cx, "AI agents");
+    app.click_label(cx, SECOND);
+    assert_eq!(Config::load(&path).unwrap().mcp.mailboxes, [1, 2]);
+    let seen = list(&mut agent);
+    assert!(seen.contains(FIRST) && seen.contains(SECOND), "{seen}");
+    app.press(cx, &["escape"]);
+
+    // What is done in a mailbox the window does not show reaches its server, and is told.
+    let shown = app.shown(cx);
+    let row = cx.update(|cx| shown.read(cx).listed()[0].id);
+    app.press(cx, &["g", "m"]);
+    assert_eq!(app.shown_address(cx).as_deref(), Some(FIRST));
+    let id = 1_000_000_000 + row;
+    agent.call(
+        "delete_messages",
+        serde_json::json!({ "message_ids": [id] }),
+    );
+    for _ in 0..1000 {
+        cx.run_until_parked();
+        if second.server_message("studio-01").unwrap().0 != "studio-inbox" {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert_ne!(
+        second.server_message("studio-01").unwrap().0,
+        "studio-inbox"
+    );
+    assert_eq!(app.listed(cx).len(), 7, "the other one is as it was");
+    assert_eq!(app.notifications(cx), 1);
+
+    // Once removed, it is not left open to the next one that gets its number.
+    app.press(cx, &["g", "m"]);
+    app.click(cx, "remove-mailbox");
+    app.press(cx, &["enter"]);
+    assert_eq!(host.deleted.borrow().len(), 1);
+    assert_eq!(Config::load(&path).unwrap().mcp.mailboxes, [1]);
+    let seen = list(&mut agent);
+    assert!(seen.contains(FIRST) && !seen.contains(SECOND), "{seen}");
+    app.state.update(cx, |state, _| state.disconnect());
+}
+
+#[gpui_kit::test]
+fn the_folders_agents_read_are_picked_in_each_mailbox(cx: &mut TestAppContext) {
+    let home = tempfile::tempdir().unwrap();
+    let mut config = Config::default();
+    config.mcp.port = free_port();
+    config.mcp.enabled = true;
+    config.mcp.all_mailboxes = true;
+    config.mcp.deletes = true;
+    let host = Rc::new(MoreMailboxes::default());
+    let second = host.stage(DemoSource::second(NOW));
+    let mailbox = Mailbox {
+        agents_home: Some(home.path().into()),
+        host: Some(host.clone()),
+        ..Mailbox::default()
+    };
+    let app = App::start_on(cx, config, mailbox);
+    let mut agent = app.agent(cx);
+    let hub = app.read(cx, |state| state.agent_hub().unwrap());
+    *host.agents.borrow_mut() = Some((home.path().into(), hub));
+    app.click(cx, "add-mailbox");
+    let shown = app.shown(cx);
+    let row = cx.update(|cx| shown.read(cx).listed()[0].id);
+    app.press(cx, &["g", "m"]);
+
+    // Both have an inbox. The second mailbox comes last, just above what agents may change.
+    app.open_settings(cx, "AI agents");
+    app.click_above(cx, "Inbox", "Save drafts");
+    let folders = app.read(cx, |state| state.config().mcp.folders.clone());
+    assert_eq!(folders, ["studio-inbox"]);
+    let seen = agent.call("list_folders", serde_json::json!({}));
+    assert_eq!(seen.matches("folder_id").count(), 1, "{seen}");
+    app.press(cx, &["escape"]);
+
+    // Done with no window, in the mailbox that was not shown: the next window tells it.
+    cx.update_window(app.window.into(), |_, window, _| window.remove_window())
+        .unwrap();
+    cx.run_until_parked();
+    agent.call(
+        "delete_messages",
+        serde_json::json!({ "message_ids": [1_000_000_000 + row] }),
+    );
+    for _ in 0..1000 {
+        cx.run_until_parked();
+        if second.server_message("studio-01").unwrap().0 == "studio-deleted" {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert_eq!(
+        second.server_message("studio-01").unwrap().0,
+        "studio-deleted"
+    );
+    let mailboxes = app.mailboxes.clone();
+    let window = cx.open_window(size(px(1280.), px(820.)), move |window, cx| {
+        let workspace = cx.new(|cx| Workspace::new(mailboxes, window, cx));
+        Root::new(workspace, window, cx)
+    });
+    cx.run_until_parked();
+    let told = cx
+        .update_window(window.into(), |_, window, cx| {
+            use gpui_kit::component::WindowExt as _;
+            window.notifications(cx).len()
+        })
+        .unwrap();
+    assert_eq!(told, 1);
+    app.state.update(cx, |state, _| state.disconnect());
+}
+
+impl App {
+    /// Scrolls the settings down until the switch `below` shows, then clicks the nearest one
+    /// above it that is called `label`.
+    fn click_above(&self, cx: &mut TestAppContext, label: &str, below: &str) {
+        for _ in 0..100 {
+            let mut clicked = false;
+            self.in_window(cx, |window, cx| {
+                let limit = window.find_all_by_label(below);
+                let limit = limit.iter().find(|it| it.visible());
+                if let Some(limit) = limit.map(|it| it.bounds().top()) {
+                    let rows = window.find_all_by_label(label);
+                    let row = rows
+                        .iter()
+                        .filter(|row| row.visible() && row.bounds().top() < limit)
+                        .max_by_key(|row| row.bounds().top());
+                    let at = row.expect("it is in view").bounds().center();
+                    window.pointer_move(at, None, cx);
+                    window.pointer_down(at, gpui_kit::MouseButton::Left, cx);
+                    window.pointer_up(at, gpui_kit::MouseButton::Left, cx);
+                    clicked = true;
+                    return;
+                }
+                let event = gpui_kit::ScrollEvent {
+                    position: gpui_kit::point(px(800.), px(500.)),
+                    delta: gpui_kit::ScrollDelta::Pixels(gpui_kit::point(px(0.), px(-40.))),
+                    ..Default::default()
+                };
+                window.dispatch_event(gpui_kit::PlatformInput::Scroll(event), cx);
+            });
+            if clicked {
+                return;
+            }
+        }
+        panic!("{below} is not in the settings");
+    }
 }
