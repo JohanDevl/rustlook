@@ -11,19 +11,31 @@ use std::time::Duration;
 
 use gpui_kit::base::Root;
 use gpui_kit::test::{ElementSnapshot, TestEventExt, TestQueryExt, TestWindowExt};
-use gpui_kit::{AppContext as _, Entity, TestAppContext, Window, WindowHandle, px, size};
+use gpui_kit::{
+    AppContext as _, Entity, SystemNotification, SystemNotificationResponse, TestAppContext,
+    VisualTestContext, Window, WindowHandle, px, size,
+};
 use rustlook_core::compose::Draft;
 use rustlook_core::config::Config;
-use rustlook_core::config::{Engine, EngineKind, RemotePictures, UpdateChannel, Write};
+use rustlook_core::config::{
+    Engine, EngineKind, Notifications, RemotePictures, UpdateChannel, Write,
+};
 use rustlook_core::demo::DemoSource;
 use rustlook_core::engine::{MailEngine, SyncOptions};
+use rustlook_core::meetings::{MeetingAnswer, MeetingReply};
 use rustlook_core::source::{BodyContent, Key, Value, Writes};
-use rustlook_core::store::{FolderKind, NewMessage, Store};
+use rustlook_core::store::{FolderKind, NewMessage, Recipient, Standing, Store};
 use rustlook_core::update::{Asset, Build, Package, Release};
+use rustlook_mcp::Machine;
 use rustlook_ui::compose::{ComposeView, Status};
 use rustlook_ui::i18n::{self, Lang};
 use rustlook_ui::keymap;
-use rustlook_ui::state::{Activity, AppState, Body, Density, EngineRuntime, Saved, ServerSearch};
+use rustlook_ui::mailboxes::{Host, Mailboxes};
+use rustlook_ui::notifications;
+use rustlook_ui::state::{
+    Activity, AppState, Body, Density, EngineRuntime, MeetingView, Saved, ServerSearch,
+    ServerStatus,
+};
 use rustlook_ui::updates::{Source, Status as UpdateStatus, Updates};
 use rustlook_ui::workspace::Workspace;
 
@@ -45,10 +57,16 @@ struct Mailbox {
     writes: Option<Writes>,
     /// Where the settings changed from the window are saved.
     config_path: Option<std::path::PathBuf>,
+    /// The inbox also has messages about meetings.
+    meetings: bool,
     /// How many short messages the inbox has on top of the demo ones, to need scrolling.
     filler: usize,
     /// How Rustlook is installed and where its updates come from, when it has any.
     updates: Option<(Package, Arc<Published>)>,
+    /// The home of a user who works with agents. Never the real one.
+    agents_home: Option<std::path::PathBuf>,
+    /// Where more mailboxes come from, when some can be added.
+    host: Option<Rc<dyn Host>>,
 }
 
 /// The language is one for the whole process, and the tests share it: those in English run
@@ -78,8 +96,10 @@ struct App {
     workspace: Entity<Workspace>,
     /// Where the attachments the tests open are downloaded. Gone with the test.
     files: tempfile::TempDir,
+    /// The first mailbox, and its "server".
     state: Entity<AppState>,
     source: Arc<DemoSource>,
+    mailboxes: Entity<Mailboxes>,
 }
 
 impl App {
@@ -98,7 +118,14 @@ impl App {
             gpui_kit::init(cx);
             keymap::init(cx, &BTreeMap::new());
         });
+        if mailbox.agents_home.is_some() {
+            // Agents work on the threads of tokio, which wake the test when they like.
+            cx.executor().allow_parking();
+        }
         let source = Arc::new(DemoSource::sample(NOW, mailbox.filler));
+        if mailbox.meetings {
+            source.add_sample_meetings(NOW);
+        }
         let store = Arc::new(Store::open_in_memory().unwrap());
         let files = tempfile::tempdir().unwrap();
         let mut engine = MailEngine::new(store, source.clone(), SyncOptions::default())
@@ -133,16 +160,27 @@ impl App {
             if let Some(path) = mailbox.config_path {
                 state = state.with_config_path(path);
             }
+            if let Some(home) = mailbox.agents_home {
+                let folder = home.join("rustlook");
+                let programs = vec![home.join("bin"), "/bin".into(), "/usr/bin".into()];
+                state = state.with_agents(Machine { home, programs }, folder, cx);
+            }
             state.load_cache(cx);
             state.sync(cx);
             state
         });
         cx.run_until_parked();
-        let window_state = state.clone();
+        let mailboxes = cx.update(|cx| {
+            let mailboxes = Mailboxes::new(state.clone(), Vec::new(), mailbox.host, cx);
+            notifications::identify(cx);
+            notifications::init(mailboxes.clone(), cx);
+            mailboxes
+        });
+        let window_mailboxes = mailboxes.clone();
         let mounted = Rc::new(RefCell::new(None));
         let slot = mounted.clone();
         let window = cx.open_window(size(px(1280.), px(820.)), move |window, cx| {
-            let workspace = cx.new(|cx| Workspace::new(window_state, window, cx));
+            let workspace = cx.new(|cx| Workspace::new(window_mailboxes, window, cx));
             *slot.borrow_mut() = Some(workspace.clone());
             Root::new(workspace, window, cx)
         });
@@ -155,6 +193,7 @@ impl App {
             files,
             state,
             source,
+            mailboxes,
         }
     }
 
@@ -1376,6 +1415,135 @@ fn nothing_can_be_written_in_a_read_only_mailbox(cx: &mut TestAppContext) {
     assert!(!app.composing(cx));
 }
 
+/// Opens a message from Mary Jackson to twelve people, with Ada Lovelace in copy.
+fn open_a_message_to_many(app: &App, cx: &mut TestAppContext) {
+    use rustlook_core::store::Recipient;
+    app.source.add_message(
+        "inbox",
+        NewMessage {
+            remote_id: "to-many".into(),
+            subject: "To many".into(),
+            sender: Recipient::new("Mary Jackson", "mary.jackson@example.com"),
+            to: (0..12)
+                .map(|n| Recipient::new(format!("Guest {n}"), format!("guest.{n}@example.com")))
+                .collect(),
+            cc: vec![Recipient::new("Ada Lovelace", "ada.lovelace@example.com")],
+            received_at: Some(NOW + 60_000),
+            ..NewMessage::default()
+        },
+        BodyContent::Html("<p>Hello</p>".into()),
+    );
+    app.press(cx, &["secondary-r"]);
+    app.press(cx, &["j"]);
+    assert_eq!(app.selected(cx).as_deref(), Some("to-many"));
+}
+
+#[gpui_kit::test]
+fn a_click_on_anyone_of_the_message_opens_their_card(cx: &mut TestAppContext) {
+    let app = App::start(cx);
+    open_a_message_to_many(&app, cx);
+    let people = [
+        ("sender".into(), "mary.jackson@example.com"),
+        (("to", 1usize).into(), "guest.1@example.com"),
+        (("cc", 0usize).into(), "ada.lovelace@example.com"),
+    ];
+    for (id, address) in people {
+        let id: gpui_kit::ElementId = id;
+        app.in_window(cx, |window, cx| window.click(id, cx));
+        assert!(app.has_dialog(cx), "the card of {address} is open");
+        app.click(cx, "person-copy");
+        let copied = cx.read_from_clipboard().and_then(|item| item.text());
+        assert_eq!(copied.as_deref(), Some(address));
+        app.press(cx, &["escape"]);
+        assert!(!app.has_dialog(cx));
+    }
+
+    // From the card, a message to that person: what it lacks first is a subject.
+    app.in_window(cx, |window, cx| window.click(("to", 1usize), cx));
+    app.click(cx, "person-write");
+    assert!(!app.has_dialog(cx));
+    app.type_text(cx, "Lunch");
+    let draft = app.draft(cx);
+    assert_eq!(draft.subject, "Lunch");
+    let to: Vec<&str> = draft.to.iter().map(|to| to.address.as_str()).collect();
+    assert_eq!(to, ["guest.1@example.com"]);
+}
+
+#[gpui_kit::test]
+fn the_card_shows_what_the_directory_knows_of_a_recipient(cx: &mut TestAppContext) {
+    let app = App::start(cx);
+    open_a_message_to_many(&app, cx);
+    let details = |app: &App| -> Vec<String> {
+        app.source
+            .calls()
+            .into_iter()
+            .filter(|call| call.starts_with("person_details "))
+            .collect()
+    };
+    let detail_is_shown = |cx: &mut TestAppContext| {
+        let mut shown = false;
+        app.in_window(cx, |window, _| {
+            shown = window.try_find(("person-detail", 0usize)).is_some();
+        });
+        shown
+    };
+    assert!(details(&app).is_empty(), "nobody is asked for before");
+
+    // Offline, the card opens without them.
+    let ada = ("cc", 0usize);
+    app.source.set_offline(true);
+    app.in_window(cx, |window, cx| window.click(ada, cx));
+    assert!(app.has_dialog(cx));
+    assert!(!detail_is_shown(cx));
+    app.press(cx, &["escape"]);
+    app.source.set_offline(false);
+    app.source.clear_calls();
+
+    // They come into the open card, and are asked for once.
+    for _ in 0..2 {
+        app.in_window(cx, |window, cx| window.click(ada, cx));
+        app.in_window(cx, |window, cx| window.click(("person-detail", 3usize), cx));
+        let copied = cx.read_from_clipboard().and_then(|item| item.text());
+        assert_eq!(copied.as_deref(), Some("+44 20 7946 0123"));
+        app.press(cx, &["escape"]);
+    }
+    assert_eq!(details(&app), ["person_details ada.lovelace@example.com"]);
+
+    // Someone nobody knows keeps the short card.
+    app.in_window(cx, |window, cx| window.click(("to", 1usize), cx));
+    assert!(app.has_dialog(cx));
+    assert!(!detail_is_shown(cx));
+}
+
+#[gpui_kit::test]
+fn a_long_line_of_recipients_shows_the_others_on_request(cx: &mut TestAppContext) {
+    let app = App::start(cx);
+    open_a_message_to_many(&app, cx);
+    let last_is_shown = |cx: &mut TestAppContext| {
+        let mut shown = false;
+        app.in_window(cx, |window, _| {
+            shown = window.try_find(("to", 11usize)).is_some();
+        });
+        shown
+    };
+    assert!(!last_is_shown(cx));
+    app.in_window(cx, |window, cx| window.click(("to", 12usize), cx));
+    assert!(last_is_shown(cx));
+}
+
+#[gpui_kit::test]
+fn the_card_of_a_person_writes_nothing_in_a_read_only_mailbox(cx: &mut TestAppContext) {
+    let mailbox = Mailbox {
+        read_only: true,
+        ..Mailbox::default()
+    };
+    let app = App::start_on(cx, Config::default(), mailbox);
+    open_a_message_to_many(&app, cx);
+    app.click(cx, "sender");
+    app.click(cx, "person-write");
+    assert!(!app.composing(cx));
+}
+
 // ---------------------------------------------------------------------------------------
 // Search: marks and the server
 // ---------------------------------------------------------------------------------------
@@ -2413,14 +2581,21 @@ fn walk_the_settings(app: &App, cx: &mut TestAppContext, pages: &[&str]) {
 
 #[gpui_kit::test]
 fn every_page_of_the_settings_fits_in_english(cx: &mut TestAppContext) {
-    let app = App::start(cx);
+    let home = tempfile::tempdir().unwrap();
+    let mailbox = Mailbox {
+        agents_home: Some(home.path().into()),
+        ..Mailbox::default()
+    };
+    let app = App::start_on(cx, Config::default(), mailbox);
     walk_the_settings(
         &app,
         cx,
         &[
             "Appearance",
             "Reading",
+            "New mail alerts",
             "What Rustlook may do",
+            "AI agents",
             "Synchronization",
             "Connection",
             "Keys",
@@ -2446,8 +2621,10 @@ fn every_page_of_the_settings_fits_in_english(cx: &mut TestAppContext) {
 
 #[gpui_kit::test]
 fn every_page_of_the_settings_fits_in_french(cx: &mut TestAppContext) {
+    let home = tempfile::tempdir().unwrap();
     let mailbox = Mailbox {
         french: true,
+        agents_home: Some(home.path().into()),
         ..Mailbox::default()
     };
     let app = App::start_on(cx, Config::default(), mailbox);
@@ -2457,7 +2634,9 @@ fn every_page_of_the_settings_fits_in_french(cx: &mut TestAppContext) {
         &[
             "Apparence",
             "Lecture",
+            "Alertes de nouveau courrier",
             "Ce que Rustlook peut faire",
+            "Agents IA",
             "Synchronisation",
             "Connexion",
             "Touches",
@@ -2479,4 +2658,1240 @@ fn every_page_of_the_settings_fits_in_french(cx: &mut TestAppContext) {
             "Contacts et partage",
         ],
     );
+}
+
+// ---------------------------------------------------------------------------------------
+// AI agents
+// ---------------------------------------------------------------------------------------
+
+/// A client of the MCP server, as small as one can be.
+struct McpClient {
+    http: ureq::Agent,
+    url: String,
+    token: String,
+    session: Option<String>,
+}
+
+impl McpClient {
+    fn post(&mut self, message: &serde_json::Value) -> String {
+        let mut request = self
+            .http
+            .post(&self.url)
+            .header("Authorization", format!("Bearer {}", self.token))
+            .header("Content-Type", "application/json")
+            .header("Accept", "application/json, text/event-stream");
+        if let Some(session) = &self.session {
+            request = request.header("Mcp-Session-Id", session);
+        }
+        let mut answer = request.send(message.to_string()).unwrap();
+        if let Some(session) = answer.headers().get("mcp-session-id") {
+            self.session = Some(session.to_str().unwrap().to_owned());
+        }
+        answer.body_mut().read_to_string().unwrap()
+    }
+
+    fn connect(url: String, token: String) -> Self {
+        let mut client = McpClient {
+            http: ureq::Agent::new_with_defaults(),
+            url,
+            token,
+            session: None,
+        };
+        client.post(&serde_json::json!({
+            "jsonrpc": "2.0", "id": 1, "method": "initialize",
+            "params": {
+                "protocolVersion": "2025-06-18",
+                "capabilities": {},
+                "clientInfo": { "name": "test", "version": "0" },
+            },
+        }));
+        client.post(&serde_json::json!({
+            "jsonrpc": "2.0", "method": "notifications/initialized",
+        }));
+        client
+    }
+
+    fn call(&mut self, tool: &str, arguments: serde_json::Value) -> String {
+        self.post(&serde_json::json!({
+            "jsonrpc": "2.0", "id": 2, "method": "tools/call",
+            "params": { "name": tool, "arguments": arguments },
+        }))
+    }
+}
+
+/// A port nobody listens on.
+fn free_port() -> u16 {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    listener.local_addr().unwrap().port()
+}
+
+impl App {
+    /// Lets the work on other threads go on until `done`.
+    fn wait_for(&self, cx: &mut TestAppContext, done: impl Fn(&AppState) -> bool) {
+        for _ in 0..1000 {
+            cx.run_until_parked();
+            if self.read(cx, &done) {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        panic!("it did not happen");
+    }
+
+    fn agent(&self, cx: &mut TestAppContext) -> McpClient {
+        self.wait_for(cx, |state| {
+            matches!(state.server_status(), ServerStatus::Running(_))
+        });
+        let status = self.read(cx, |state| state.server_status().clone());
+        let ServerStatus::Running(endpoint) = status else {
+            unreachable!("it was just checked");
+        };
+        McpClient::connect(endpoint.url, endpoint.token)
+    }
+}
+
+#[gpui_kit::test]
+fn agents_get_in_only_once_allowed_and_each_right_is_given_on_its_own(cx: &mut TestAppContext) {
+    let home = tempfile::tempdir().unwrap();
+    let settings = home.path().join(".claude.json");
+    std::fs::write(&settings, r#"{ "theme": "dark" }"#).unwrap();
+    let path = home.path().join("config.toml");
+    let mut config = Config::default();
+    config.mcp.port = free_port();
+    let mailbox = Mailbox {
+        config_path: Some(path.clone()),
+        agents_home: Some(home.path().into()),
+        ..Mailbox::default()
+    };
+    let app = App::start_on(cx, config, mailbox);
+    assert_eq!(
+        app.read(cx, |state| state.server_status().clone()),
+        ServerStatus::Off
+    );
+
+    app.open_settings(cx, "AI agents");
+    app.click_label(cx, "Let AI agents reach your mailboxes");
+    let mut agent = app.agent(cx);
+    let saved = Config::load(&path).unwrap().mcp;
+    assert!(saved.enabled && !saved.all_folders && saved.folders.is_empty());
+    assert!(!saved.drafts && !saved.send && !saved.moves && !saved.deletes);
+    let seen = agent.call("list_folders", serde_json::json!({}));
+    assert!(!seen.contains("Inbox"), "{seen}");
+
+    app.click_label(cx, "All folders, later ones included");
+    let seen = agent.call("list_folders", serde_json::json!({}));
+    assert!(seen.contains("Inbox"), "{seen}");
+
+    // Moving does not come with deleting.
+    app.state.update(cx, |state, cx| {
+        state.change_agent_access(|mcp| mcp.moves = true, cx);
+    });
+    let (id, archive) = app.read(cx, |state| {
+        let archive = state.folder_of_kind(FolderKind::Archive).unwrap().id;
+        (state.messages[0].id, archive)
+    });
+    let refused = agent.call(
+        "delete_messages",
+        serde_json::json!({ "message_ids": [id] }),
+    );
+    assert!(refused.contains("did not allow agents"), "{refused}");
+    agent.call(
+        "move_messages",
+        serde_json::json!({ "message_ids": [id], "folder_id": archive }),
+    );
+    // The window shows it, tells the user, and the server follows.
+    app.wait_for(cx, |state| state.messages.len() == 6);
+    app.wait_for(cx, |state| state.pending_actions == 0);
+    assert_eq!(app.source.server_message("demo-01").unwrap().0, "archive");
+    assert_eq!(app.notifications(cx), 1);
+
+    // With the window closed, what was done waits for the next one.
+    app.state.update(cx, |state, cx| {
+        state.change_agent_access(|mcp| mcp.deletes = true, cx);
+    });
+    cx.update_window(app.window.into(), |_, window, _| window.remove_window())
+        .unwrap();
+    cx.run_until_parked();
+    let ids = app.read(cx, |state| [state.messages[0].id, state.messages[1].id]);
+    for id in ids {
+        agent.call(
+            "delete_messages",
+            serde_json::json!({ "message_ids": [id] }),
+        );
+    }
+    app.wait_for(cx, |state| state.messages.len() == 4);
+    let mailboxes = app.mailboxes.clone();
+    let window = cx.open_window(size(px(1280.), px(820.)), move |window, cx| {
+        let workspace = cx.new(|cx| Workspace::new(mailboxes, window, cx));
+        Root::new(workspace, window, cx)
+    });
+    cx.run_until_parked();
+    let told = cx
+        .update_window(window.into(), |_, window, cx| {
+            use gpui_kit::component::WindowExt as _;
+            window.notifications(cx).len()
+        })
+        .unwrap();
+    assert_eq!(told, 1, "the two deletions are told together");
+
+    // Set up in Claude Code, beside what is there.
+    app.state.update(cx, |state, cx| {
+        state.install_client(rustlook_mcp::install::Client::ClaudeCode, cx);
+    });
+    let written = std::fs::read_to_string(&settings).unwrap();
+    assert!(written.contains(&agent.token) && written.contains("\"theme\""));
+
+    app.state.update(cx, |state, cx| {
+        state.change_agent_access(|mcp| mcp.enabled = false, cx)
+    });
+    app.wait_for(cx, |state| *state.server_status() == ServerStatus::Off);
+    app.state.update(cx, |state, _| state.disconnect());
+}
+
+/// A stand-in for Claude Code, which prints what `script` does.
+#[cfg(unix)]
+fn fake_claude(home: &std::path::Path, script: &str) {
+    let program = home.join("bin/claude");
+    std::fs::create_dir_all(program.parent().unwrap()).unwrap();
+    let text = home.join("claude.sh");
+    std::fs::write(&text, format!("#!/bin/sh\n{script}\n")).unwrap();
+    // Written by another process: Linux refuses to run a file that is still open for writing,
+    // which it is in a program another test starts at that moment.
+    let installed = std::process::Command::new("install")
+        .args(["-m", "755"])
+        .args([&text, &program])
+        .status()
+        .unwrap();
+    assert!(installed.success());
+}
+
+#[cfg(unix)]
+#[gpui_kit::test]
+fn w_has_an_agent_write_a_reply_that_opens_as_a_draft(cx: &mut TestAppContext) {
+    let home = tempfile::tempdir().unwrap();
+    fake_claude(
+        home.path(),
+        "grep 'What I want the reply to say' | sed 's/.*say: /Written: /'",
+    );
+    let mailbox = Mailbox {
+        agents_home: Some(home.path().into()),
+        ..Mailbox::default()
+    };
+    let app = App::start_on(cx, Config::default(), mailbox);
+    app.press(cx, &["w"]);
+    assert!(!app.has_dialog(cx), "no message is open");
+    app.press(cx, &["j", "w"]);
+    assert!(app.has_dialog(cx));
+    app.type_text(cx, "yes, on Friday");
+    app.press(cx, &["enter"]);
+    assert!(!app.has_dialog(cx));
+    app.wait_for(cx, |state| state.agent_reply().is_none());
+    let draft = app.draft(cx);
+    assert_eq!(draft.body, "Written: yes, on Friday");
+    assert_eq!(draft.subject, "RE: Release plan for 0.2");
+    assert!(draft.quote.unwrap().contains("keyboard shortcuts"));
+
+    // It is kept like anything the user types, and nothing is sent.
+    app.press(cx, &["escape"]);
+    assert!(!app.composing(cx));
+    assert_eq!(app.written("drafts").len(), 1);
+    assert!(app.written("sent").is_empty());
+}
+
+#[cfg(unix)]
+#[gpui_kit::test]
+fn a_reply_written_while_the_user_is_elsewhere_waits_for_them(cx: &mut TestAppContext) {
+    let home = tempfile::tempdir().unwrap();
+    let moved_on = home.path().join("moved-on");
+    fake_claude(
+        home.path(),
+        &format!(
+            "cat >/dev/null; until [ -e '{}' ]; do sleep 0.05; done; echo Done",
+            moved_on.display()
+        ),
+    );
+    let mailbox = Mailbox {
+        agents_home: Some(home.path().into()),
+        ..Mailbox::default()
+    };
+    let app = App::start_on(cx, Config::default(), mailbox);
+    app.press(cx, &["j", "w", "enter", "j"]);
+    std::fs::write(&moved_on, "").unwrap();
+    app.wait_for(cx, |state| {
+        matches!(
+            state.agent_reply(),
+            Some(rustlook_ui::state::AgentReply::Written { .. })
+        )
+    });
+    assert!(!app.composing(cx));
+    app.click(cx, "status-agent-open");
+    let draft = app.draft(cx);
+    assert_eq!(draft.body, "Done");
+    assert_eq!(draft.subject, "RE: Release plan for 0.2");
+    app.press(cx, &["escape"]);
+
+    // One that is stopped, or fails, leaves nothing behind.
+    fake_claude(home.path(), "sleep 60");
+    app.press(cx, &["w", "enter"]);
+    app.click(cx, "status-agent-stop");
+    assert!(app.read(cx, |state| state.agent_reply().is_none()));
+    fake_claude(home.path(), "echo 'Not signed in' >&2; exit 1");
+    app.press(cx, &["w", "enter"]);
+    app.wait_for(cx, |state| state.agent_reply().is_none());
+    assert!(!app.composing(cx));
+    assert_eq!(app.notifications(cx), 1);
+}
+
+// ---------------------------------------------------------------------------------------
+// Several mailboxes
+// ---------------------------------------------------------------------------------------
+
+/// Gives the window more mailboxes, each on the "server" that is staged for it.
+#[derive(Default)]
+struct MoreMailboxes {
+    staged: RefCell<Vec<Arc<DemoSource>>>,
+    opened: std::cell::Cell<u32>,
+    /// The mailboxes removed for good, and whether each still had a connection to close.
+    deleted: RefCell<Vec<(u32, bool)>>,
+    /// The home and the access of the agents that work with the first mailbox.
+    agents: RefCell<Option<(std::path::PathBuf, Arc<rustlook_mcp::Hub>)>>,
+}
+
+impl MoreMailboxes {
+    /// One more mailbox can be added: the one of `source`, where nobody is signed in yet.
+    fn stage(&self, source: DemoSource) -> Arc<DemoSource> {
+        source.set_signed_out(true);
+        let source = Arc::new(source);
+        self.staged.borrow_mut().push(source.clone());
+        source
+    }
+}
+
+impl Host for MoreMailboxes {
+    fn open(
+        &self,
+        config: &Config,
+        cx: &mut gpui_kit::App,
+    ) -> Result<(u32, Entity<AppState>), String> {
+        let source = self.staged.borrow_mut().pop().ok_or("no room")?;
+        self.opened.set(self.opened.get() + 1);
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        let engine = MailEngine::new(store, source.clone(), SyncOptions::default());
+        let config = config.clone();
+        let number = 1 + self.opened.get();
+        let agents = self.agents.borrow().clone();
+        let state = cx.new(|cx| {
+            let state = AppState::new(engine, config, true).with_session(source);
+            match agents {
+                Some((home, hub)) => {
+                    let folder = home.join("rustlook");
+                    let programs = Vec::new();
+                    state.with_agents_beside(number, hub, Machine { home, programs }, folder, cx)
+                }
+                None => state,
+            }
+        });
+        Ok((number, state))
+    }
+
+    fn mark_removed(&self, number: u32) -> Result<(), String> {
+        assert_ne!(number, 1, "the first mailbox is never removed");
+        Ok(())
+    }
+
+    fn delete(&self, number: u32, session: Option<Arc<dyn rustlook_core::source::Session>>) {
+        self.deleted.borrow_mut().push((number, session.is_some()));
+    }
+}
+
+impl App {
+    /// The app with a second mailbox added from the window, which now shows it.
+    fn start_with_two(
+        cx: &mut TestAppContext,
+        config_path: Option<std::path::PathBuf>,
+    ) -> (App, Rc<MoreMailboxes>, Arc<DemoSource>) {
+        let host = Rc::new(MoreMailboxes::default());
+        let second = host.stage(DemoSource::second(NOW));
+        let mailbox = Mailbox {
+            host: Some(host.clone()),
+            config_path,
+            ..Mailbox::default()
+        };
+        let app = App::start_on(cx, Config::default(), mailbox);
+        app.click(cx, "add-mailbox");
+        (app, host, second)
+    }
+
+    /// The mailbox the window shows.
+    fn shown(&self, cx: &mut TestAppContext) -> Entity<AppState> {
+        cx.update(|cx| {
+            let shown = self.mailboxes.read(cx).shown().clone();
+            assert!(*self.workspace.read(cx).state() == shown);
+            shown
+        })
+    }
+
+    fn shown_address(&self, cx: &mut TestAppContext) -> Option<String> {
+        let shown = self.shown(cx);
+        cx.update(|cx| {
+            let account = shown.read(cx).account.as_ref();
+            account.map(|account| account.address.clone())
+        })
+    }
+}
+
+const FIRST: &str = "demo.user@example.com";
+const SECOND: &str = "demo.user@example.org";
+
+#[gpui_kit::test]
+fn one_mailbox_alone_shows_no_list_and_a_second_one_is_signed_in_to(cx: &mut TestAppContext) {
+    let app = App::start(cx);
+    assert!(!app.is_shown(cx, "add-mailbox"), "there is no room for one");
+    drop(app);
+
+    let (app, _, second) = App::start_with_two(cx, None);
+    assert_eq!(app.shown_address(cx).as_deref(), Some(SECOND));
+    assert!(second.calls().contains(&"sign_in".to_owned()));
+    let shown = app.shown(cx);
+    let (listed, unread) = cx.update(|cx| {
+        let state = shown.read(cx);
+        let inbox = state.folder_of_kind(FolderKind::Inbox).unwrap();
+        (state.listed().len(), inbox.unread_count)
+    });
+    assert_eq!((listed, unread), (2, 2));
+    assert_eq!(app.listed(cx).len(), 7, "the first one is as it was");
+}
+
+#[gpui_kit::test]
+fn each_mailbox_is_found_again_as_it_was_left(cx: &mut TestAppContext) {
+    let (app, _, second) = App::start_with_two(cx, None);
+    app.press(cx, &["j"]);
+    assert!(second.server_message("studio-01").unwrap().1.is_read);
+    app.press(cx, &["g", "m"]);
+    assert_eq!(app.shown_address(cx).as_deref(), Some(FIRST));
+    assert_eq!(app.selected(cx), None);
+
+    // The keys act on the mailbox that is shown, and on no other.
+    app.press(cx, &["j", "e"]);
+    assert_eq!(app.source.server_message("demo-01").unwrap().0, "archive");
+    assert_eq!(
+        second.server_message("studio-01").unwrap().0,
+        "studio-inbox"
+    );
+    app.press(cx, &["/"]);
+    app.type_text(cx, "keyboard");
+    app.press(cx, &["enter"]);
+    let searched = |state: &AppState| state.search.as_ref().map(|search| search.text.clone());
+    assert_eq!(app.read(cx, searched).as_deref(), Some("keyboard"));
+
+    app.in_window(cx, |window, cx| window.click(("mailbox", 1usize), cx));
+    let shown = app.shown(cx);
+    let (selected, search) = cx.update(|cx| {
+        let state = shown.read(cx);
+        let opened = state.opened.as_ref().unwrap();
+        (opened.message.remote_id.clone(), searched(state))
+    });
+    assert_eq!((selected.as_str(), search), ("studio-01", None));
+
+    // The search of the first one is there again, and Escape leaves it.
+    app.press(cx, &["g", "m"]);
+    assert_eq!(app.shown_address(cx).as_deref(), Some(FIRST));
+    assert_eq!(app.read(cx, searched).as_deref(), Some("keyboard"));
+    app.press(cx, &["escape"]);
+    assert_eq!(app.read(cx, searched), None);
+}
+
+#[gpui_kit::test]
+fn a_message_is_saved_and_sent_from_the_mailbox_it_was_written_in(cx: &mut TestAppContext) {
+    let (app, _, second) = App::start_with_two(cx, None);
+    let drafts = |source: &DemoSource, folder: &str| {
+        let ids = source.server_folder(folder);
+        ids.iter().filter(|id| id.starts_with("draft-")).count()
+    };
+    app.press(cx, &["c"]);
+    assert!(app.is_shown(cx, "compose-from"), "it says who writes");
+    app.type_text(cx, "grace.hopper@example.com");
+    app.press(cx, &["tab", "tab"]);
+    app.type_text(cx, "From the studio");
+
+    // Another mailbox is asked for: the message is saved first, where it belongs.
+    app.in_window(cx, |window, cx| window.click(("mailbox", 0usize), cx));
+    assert_eq!(app.shown_address(cx).as_deref(), Some(FIRST));
+    assert!(!app.composing(cx));
+    assert_eq!(drafts(&second, "studio-drafts"), 1);
+    assert_eq!(drafts(&app.source, "drafts"), 0);
+
+    // One that cannot be saved keeps the window on its mailbox.
+    app.press(cx, &["c"]);
+    app.type_text(cx, "grace.hopper@example.com");
+    app.source.set_offline(true);
+    app.in_window(cx, |window, cx| window.click(("mailbox", 1usize), cx));
+    assert!(app.composing(cx));
+    assert_eq!(app.shown_address(cx).as_deref(), Some(FIRST));
+    app.source.set_offline(false);
+    app.press(cx, &["secondary-enter"]);
+    assert!(app.has_dialog(cx));
+    app.press(cx, &["enter"]);
+    assert_eq!(app.written("sent").len(), 1);
+    assert_eq!(drafts(&second, "studio-sent"), 0);
+}
+
+#[gpui_kit::test]
+fn a_setting_changed_from_one_mailbox_holds_for_all(cx: &mut TestAppContext) {
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("config.toml");
+    let (app, ..) = App::start_with_two(cx, Some(path.clone()));
+    let second = app.shown(cx);
+    app.state.update(cx, |state, cx| {
+        state.allow_write(Write::Moves, false, cx);
+    });
+    cx.run_until_parked();
+    let may = |state: &AppState| state.may(rustlook_core::source::WriteKind::Moves);
+    assert!(!cx.update(|cx| may(second.read(cx))));
+
+    // The next change from the second one does not bring the old settings back.
+    second.update(cx, |state, cx| {
+        state.set_remote_pictures(RemotePictures::Ask, cx);
+    });
+    cx.run_until_parked();
+    app.state
+        .update(cx, |state, cx| state.set_close_to_tray(false, cx));
+    let saved = Config::load(&path).unwrap();
+    assert_eq!(saved.images.remote, RemotePictures::Ask);
+    assert!(!saved.mailbox.allows(Write::Moves));
+    assert!(!saved.general.close_to_tray);
+}
+
+#[gpui_kit::test]
+fn a_mailbox_is_removed_after_a_confirmation_and_the_first_one_never(cx: &mut TestAppContext) {
+    let (app, host, _) = App::start_with_two(cx, None);
+    app.click(cx, "remove-mailbox");
+    assert!(app.has_dialog(cx));
+    app.press(cx, &["escape"]);
+    assert_eq!(app.shown_address(cx).as_deref(), Some(SECOND));
+    assert!(host.deleted.borrow().is_empty());
+
+    app.click(cx, "remove-mailbox");
+    app.press(cx, &["enter"]);
+    assert_eq!(app.shown_address(cx).as_deref(), Some(FIRST));
+    assert_eq!(*host.deleted.borrow(), [(2, true)]);
+    assert!(!cx.update(|cx| app.mailboxes.read(cx).several()));
+
+    app.in_window(cx, |window, cx| {
+        app.workspace.update(cx, |workspace, cx| {
+            workspace.perform("remove_mailbox", window, cx);
+        });
+    });
+    assert!(!app.has_dialog(cx));
+    assert_eq!(host.deleted.borrow().len(), 1);
+    app.press(cx, &["j"]);
+    assert_eq!(app.selected(cx).as_deref(), Some("demo-01"));
+}
+
+#[gpui_kit::test]
+fn a_mailbox_that_is_already_there_is_not_added_twice(cx: &mut TestAppContext) {
+    let (app, host, _) = App::start_with_two(cx, None);
+    app.press(cx, &["g", "m"]);
+    host.stage(DemoSource::second(NOW));
+    app.click(cx, "add-mailbox");
+    assert_eq!(
+        app.shown_address(cx).as_deref(),
+        Some(SECOND),
+        "the one that was there is shown"
+    );
+    assert_eq!(cx.update(|cx| app.mailboxes.read(cx).states().count()), 2);
+    assert_eq!(*host.deleted.borrow(), [(3, true)]);
+    assert_eq!(app.notifications(cx), 1);
+}
+
+#[gpui_kit::test]
+fn an_addition_can_be_given_up_before_the_sign_in(cx: &mut TestAppContext) {
+    let host = Rc::new(MoreMailboxes::default());
+    let mailbox = Mailbox {
+        host: Some(host.clone()),
+        ..Mailbox::default()
+    };
+    let app = App::start_on(cx, Config::default(), mailbox);
+    host.stage(DemoSource::second(NOW)).set_offline(true);
+    app.click(cx, "add-mailbox");
+    let shown = app.shown(cx);
+    // The sign-in window was closed: the new mailbox waits for its user.
+    shown.update(cx, |state, cx| {
+        state.activity = Activity::SignInRequired;
+        cx.notify();
+    });
+    app.click(cx, "give-up-mailbox");
+    assert!(!app.has_dialog(cx), "there is nothing to lose");
+    assert_eq!(app.shown_address(cx).as_deref(), Some(FIRST));
+    assert_eq!(host.deleted.borrow().len(), 1);
+}
+
+#[gpui_kit::test]
+fn somebody_else_signing_in_leaves_the_mailbox_alone(cx: &mut TestAppContext) {
+    let mailbox = Mailbox {
+        with_session: true,
+        ..Mailbox::default()
+    };
+    let app = App::start_on(cx, Config::default(), mailbox);
+    assert_eq!(app.listed(cx).len(), 7);
+    app.source.set_signed_out(true);
+    app.press(cx, &["secondary-r"]);
+    assert_eq!(
+        app.read(cx, |state| state.activity.clone()),
+        Activity::SignInRequired
+    );
+
+    app.source.turn_into(DemoSource::second(NOW));
+    app.click(cx, "status-sign-in");
+    assert_eq!(
+        app.read(cx, |state| state.activity.clone()),
+        Activity::OtherMailbox(SECOND.to_owned())
+    );
+    assert_eq!(app.shown_address(cx).as_deref(), Some(FIRST));
+    assert_eq!(app.listed(cx).len(), 7, "nothing was mixed");
+    let calls = app.source.calls();
+    assert_eq!(
+        calls.last().map(String::as_str),
+        Some("forget"),
+        "{calls:?}"
+    );
+
+    // The right account this time.
+    app.source.turn_into(DemoSource::sample(NOW, 0));
+    app.click(cx, "status-sign-in");
+    assert_eq!(app.read(cx, |state| state.activity.clone()), Activity::Idle);
+}
+
+#[gpui_kit::test]
+fn agents_reach_another_mailbox_once_the_user_picks_it(cx: &mut TestAppContext) {
+    let home = tempfile::tempdir().unwrap();
+    let path = home.path().join("config.toml");
+    let mut config = Config::default();
+    config.mcp.port = free_port();
+    config.mcp.enabled = true;
+    config.mcp.all_folders = true;
+    config.mcp.deletes = true;
+    let host = Rc::new(MoreMailboxes::default());
+    let second = host.stage(DemoSource::second(NOW));
+    let mailbox = Mailbox {
+        config_path: Some(path.clone()),
+        agents_home: Some(home.path().into()),
+        host: Some(host.clone()),
+        ..Mailbox::default()
+    };
+    let app = App::start_on(cx, config, mailbox);
+    let mut agent = app.agent(cx);
+    let hub = app.read(cx, |state| state.agent_hub().unwrap());
+    *host.agents.borrow_mut() = Some((home.path().into(), hub));
+    app.click(cx, "add-mailbox");
+    assert_eq!(app.shown_address(cx).as_deref(), Some(SECOND));
+    let list = |agent: &mut McpClient| agent.call("list_folders", serde_json::json!({}));
+    let seen = list(&mut agent);
+    assert!(seen.contains(FIRST) && !seen.contains(SECOND), "{seen}");
+
+    // From the settings of any mailbox.
+    app.open_settings(cx, "AI agents");
+    app.click_label(cx, SECOND);
+    assert_eq!(Config::load(&path).unwrap().mcp.mailboxes, [1, 2]);
+    let seen = list(&mut agent);
+    assert!(seen.contains(FIRST) && seen.contains(SECOND), "{seen}");
+    app.press(cx, &["escape"]);
+
+    // What is done in a mailbox the window does not show reaches its server, and is told.
+    let shown = app.shown(cx);
+    let row = cx.update(|cx| shown.read(cx).listed()[0].id);
+    app.press(cx, &["g", "m"]);
+    assert_eq!(app.shown_address(cx).as_deref(), Some(FIRST));
+    let id = 1_000_000_000 + row;
+    agent.call(
+        "delete_messages",
+        serde_json::json!({ "message_ids": [id] }),
+    );
+    for _ in 0..1000 {
+        cx.run_until_parked();
+        if second.server_message("studio-01").unwrap().0 != "studio-inbox" {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert_ne!(
+        second.server_message("studio-01").unwrap().0,
+        "studio-inbox"
+    );
+    assert_eq!(app.listed(cx).len(), 7, "the other one is as it was");
+    assert_eq!(app.notifications(cx), 1);
+
+    // Once removed, it is not left open to the next one that gets its number.
+    app.press(cx, &["g", "m"]);
+    app.click(cx, "remove-mailbox");
+    app.press(cx, &["enter"]);
+    assert_eq!(host.deleted.borrow().len(), 1);
+    assert_eq!(Config::load(&path).unwrap().mcp.mailboxes, [1]);
+    let seen = list(&mut agent);
+    assert!(seen.contains(FIRST) && !seen.contains(SECOND), "{seen}");
+    app.state.update(cx, |state, _| state.disconnect());
+}
+
+#[gpui_kit::test]
+fn the_folders_agents_read_are_picked_in_each_mailbox(cx: &mut TestAppContext) {
+    let home = tempfile::tempdir().unwrap();
+    let mut config = Config::default();
+    config.mcp.port = free_port();
+    config.mcp.enabled = true;
+    config.mcp.all_mailboxes = true;
+    config.mcp.deletes = true;
+    let host = Rc::new(MoreMailboxes::default());
+    let second = host.stage(DemoSource::second(NOW));
+    let mailbox = Mailbox {
+        agents_home: Some(home.path().into()),
+        host: Some(host.clone()),
+        ..Mailbox::default()
+    };
+    let app = App::start_on(cx, config, mailbox);
+    let mut agent = app.agent(cx);
+    let hub = app.read(cx, |state| state.agent_hub().unwrap());
+    *host.agents.borrow_mut() = Some((home.path().into(), hub));
+    app.click(cx, "add-mailbox");
+    let shown = app.shown(cx);
+    let row = cx.update(|cx| shown.read(cx).listed()[0].id);
+    app.press(cx, &["g", "m"]);
+
+    // Both have an inbox. The second mailbox comes last, just above what agents may change.
+    app.open_settings(cx, "AI agents");
+    app.click_above(cx, "Inbox", "Save drafts");
+    let folders = app.read(cx, |state| state.config().mcp.folders.clone());
+    assert_eq!(folders, ["studio-inbox"]);
+    let seen = agent.call("list_folders", serde_json::json!({}));
+    assert_eq!(seen.matches("folder_id").count(), 1, "{seen}");
+    app.press(cx, &["escape"]);
+
+    // Done with no window, in the mailbox that was not shown: the next window tells it.
+    cx.update_window(app.window.into(), |_, window, _| window.remove_window())
+        .unwrap();
+    cx.run_until_parked();
+    agent.call(
+        "delete_messages",
+        serde_json::json!({ "message_ids": [1_000_000_000 + row] }),
+    );
+    for _ in 0..1000 {
+        cx.run_until_parked();
+        if second.server_message("studio-01").unwrap().0 == "studio-deleted" {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert_eq!(
+        second.server_message("studio-01").unwrap().0,
+        "studio-deleted"
+    );
+    let mailboxes = app.mailboxes.clone();
+    let window = cx.open_window(size(px(1280.), px(820.)), move |window, cx| {
+        let workspace = cx.new(|cx| Workspace::new(mailboxes, window, cx));
+        Root::new(workspace, window, cx)
+    });
+    cx.run_until_parked();
+    let told = cx
+        .update_window(window.into(), |_, window, cx| {
+            use gpui_kit::component::WindowExt as _;
+            window.notifications(cx).len()
+        })
+        .unwrap();
+    assert_eq!(told, 1);
+    app.state.update(cx, |state, _| state.disconnect());
+}
+
+// ---------------------------------------------------------------------------------------
+// New mail, outside the window
+// ---------------------------------------------------------------------------------------
+
+/// Puts new mail in a folder of the "server".
+fn receive(source: &DemoSource, folder: &str, id: &str, subject: &str) {
+    let header = NewMessage {
+        remote_id: id.into(),
+        sender: Recipient::new("Katherine Johnson", "katherine.johnson@example.com"),
+        subject: subject.into(),
+        preview: "Hello,\n\nthe numbers are in.".into(),
+        received_at: Some(NOW + 60_000),
+        ..NewMessage::default()
+    };
+    source.add_message(folder, header, BodyContent::Text("Hello".into()));
+}
+
+impl App {
+    /// The user works in another program.
+    fn leave(&self, cx: &mut TestAppContext) {
+        VisualTestContext::from_window(self.window.into(), cx).deactivate_window();
+    }
+
+    fn close_window(&self, cx: &mut TestAppContext) {
+        cx.update_window(self.window.into(), |_, window, _| window.remove_window())
+            .unwrap();
+        cx.run_until_parked();
+    }
+
+    /// Looks for new mail in every mailbox, as the timer does.
+    fn check_mail(&self, cx: &mut TestAppContext) {
+        self.mailboxes
+            .update(cx, |mailboxes, cx| mailboxes.check_mail(cx));
+        cx.run_until_parked();
+    }
+
+    fn opened(&self, cx: &mut TestAppContext) -> Option<String> {
+        let shown = self.mailboxes.read_with(cx, |it, _| it.shown().clone());
+        shown.read_with(cx, |state, _| {
+            let opened = state.opened.as_ref();
+            opened.map(|opened| opened.message.remote_id.clone())
+        })
+    }
+}
+
+/// The titles of the notifications the OS shows now.
+fn on_the_desktop(cx: &TestAppContext) -> Vec<String> {
+    let delivered = cx.delivered_system_notifications().into_iter();
+    delivered.map(|it| it.title.to_string()).collect()
+}
+
+fn click_on(cx: &mut TestAppContext, notification: &SystemNotification) {
+    cx.simulate_system_notification_response(SystemNotificationResponse {
+        tag: notification.tag.clone(),
+        action_id: None,
+    });
+    cx.run_until_parked();
+}
+
+#[gpui_kit::test]
+fn new_mail_makes_a_notification_that_opens_it(cx: &mut TestAppContext) {
+    let app = App::start(cx);
+    assert!(on_the_desktop(cx).is_empty(), "the first sync is no news");
+    app.press(cx, &["g", "s"]);
+    app.leave(cx);
+    receive(&app.source, "inbox", "new-1", "Orbit");
+    app.check_mail(cx);
+    let shown = cx.delivered_system_notifications();
+    assert_eq!(shown.len(), 1);
+    assert_eq!(shown[0].title, "Katherine Johnson");
+    assert_eq!(shown[0].body, "Orbit\nHello, the numbers are in.");
+    app.check_mail(cx);
+    assert_eq!(cx.shown_system_notifications().len(), 1, "told once");
+
+    click_on(cx, &shown[0]);
+    assert_eq!(app.open_folder(cx), FolderKind::Inbox);
+    assert_eq!(app.selected(cx).as_deref(), Some("new-1"));
+    assert_eq!(app.opened(cx).as_deref(), Some("new-1"));
+    assert!(on_the_desktop(cx).is_empty());
+}
+
+#[gpui_kit::test]
+fn mail_that_comes_before_the_eyes_of_the_user_makes_no_notification(cx: &mut TestAppContext) {
+    let app = App::start(cx);
+    app.in_window(cx, |window, _| window.activate_window());
+    receive(&app.source, "inbox", "new-1", "Seen");
+    app.check_mail(cx);
+    assert_eq!(app.listed(cx).len(), 8);
+    assert!(cx.shown_system_notifications().is_empty());
+
+    // Another folder is in front: nothing shows it come.
+    app.press(cx, &["g", "s"]);
+    receive(&app.source, "inbox", "new-2", "Not seen");
+    app.check_mail(cx);
+    assert_eq!(cx.shown_system_notifications().len(), 1);
+}
+
+#[gpui_kit::test]
+fn the_settings_and_do_not_disturb_keep_quiet(cx: &mut TestAppContext) {
+    let app = App::start(cx);
+    let set = |cx: &mut TestAppContext, enabled, do_not_disturb| {
+        app.state.update(cx, |state, cx| {
+            let notifications = Notifications {
+                enabled,
+                do_not_disturb,
+                ..Notifications::default()
+            };
+            state.set_notifications(notifications, cx);
+        });
+    };
+    app.leave(cx);
+    set(cx, false, false);
+    receive(&app.source, "inbox", "new-1", "Off");
+    app.check_mail(cx);
+    set(cx, true, true);
+    receive(&app.source, "inbox", "new-2", "Quiet");
+    app.check_mail(cx);
+    assert!(cx.shown_system_notifications().is_empty());
+
+    // From the palette. What came in the meantime is not told afterwards.
+    app.in_window(cx, |window, cx| {
+        app.workspace.update(cx, |workspace, cx| {
+            workspace.perform("do_not_disturb", window, cx);
+        });
+    });
+    app.leave(cx);
+    receive(&app.source, "inbox", "new-3", "Back");
+    app.check_mail(cx);
+    let shown = cx.shown_system_notifications();
+    assert_eq!(shown.len(), 1);
+    assert!(shown[0].body.starts_with("Back"));
+}
+
+#[gpui_kit::test]
+fn much_mail_at_once_makes_one_notification(cx: &mut TestAppContext) {
+    let app = App::start(cx);
+    app.leave(cx);
+    for index in 0..5 {
+        receive(&app.source, "inbox", &format!("new-{index}"), "Many");
+    }
+    app.check_mail(cx);
+    assert_eq!(on_the_desktop(cx), ["5 new messages"]);
+
+    // One is read on another device, and as many come again.
+    app.source.edit_message("new-0", |it| it.is_read = true);
+    for index in 5..10 {
+        receive(&app.source, "inbox", &format!("new-{index}"), "Many");
+    }
+    app.check_mail(cx);
+    assert_eq!(on_the_desktop(cx), ["9 new messages"]);
+
+    app.press(cx, &["g", "s"]);
+    let shown = cx.delivered_system_notifications();
+    click_on(cx, &shown[0]);
+    assert_eq!(app.open_folder(cx), FolderKind::Inbox);
+    assert_eq!(app.opened(cx), None);
+}
+
+#[gpui_kit::test]
+fn a_notification_goes_once_its_message_is_read_or_gone(cx: &mut TestAppContext) {
+    let app = App::start(cx);
+    app.leave(cx);
+    receive(&app.source, "inbox", "new-1", "One");
+    receive(&app.source, "inbox", "new-2", "Two");
+    app.check_mail(cx);
+    assert_eq!(on_the_desktop(cx).len(), 2);
+    app.source.edit_message("new-1", |it| it.is_read = true);
+    app.check_mail(cx);
+    let left = cx.delivered_system_notifications();
+    assert_eq!(left.len(), 1);
+    assert!(left[0].body.starts_with("Two"));
+    app.source.remove_message("new-2");
+    app.check_mail(cx);
+    assert!(on_the_desktop(cx).is_empty());
+
+    // One that stayed on the desktop all the same leads to the inbox.
+    app.press(cx, &["g", "s"]);
+    click_on(cx, &left[0]);
+    assert_eq!(app.open_folder(cx), FolderKind::Inbox);
+    assert_eq!(app.opened(cx), None);
+}
+
+#[gpui_kit::test]
+fn a_notification_of_another_mailbox_saves_the_message_being_written(cx: &mut TestAppContext) {
+    let (app, _, second) = App::start_with_two(cx, None);
+    app.press(cx, &["g", "m", "c"]);
+    app.type_text(cx, "grace.hopper@example.com");
+    app.leave(cx);
+    receive(&second, "studio-inbox", "new-1", "Studio");
+    app.check_mail(cx);
+    let shown = cx.delivered_system_notifications();
+    assert_eq!(shown.len(), 1);
+    assert_eq!(
+        shown[0].title,
+        format!("Katherine Johnson · {SECOND}"),
+        "it names the mailbox when there are several"
+    );
+
+    click_on(cx, &shown[0]);
+    assert!(!app.composing(cx));
+    assert_eq!(app.written("drafts").len(), 1);
+    assert_eq!(app.shown_address(cx).as_deref(), Some(SECOND));
+    assert_eq!(app.opened(cx).as_deref(), Some("new-1"));
+}
+
+#[gpui_kit::test]
+fn without_a_window_the_next_one_opens_on_the_message(cx: &mut TestAppContext) {
+    let (app, _, second) = App::start_with_two(cx, None);
+    app.press(cx, &["g", "m"]);
+    app.close_window(cx);
+    receive(&second, "studio-inbox", "new-1", "Studio");
+    app.check_mail(cx);
+    let shown = cx.delivered_system_notifications();
+    assert_eq!(shown.len(), 1);
+    click_on(cx, &shown[0]);
+    let address = app.mailboxes.read_with(cx, |mailboxes, cx| {
+        let account = mailboxes.shown().read(cx).account.as_ref();
+        account.map(|account| account.address.clone())
+    });
+    assert_eq!(address.as_deref(), Some(SECOND));
+    assert_eq!(app.opened(cx).as_deref(), Some("new-1"));
+}
+
+#[gpui_kit::test]
+fn a_session_that_ends_out_of_sight_is_told_once(cx: &mut TestAppContext) {
+    let mailbox = Mailbox {
+        with_session: true,
+        ..Mailbox::default()
+    };
+    let app = App::start_on(cx, Config::default(), mailbox);
+    app.close_window(cx);
+    app.source.set_signed_out(true);
+    app.check_mail(cx);
+    app.check_mail(cx);
+    assert_eq!(on_the_desktop(cx), ["Sign in again"]);
+    assert_eq!(cx.shown_system_notifications().len(), 1);
+
+    app.state.update(cx, |state, cx| state.sign_in(cx));
+    cx.run_until_parked();
+    assert!(on_the_desktop(cx).is_empty());
+}
+
+impl App {
+    /// Scrolls the settings down until the switch `below` shows, then clicks the nearest one
+    /// above it that is called `label`.
+    fn click_above(&self, cx: &mut TestAppContext, label: &str, below: &str) {
+        for _ in 0..100 {
+            let mut clicked = false;
+            self.in_window(cx, |window, cx| {
+                let limit = window.find_all_by_label(below);
+                let limit = limit.iter().find(|it| it.visible());
+                if let Some(limit) = limit.map(|it| it.bounds().top()) {
+                    let rows = window.find_all_by_label(label);
+                    let row = rows
+                        .iter()
+                        .filter(|row| row.visible() && row.bounds().top() < limit)
+                        .max_by_key(|row| row.bounds().top());
+                    let at = row.expect("it is in view").bounds().center();
+                    window.pointer_move(at, None, cx);
+                    window.pointer_down(at, gpui_kit::MouseButton::Left, cx);
+                    window.pointer_up(at, gpui_kit::MouseButton::Left, cx);
+                    clicked = true;
+                    return;
+                }
+                let event = gpui_kit::ScrollEvent {
+                    position: gpui_kit::point(px(800.), px(500.)),
+                    delta: gpui_kit::ScrollDelta::Pixels(gpui_kit::point(px(0.), px(-40.))),
+                    ..Default::default()
+                };
+                window.dispatch_event(gpui_kit::PlatformInput::Scroll(event), cx);
+            });
+            if clicked {
+                return;
+            }
+        }
+        panic!("{below} is not in the settings");
+    }
+}
+
+// ---------------------------------------------------------------------------------------
+// Meetings
+// ---------------------------------------------------------------------------------------
+
+impl App {
+    /// The demo mailbox with its messages about meetings, with one of them open.
+    fn on_meeting(cx: &mut TestAppContext, remote_id: &str, writes: Writes) -> App {
+        let mailbox = Mailbox {
+            meetings: true,
+            writes: Some(writes),
+            ..Mailbox::default()
+        };
+        let app = App::start_on(cx, Config::default(), mailbox);
+        app.open(cx, remote_id);
+        app
+    }
+
+    fn open(&self, cx: &mut TestAppContext, remote_id: &str) {
+        self.state.update(cx, |state, cx| {
+            let id = state
+                .listed()
+                .into_iter()
+                .find(|message| message.remote_id == remote_id)
+                .map(|message| message.id);
+            assert!(id.is_some(), "{remote_id} is not in the list");
+            state.select(id, cx);
+        });
+        cx.run_until_parked();
+    }
+
+    fn answering(&self, cx: &mut TestAppContext) -> bool {
+        cx.update(|cx| self.workspace.read(cx).is_answering())
+    }
+
+    fn standing(&self, cx: &mut TestAppContext) -> Option<Standing> {
+        self.read(cx, |state| match &state.opened.as_ref()?.meeting {
+            Some(MeetingView::Ready(meeting)) => Some(meeting.standing),
+            _ => None,
+        })
+    }
+
+    fn shows(&self, cx: &mut TestAppContext, id: &'static str) -> bool {
+        let mut shown = false;
+        self.in_window(cx, |window, _| shown = window.try_find(id).is_some());
+        shown
+    }
+}
+
+#[gpui_kit::test]
+fn an_invitation_is_answered_from_the_keyboard_after_a_confirmation(cx: &mut TestAppContext) {
+    let app = App::on_meeting(cx, "demo-invitation", Writes::ALL);
+    assert_eq!(app.standing(cx), Some(Standing::Unanswered));
+    assert!(app.shows(cx, "meeting-accept") && app.shows(cx, "join-meeting"));
+    assert!(!app.shows(cx, "meeting-answer"));
+
+    app.press(cx, &["y"]);
+    assert!(app.answering(cx) && app.shows(cx, "meeting-answer"));
+    app.type_text(cx, "See you there");
+    assert!(app.source.answers().is_empty(), "nothing left yet");
+
+    app.press(cx, &["secondary-enter"]);
+    assert_eq!(
+        app.source.answers(),
+        [(
+            "demo-invitation".to_owned(),
+            MeetingReply {
+                comment: "See you there".into(),
+                ..MeetingReply::new(MeetingAnswer::Accept)
+            }
+        )]
+    );
+    assert!(!app.answering(cx));
+
+    // Sent once: the same keys again only find nothing being prepared.
+    app.press(cx, &["secondary-enter"]);
+    assert_eq!(app.source.answers().len(), 1);
+}
+
+#[gpui_kit::test]
+fn an_answered_invitation_that_is_filed_away_gives_its_place_to_the_next(cx: &mut TestAppContext) {
+    for filed in [true, false] {
+        let app = App::on_meeting(cx, "demo-invitation", Writes::ALL);
+        app.source
+            .set_settings([(Key::DeleteAnsweredInvitations, Value::Toggle(filed))]);
+        let listed = app.listed(cx);
+        let position = listed
+            .iter()
+            .position(|id| id == "demo-invitation")
+            .unwrap();
+        app.press(cx, &["n", "secondary-enter"]);
+        let (folder, _) = app.source.server_message("demo-invitation").unwrap();
+        if filed {
+            assert_eq!(folder, "deleted");
+            assert_eq!(app.selected(cx).as_ref(), listed.get(position + 1));
+        } else {
+            assert_eq!(folder, "inbox");
+            assert_eq!(app.selected(cx).as_deref(), Some("demo-invitation"));
+            assert_eq!(app.standing(cx), Some(Standing::Declined));
+        }
+    }
+}
+
+#[gpui_kit::test]
+fn an_answer_given_up_never_leaves(cx: &mut TestAppContext) {
+    let app = App::on_meeting(cx, "demo-invitation", Writes::ALL);
+    app.press(cx, &["t"]);
+    assert!(app.answering(cx));
+    app.press(cx, &["escape"]);
+    assert!(!app.answering(cx));
+
+    // Nor does it follow the user to another message.
+    app.press(cx, &["n"]);
+    assert!(app.answering(cx));
+    app.open(cx, "demo-02");
+    assert!(!app.answering(cx));
+    app.press(cx, &["secondary-enter"]);
+    app.press(cx, &["y"]);
+    assert!(!app.answering(cx), "there is nothing to answer here");
+    assert!(app.source.answers().is_empty());
+}
+
+#[gpui_kit::test]
+fn an_answer_can_change_the_calendar_without_an_email(cx: &mut TestAppContext) {
+    let app = App::on_meeting(cx, "demo-invitation", Writes::ALL);
+    let sent = app.source.server_folder("sent").len();
+    app.click(cx, "meeting-accept");
+    app.type_text(cx, "Nobody will read this");
+    app.click(cx, "meeting-notify");
+    app.click(cx, "meeting-send");
+    assert_eq!(
+        app.source.answers(),
+        [(
+            "demo-invitation".to_owned(),
+            MeetingReply {
+                notify: false,
+                ..MeetingReply::new(MeetingAnswer::Accept)
+            }
+        )]
+    );
+    assert_eq!(app.source.server_folder("sent").len(), sent);
+}
+
+#[gpui_kit::test]
+fn another_time_is_proposed_only_once_it_is_one(cx: &mut TestAppContext) {
+    let app = App::on_meeting(cx, "demo-invitation", Writes::ALL);
+    app.click(cx, "meeting-propose");
+    // The time the meeting has already is no proposal.
+    app.press(cx, &["secondary-enter"]);
+    assert!(app.answering(cx) && app.source.answers().is_empty());
+
+    app.press(cx, &["secondary-a"]);
+    app.type_text(cx, "2027-01-20 14:00");
+    app.press(cx, &["secondary-enter"]);
+    assert!(
+        app.answering(cx) && app.source.answers().is_empty(),
+        "it would end before it starts"
+    );
+
+    app.press(cx, &["tab", "secondary-a"]);
+    app.type_text(cx, "2027-01-20 15:30");
+    app.press(cx, &["secondary-enter"]);
+    let answers = app.source.answers();
+    let reply = &answers.first().expect("the answer left").1;
+    assert_eq!(reply.answer, MeetingAnswer::Tentative);
+    let (start, end) = reply.proposed.expect("with another time");
+    assert_eq!(end - start, 90 * 60_000);
+}
+
+#[gpui_kit::test]
+fn an_answer_the_server_does_not_confirm_stays_on_screen(cx: &mut TestAppContext) {
+    let app = App::on_meeting(cx, "demo-invitation", Writes::ALL);
+    app.press(cx, &["y"]);
+    app.type_text(cx, "See you there");
+    app.source.set_offline(true);
+    app.press(cx, &["secondary-enter"]);
+    assert!(app.answering(cx), "what was typed is kept");
+    assert_eq!(app.standing(cx), Some(Standing::Unanswered));
+    app.source.set_offline(false);
+    assert!(app.source.answers().is_empty(), "it is not sent by itself");
+}
+
+#[gpui_kit::test]
+fn a_meeting_shows_but_is_not_answered_where_that_is_not_allowed(cx: &mut TestAppContext) {
+    let writes = Writes {
+        meetings: false,
+        ..Writes::ALL
+    };
+    let app = App::on_meeting(cx, "demo-invitation", writes);
+    assert!(app.shows(cx, "meeting") && app.shows(cx, "meeting-in-outlook"));
+    assert!(!app.shows(cx, "meeting-accept"));
+    app.press(cx, &["y"]);
+    assert!(!app.answering(cx));
+    app.open(cx, "demo-cancelled");
+    assert!(!app.shows(cx, "meeting-remove"));
+}
+
+#[gpui_kit::test]
+fn a_cancelled_meeting_is_taken_out_of_the_calendar(cx: &mut TestAppContext) {
+    let app = App::on_meeting(cx, "demo-cancelled", Writes::ALL);
+    assert!(!app.shows(cx, "meeting-accept"));
+    app.click(cx, "meeting-remove");
+    assert!(
+        app.source
+            .calls()
+            .contains(&"remove_meeting demo-cancelled".to_owned())
+    );
+}
+
+#[gpui_kit::test]
+fn only_a_message_about_a_meeting_has_its_card(cx: &mut TestAppContext) {
+    let app = App::on_meeting(cx, "demo-answer", Writes::ALL);
+    assert!(app.shows(cx, "meeting"));
+    assert!(!app.shows(cx, "meeting-accept"), "it is an answer already");
+    app.open(cx, "demo-02");
+    assert!(!app.shows(cx, "meeting"));
 }

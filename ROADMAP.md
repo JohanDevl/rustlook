@@ -8,28 +8,26 @@ Milestones, decisions and open problems are in [PLAN.md](PLAN.md).
 - **Partial**: works with the limit the note gives.
 - **Missing**: nothing in the app yet.
 
-**Parity: 46 %** (18 done, 16 partial, 23 missing of 57). Partial counts half.
+**Parity: 51 %** (18 done, 22 partial, 17 missing of 57). Partial counts half.
 
 | Area | Parity | Done | Partial | Missing |
 |---|---|---|---|---|
-| [Sign-in and app](#sign-in-and-app) | 50 % | 3 | 5 | 3 |
+| [Sign-in and app](#sign-in-and-app) | 55 % | 3 | 6 | 2 |
 | [Reading](#reading) | 61 % | 4 | 3 | 2 |
 | [Filing](#filing) | 33 % | 2 | 2 | 5 |
 | [Writing](#writing) | 46 % | 4 | 3 | 5 |
 | [Search and navigation](#search-and-navigation) | 100 % | 4 | 0 | 0 |
-| [Notifications](#notifications) | 10 % | 0 | 1 | 4 |
-| [Calendar and people](#calendar-and-people) | 0 % | 0 | 0 | 4 |
+| [Notifications](#notifications) | 40 % | 0 | 4 | 1 |
+| [Calendar and people](#calendar-and-people) | 25 % | 0 | 2 | 2 |
 | [Look and settings](#look-and-settings) | 67 % | 1 | 2 | 0 |
 
 ## Next
 
 | # | Feature | Note |
 |---|---|---|
-| 1 | Notifications, badge, sound | Rustlook stays in the tray with its window closed. The check every few minutes is enough to start with |
-| 2 | Start at login | In the tray, without a window |
-| 3 | Real time | Listen, from inside the page, to the notification channel Outlook on the web opens for itself. `GetFolderChangeDigest` is the fallback: a light call that says what changed |
-| 4 | MCP server for agents | Hosted by the app: only one process can use the browser profile. An agent proposes a draft, the user sends it |
-| 5 | Calendar, read-only | The calls are still to be found with `rustlook-dev discover` |
+| 1 | Start at login | In the tray, without a window |
+| 2 | Real time | Listen, from inside the page, to the notification channel Outlook on the web opens for itself. `GetFolderChangeDigest` is the fallback: a light call that says what changed |
+| 3 | Calendar, read-only | The calls are still to be found with `rustlook-dev discover` |
 
 ## Sign-in and app
 
@@ -44,7 +42,7 @@ Milestones, decisions and open problems are in [PLAN.md](PLAN.md).
 | Single instance, second start brings the window to front | Partial | The hand-over is tested; the window coming to the front was not tried by hand yet |
 | Start at login | Missing | |
 | Updates from the app, stable or nightly | Partial | After a click. Not tried yet from one published version to the next |
-| Several accounts | Missing | rusty-teams runs one instance per account (`--account`) |
+| Several accounts | Partial | One window, one mailbox shown at a time. Not tried yet with two real accounts. No common inbox; the first one cannot be removed |
 | Shared mailboxes | Missing | |
 
 ## Reading
@@ -106,19 +104,19 @@ Milestones, decisions and open problems are in [PLAN.md](PLAN.md).
 | Feature | State | Note |
 |---|---|---|
 | New mail shows up by itself | Partial | Checked every 30 seconds in front, every 5 minutes otherwise |
-| Desktop notification, click opens the message | Missing | `[notifications]` in `config.toml` is read and does nothing yet |
+| Desktop notification, click opens the message | Partial | Mail of the inbox only. Tested in the window tests, not tried by hand on the three OS yet. On Linux a notification stays once its message is read |
 | Reply, mark as read or archive from the notification | Missing | |
-| Badge, sound | Missing | |
-| Quiet during Do not disturb | Missing | |
+| Badge, sound | Partial | A number in the Dock of macOS, a dot on the tray icon elsewhere, no number on the taskbar of Windows. The sound is off by default. Not tried by hand yet |
+| Quiet during Do not disturb | Partial | The OS holds the notifications back, and Rustlook has a switch of its own. The sound does not follow the OS |
 
 ## Calendar and people
 
 | Feature | State | Note |
 |---|---|---|
 | See the calendar | Missing | Read-only first |
-| Answer an invitation | Missing | Opens in Outlook on the web with `o` |
+| Answer an invitation | Partial | When, where, conflicts, link to join, answers with a message or another time, cancellations. On a real mailbox the meeting shows but is not answered yet: `rustlook-dev write-check --meetings` has to try it first. Not tried on a real invitation |
 | Meeting reminders | Missing | |
-| Contacts, profile card | Missing | |
+| Contacts, profile card | Partial | A click on the sender or a recipient shows what the directory knows of them. No list of contacts, and the manager is not told |
 
 ## Look and settings
 
@@ -134,10 +132,11 @@ Not counted in the parity: Outlook has no equivalent.
 
 | Feature | State | Note |
 |---|---|---|
-| Local MCP server, off by default | Missing | `rustlook-mcp` only lists its planned tools |
-| Read and search the mail the user allows | Missing | |
-| Propose a draft the user reviews and sends | Missing | Agents never send, move or delete |
-| One-click setup for Claude Code, Codex CLI and others | Missing | |
+| Local MCP server, off by default | Partial | Tested on the demo mailbox, not tried on a real one yet |
+| Read and search the mail the user allows | Partial | Folder by folder. Same |
+| Save drafts, send, move, delete | Partial | One permission each, off by default. Same |
+| One-click setup for Claude Code, Codex CLI, Copilot CLI, VS Code and Cursor | Partial | Tested on made-up settings, not tried in each program yet |
+| Have an agent of this computer write a reply | Partial | Claude Code and Codex. Not tried with a real answer yet |
 
 ## Out of scope
 

@@ -18,8 +18,9 @@ pub mod session_restore;
 #[cfg(windows)]
 pub mod webview2;
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::time::Duration;
 
 /// Which engine holds the page.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -41,6 +42,9 @@ pub struct EngineConfig {
     pub start_url: String,
     /// The Chromium browser to use instead of searching for one (Linux and macOS).
     pub browser_path: Option<PathBuf>,
+    /// Whether WebView2 may sign in by itself with the account of Windows. Not for a second
+    /// mailbox: it would always be the one of that account.
+    pub os_sign_in: bool,
 }
 
 impl EngineConfig {
@@ -51,6 +55,7 @@ impl EngineConfig {
             // Blank, so that the page script is in place before Outlook Web loads.
             start_url: "about:blank".to_owned(),
             browser_path: None,
+            os_sign_in: true,
         }
     }
 }
@@ -62,6 +67,7 @@ pub fn create(config: EngineConfig) -> Arc<dyn Engine> {
         return Arc::new(webview2::WebView2Engine::new(webview2::WebView2Config {
             user_data_dir: config.profile_dir,
             start_url: config.start_url,
+            os_sign_in: config.os_sign_in,
         }));
     }
     let mut chromium = chromium::ChromiumConfig::new(config.profile_dir, config.start_url);
@@ -116,4 +122,47 @@ pub trait Engine: Send + Sync {
 
     /// Stops the engine and closes its debugging port. The session stays in the profile.
     fn stop(&self) -> BoxFuture<'_, Result<(), BridgeError>>;
+
+    /// Stops the engine and deletes its profile, and the session with it.
+    fn forget(&self) -> BoxFuture<'_, Result<(), BridgeError>>;
+}
+
+/// How long a profile may stay in use after its engine stopped: the last processes of a
+/// browser end a moment after the first.
+const PROFILE_RELEASE: Duration = Duration::from_secs(5);
+const PROFILE_POLL: Duration = Duration::from_millis(100);
+
+/// Deletes the profile of an engine that has stopped.
+async fn delete_profile(folder: &Path) -> Result<(), BridgeError> {
+    let deadline = tokio::time::Instant::now() + PROFILE_RELEASE;
+    loop {
+        match std::fs::remove_dir_all(folder) {
+            Ok(()) => return Ok(()),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+            Err(error) if tokio::time::Instant::now() >= deadline => {
+                return Err(BridgeError::NoEngine(format!(
+                    "cannot delete the browser profile {}: {error}",
+                    folder.display()
+                )));
+            }
+            Err(_) => tokio::time::sleep(PROFILE_POLL).await,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn a_deleted_profile_leaves_nothing_and_may_be_gone_already() {
+        let root = tempfile::tempdir().unwrap();
+        let profile = root.path().join("browser-profile");
+        std::fs::create_dir_all(profile.join("Default")).unwrap();
+        std::fs::write(profile.join("Default/Cookies"), "session").unwrap();
+        delete_profile(&profile).await.unwrap();
+        assert!(!profile.exists());
+        assert!(root.path().exists());
+        delete_profile(&profile).await.unwrap();
+    }
 }

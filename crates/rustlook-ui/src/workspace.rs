@@ -25,28 +25,33 @@ use gpui_kit::component::{
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    Anchor, App, AppContext as _, Context, Entity, FocusHandle, Focusable, FontWeight,
-    HighlightStyle, InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Render,
+    Anchor, App, AppContext as _, Context, ElementId, Entity, FocusHandle, Focusable, FontWeight,
+    HighlightStyle, InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Render, Role,
     ScrollHandle, ScrollStrategy, SharedString, StatefulInteractiveElement as _, Styled as _,
-    StyledText, Subscription, Window, canvas, div, point, px,
+    StyledText, Subscription, TestSupportExt as _, Window, canvas, div, point, px,
 };
 use jiff::tz::TimeZone;
 use rustlook_core::attachments::opens_safely;
-use rustlook_core::compose::{Draft, QuoteLabels};
+use rustlook_core::compose::Draft;
 use rustlook_core::html::find_matches;
 use rustlook_core::source::WriteKind;
-use rustlook_core::store::{Folder, FolderKind, Message};
+use rustlook_core::store::{Folder, FolderKind, Message, MessageKind, Recipient};
 use rustlook_core::store::{HIGHLIGHT_END, HIGHLIGHT_START};
+use rustlook_mcp::Quote;
 
+use crate::agent;
 use crate::compose::{ComposeEvent, ComposeView};
 use crate::dates::{self, DateGroup};
-use crate::i18n::{Text, language, t};
+use crate::i18n::{Pair, Text, language, t};
 use crate::keymap::{self, *};
 use crate::mail_view::{MailView, ScrollBy};
+use crate::mailboxes::{Mailboxes, MailboxesEvent, Summary};
 use crate::palette::{self, Entry, Mode};
+use crate::person;
 use crate::shell;
 use crate::state::{
-    Activity, AppState, Body, Density, ListLook, Opened, ServerSearch, StateEvent, face_of,
+    Activity, AgentReply, AppState, Body, Density, ListLook, Opened, Place, ServerSearch,
+    StateEvent, face_of, quote,
 };
 use crate::updates::{Announcement, Status};
 
@@ -76,6 +81,8 @@ struct Row {
     flagged: bool,
     has_attachments: bool,
     draft: bool,
+    /// Whether the message is about a meeting.
+    meeting: bool,
     /// How many messages the line stands for, when it stands for a conversation.
     count: usize,
     /// The face of who the line is about, when they have a photo.
@@ -89,7 +96,7 @@ fn now_millis() -> i64 {
 /// `text` on one line: line breaks, tabs and runs of spaces become one space. A line of
 /// the list has room for one line of each text; a preview such as "Hello,\n\nHere is…"
 /// would otherwise spill over the next message.
-fn one_line(text: &str) -> String {
+pub(crate) fn one_line(text: &str) -> String {
     text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
@@ -144,6 +151,7 @@ impl Row {
             flagged: message.is_flagged,
             has_attachments: message.has_attachments,
             draft: message.is_draft,
+            meeting: message.kind.is_some_and(MessageKind::is_meeting),
             count: conversation.map_or(1, |(count, _)| count),
         }
     }
@@ -324,6 +332,13 @@ impl ListDelegate for MessageListDelegate {
                         .child(row.count.to_string()),
                 )
             })
+            .when(row.meeting, |line| {
+                line.child(
+                    Icon::new(gpui_kit::assets::IconName::Calendar)
+                        .xsmall()
+                        .text_color(accent),
+                )
+            })
             .when(row.has_attachments, |line| {
                 line.child(
                     Icon::new(gpui_kit::assets::IconName::Paperclip)
@@ -488,22 +503,37 @@ fn folder_depth(folder: &Folder, folders: &[Folder]) -> usize {
     depth
 }
 
+/// What happens once the message being written is saved.
+enum AfterCompose {
+    CloseWindow,
+    ShowMailbox(Entity<AppState>),
+    Reveal(Entity<AppState>, Place),
+    AddMailbox,
+}
+
 pub struct Workspace {
+    mailboxes: Entity<Mailboxes>,
+    /// The mailbox shown, out of these.
     state: Entity<AppState>,
+    _state_subscriptions: [Subscription; 2],
     list: Entity<ListState<MessageListDelegate>>,
     search_input: Entity<InputState>,
     search_open: bool,
     /// The message being written, shown in place of the reading pane.
     compose: Option<Entity<ComposeView>>,
+    /// The answer to the open invitation, while it is prepared.
+    pub(crate) answer: Option<crate::meeting::AnswerForm>,
     _compose_subscription: Option<Subscription>,
-    /// The window closes once the message being written is saved.
-    closing: bool,
+    /// What waits for the message being written to be saved.
+    after_compose: Option<AfterCompose>,
     /// The file of the attachment opened last.
     last_attachment: Option<std::path::PathBuf>,
     /// The web view that draws the open message, where the OS has one.
     mail_view: Option<Rc<RefCell<MailView>>>,
     /// Whether the frame being drawn has a message for the web view.
     web_shown: Cell<bool>,
+    /// The message whose recipients are all shown, however many they are.
+    all_people_of: Option<i64>,
     /// Whether the welcome screen is shown in place of the panes.
     welcome_shown: bool,
     focus: FocusHandle,
@@ -514,7 +544,8 @@ pub struct Workspace {
 }
 
 impl Workspace {
-    pub fn new(state: Entity<AppState>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub fn new(mailboxes: Entity<Mailboxes>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let state = mailboxes.read(cx).shown().clone();
         let delegate = MessageListDelegate {
             sections: Vec::new(),
             look: state.read(cx).list_look(),
@@ -538,11 +569,11 @@ impl Workspace {
                 .unwrap_or(true)
         });
         let mut subscriptions = vec![
-            cx.observe(&state, |_, _, cx| cx.notify()),
+            cx.observe(&mailboxes, |_, _, cx| cx.notify()),
+            cx.subscribe_in(&mailboxes, window, Self::on_mailboxes_event),
             cx.observe_window_bounds(window, |_, window, cx| {
                 shell::remember_bounds(window.window_bounds(), cx);
             }),
-            cx.subscribe_in(&state, window, Self::on_state_event),
             cx.subscribe_in(&list, window, Self::on_list_event),
             cx.subscribe_in(&search_input, window, Self::on_search_event),
             // With the theme left to the system, light and dark follow it while the app runs.
@@ -565,6 +596,13 @@ impl Workspace {
             // What was found before the window opened. The window must be complete first.
             cx.defer_in(window, |this, window, cx| this.tell_update(window, cx));
         }
+        // What agents did while there was no window.
+        cx.defer_in(window, |this, window, cx| {
+            let states: Vec<_> = this.mailboxes.read(cx).states().cloned().collect();
+            for state in &states {
+                agent::tell(state, window, cx);
+            }
+        });
         // Messages are drawn by the web view of the OS when the settings ask for it and the
         // OS has one; the state then prepares pages for it.
         let wants_web =
@@ -578,16 +616,20 @@ impl Workspace {
             state.update(cx, |state, cx| state.set_web_view(Some(dark), cx));
         }
         let mut workspace = Workspace {
+            _state_subscriptions: Self::follow(&state, window, cx),
+            mailboxes,
             state,
             list,
             search_input,
             search_open: searched.is_some(),
             compose: None,
+            answer: None,
             _compose_subscription: None,
-            closing: false,
+            after_compose: None,
             last_attachment: None,
             mail_view,
             web_shown: Cell::new(false),
+            all_people_of: None,
             welcome_shown: false,
             focus: cx.focus_handle(),
             folders_focus: cx.focus_handle(),
@@ -600,19 +642,217 @@ impl Workspace {
         workspace
     }
 
+    /// The mailbox the window shows.
     pub fn state(&self) -> &Entity<AppState> {
         &self.state
+    }
+
+    pub fn mailboxes(&self) -> &Entity<Mailboxes> {
+        &self.mailboxes
+    }
+
+    fn follow(
+        state: &Entity<AppState>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> [Subscription; 2] {
+        [
+            cx.observe(state, |_, _, cx| cx.notify()),
+            cx.subscribe_in(state, window, Self::on_state_event),
+        ]
+    }
+
+    /// Shows another mailbox, as it was left: its folder, its search, its open message. A
+    /// message being written is saved first, in the mailbox it is written from.
+    pub(crate) fn show_mailbox(
+        &mut self,
+        state: &Entity<AppState>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.state == *state {
+            return self.focus_list(window, cx);
+        }
+        if self.waits_for_compose(AfterCompose::ShowMailbox(state.clone()), cx) {
+            return;
+        }
+        self.mailboxes
+            .update(cx, |mailboxes, cx| mailboxes.show(state, cx));
+        self.turn_to_shown(window, cx);
+    }
+
+    /// Shows a place of a mailbox the user asked for from outside the window. A message being
+    /// written is saved first: it would hide the one asked for.
+    fn reveal(
+        &mut self,
+        state: &Entity<AppState>,
+        place: Place,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let stays = self.state == *state && place == Place::AsLeft;
+        if stays || self.waits_for_compose(AfterCompose::Reveal(state.clone(), place), cx) {
+            return;
+        }
+        self.show_mailbox(state, window, cx);
+        if self.search_open && place != Place::AsLeft {
+            self.close_search(window, cx);
+        }
+        self.state.update(cx, |state, cx| state.go_to(place, cx));
+        self.focus_list(window, cx);
+    }
+
+    fn add_mailbox(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.mailboxes.read(cx).can_add()
+            || self.waits_for_compose(AfterCompose::AddMailbox, cx)
+        {
+            return;
+        }
+        let added = self.mailboxes.update(cx, |mailboxes, cx| mailboxes.add(cx));
+        if let Err(reason) = added {
+            window.push_notification(format!("{}: {reason}", MAILBOX_NOT_ADDED.t()), cx);
+        }
+        self.turn_to_shown(window, cx);
+    }
+
+    /// Asks before the mailbox shown is removed, unless nobody ever signed in to it.
+    fn remove_mailbox(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let state = self.state.clone();
+        if !self.mailboxes.read(cx).can_remove(&state) {
+            return window.push_notification(MAILBOX_STAYS.t(), cx);
+        }
+        if self.compose.is_some() {
+            return window.push_notification(t(Text::UpdateCloseMessage), cx);
+        }
+        let app = state.read(cx);
+        let Some(address) = app.account.as_ref().map(|account| account.address.clone()) else {
+            return self.forget_mailbox(&state, window, cx);
+        };
+        let mut description = format!("{address}\n\n{}", REMOVE_HELP.t());
+        if app.pending_actions > 0 {
+            description = format!("{description} {}", REMOVE_PENDING.t());
+        }
+        let description = SharedString::from(description);
+        let owner = cx.entity().downgrade();
+        window.open_alert_dialog(cx, move |alert, _, _| {
+            let (owner, state) = (owner.clone(), state.clone());
+            alert
+                .title(REMOVE_TITLE.t())
+                .description(description.clone())
+                .confirm()
+                .ok_text(REMOVE.t())
+                .cancel_text(t(Text::Cancel))
+                .on_ok(move |_, window, cx| {
+                    _ = owner.update(cx, |this, cx| this.forget_mailbox(&state, window, cx));
+                    true
+                })
+        });
+    }
+
+    fn forget_mailbox(
+        &mut self,
+        state: &Entity<AppState>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let removed = self
+            .mailboxes
+            .update(cx, |mailboxes, cx| mailboxes.remove(state, cx));
+        if let Err(reason) = removed {
+            window.push_notification(format!("{}: {reason}", MAILBOX_NOT_REMOVED.t()), cx);
+        }
+        self.turn_to_shown(window, cx);
+    }
+
+    /// Whether `next` has to wait for the message being written to be saved. It then happens
+    /// by itself, or not at all when the message cannot be saved.
+    fn waits_for_compose(&mut self, next: AfterCompose, cx: &mut Context<Self>) -> bool {
+        let Some(compose) = self.compose.clone() else {
+            return false;
+        };
+        self.after_compose = Some(next);
+        compose.update(cx, |compose, cx| compose.close(cx));
+        true
+    }
+
+    /// Draws the mailbox that is shown now, when it is another one.
+    fn turn_to_shown(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let state = self.mailboxes.read(cx).shown().clone();
+        if self.state == state {
+            return;
+        }
+        self._state_subscriptions = Self::follow(&state, window, cx);
+        self.state = state;
+        self.last_attachment = None;
+        self.all_people_of = None;
+        self.answer = None;
+        let searched = self
+            .state
+            .read(cx)
+            .search
+            .as_ref()
+            .map(|search| search.text.clone());
+        self.search_open = searched.is_some();
+        self.search_input.update(cx, |input, cx| {
+            input.set_value(searched.unwrap_or_default(), window, cx);
+        });
+        self.tell_appearance(cx);
+        self.refresh_list(window, cx);
+        self.reader_scroll.set_offset(point(px(0.), px(0.)));
+        // The list keeps its place from one mailbox to the next, which means nothing here.
+        self.list.update(cx, |list, cx| {
+            let index = list.selected_index().unwrap_or_default();
+            if list.delegate().row(index).is_some() {
+                list.scroll_to_item(index, ScrollStrategy::Top, window, cx);
+            }
+        });
+        self.focus_list(window, cx);
+        cx.notify();
+    }
+
+    fn on_mailboxes_event(
+        &mut self,
+        _: &Entity<Mailboxes>,
+        event: &MailboxesEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match event {
+            MailboxesEvent::Shown => self.turn_to_shown(window, cx),
+            MailboxesEvent::Elsewhere(state, StateEvent::AgentActed) => {
+                agent::tell(state, window, cx);
+            }
+            MailboxesEvent::Elsewhere(_, StateEvent::AgentFailed(reason)) => {
+                Self::tell_agent_failed(reason, window, cx);
+            }
+            MailboxesEvent::Elsewhere(
+                _,
+                event @ (StateEvent::MeetingDone(..) | StateEvent::MeetingFailed(..)),
+            ) => {
+                Self::tell_meeting(event, window, cx);
+            }
+            MailboxesEvent::Elsewhere(..) => {}
+            MailboxesEvent::AlreadyHere(address) => {
+                let notice = Notification::info(format!("{} {address}", ALREADY_HERE.t()))
+                    .placement(Anchor::BottomLeft);
+                window.push_notification(notice, cx);
+            }
+            MailboxesEvent::Reveal(state, place) => self.reveal(state, *place, window, cx),
+            // For the notifications, which do not need a window.
+            MailboxesEvent::MailArrived(..) => {}
+        }
+    }
+
+    fn tell_agent_failed(reason: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let notice = Notification::error(format!("{}: {reason}", agent::FAILED.t()))
+            .placement(Anchor::BottomLeft);
+        window.push_notification(notice, cx);
     }
 
     /// Whether the window may close now. With a message being written, the message is saved
     /// first and the window closes by itself after that, or stays when it cannot be saved.
     fn may_close(&mut self, cx: &mut Context<Self>) -> bool {
-        let Some(compose) = self.compose.clone() else {
-            return true;
-        };
-        self.closing = true;
-        compose.update(cx, |compose, cx| compose.close(cx));
-        false
+        !self.waits_for_compose(AfterCompose::CloseWindow, cx)
     }
 
     fn refresh_list(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -693,7 +933,26 @@ impl Workspace {
                 });
                 // A new message starts at its top.
                 self.reader_scroll.set_offset(point(px(0.), px(0.)));
+                self.drop_stale_answer(window, cx);
             }
+            StateEvent::MeetingDone(..) | StateEvent::MeetingFailed(..) => {
+                self.on_meeting_event(event, window, cx);
+            }
+            StateEvent::AgentActed => agent::tell(&self.state.clone(), window, cx),
+            StateEvent::AgentWrote(message_id) => {
+                // Only over the message it answers: the status bar keeps it otherwise.
+                let opened = self.state.read(cx).opened.as_ref();
+                if opened.is_some_and(|opened| opened.message.id == *message_id)
+                    && !window.has_active_dialog(cx)
+                {
+                    self.open_agent_reply(window, cx);
+                }
+            }
+            StateEvent::AgentFailed(reason) => Self::tell_agent_failed(reason, window, cx),
+            // For the list of mailboxes, which drops the one that was being added.
+            StateEvent::AlreadyHere(_) => {}
+            // For the notifications, by way of the list of mailboxes.
+            StateEvent::MailArrived(_) => {}
         }
     }
 
@@ -740,7 +999,7 @@ impl Workspace {
         }
     }
 
-    fn focus_list(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn focus_list(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.list.update(cx, |list, cx| list.focus(window, cx));
     }
 
@@ -824,7 +1083,7 @@ impl Workspace {
             "archive" | "delete" | "move" if !self.state.read(cx).may(WriteKind::Moves) => {
                 window.push_notification(t(Text::ReadOnlyNotice), cx);
             }
-            "compose" | "reply" | "reply_all" | "forward"
+            "compose" | "reply" | "reply_all" | "forward" | "reply_with_agent"
                 if !self.state.read(cx).may(WriteKind::Drafts) =>
             {
                 window.push_notification(t(Text::ReadOnlyNotice), cx);
@@ -898,6 +1157,12 @@ impl Workspace {
             "go_inbox" => self.go_to(FolderKind::Inbox, window, cx),
             "go_sent" => self.go_to(FolderKind::Sent, window, cx),
             "go_drafts" => self.go_to(FolderKind::Drafts, window, cx),
+            "next_mailbox" => {
+                let next = self.mailboxes.read(cx).next().clone();
+                self.show_mailbox(&next, window, cx);
+            }
+            "add_mailbox" => self.add_mailbox(window, cx),
+            "remove_mailbox" => self.remove_mailbox(window, cx),
             "refresh" => self.state.update(cx, |state, cx| state.sync(cx)),
             "search" => self.open_search(window, cx),
             "palette" => palette::open(self, Mode::Everything, window, cx),
@@ -916,10 +1181,20 @@ impl Workspace {
                 crate::settings::apply_theme(theme, window, cx);
                 self.tell_appearance(cx);
             }
+            "do_not_disturb" => self.toggle_do_not_disturb(window, cx),
             "settings" => crate::settings::open(self, window, cx),
             "update" => self.update_rustlook(window, cx),
             "quit" => cx.quit(),
             "compose" | "reply" | "reply_all" | "forward" => self.write(command, window, cx),
+            "reply_with_agent" => agent::open(self, window, cx),
+            "accept_meeting" | "tentative_meeting" | "decline_meeting" | "propose_time"
+            | "remove_meeting" | "join_meeting" => {
+                // The message being written has the pane, and the meeting is not in sight.
+                if self.compose.is_none() {
+                    self.meeting_command(command, window, cx);
+                }
+            }
+            "send" if self.compose.is_none() => self.send_answer(window, cx),
             "send" | "attach" | "remove_attachment" | "discard_draft" => {
                 if let Some(compose) = self.compose.clone() {
                     compose.update(cx, |compose, cx| match command {
@@ -982,6 +1257,21 @@ impl Workspace {
         }
     }
 
+    /// Pauses what tells of new mail, or takes it up again.
+    fn toggle_do_not_disturb(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let mut notifications = self.state.read(cx).config().notifications.clone();
+        notifications.do_not_disturb = !notifications.do_not_disturb;
+        let notice = if notifications.do_not_disturb {
+            QUIET_ON
+        } else {
+            QUIET_OFF
+        };
+        self.state.update(cx, |state, cx| {
+            state.set_notifications(notifications, cx);
+        });
+        window.push_notification(notice.t(), cx);
+    }
+
     /// Does the next step of an update: looks for one, installs it, starts again on it. An
     /// update Rustlook cannot install is left to the user, on the page of the release.
     fn update_rustlook(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -1041,6 +1331,48 @@ impl Workspace {
         })
     }
 
+    /// The text of the notification of an update: what happened, then the build or the reason on
+    /// a line of its own. The notification is narrow and shares its width with the button.
+    fn update_notice(status: &Status) -> Notification {
+        let (title, message) = match status {
+            Status::Available(offer) => (Text::UpdateNoticeAvailable, offer.name().to_owned()),
+            Status::Installed(offer) => (Text::UpdateNoticeInstalled, offer.name().to_owned()),
+            Status::Failed {
+                reason,
+                offer: Some(_),
+            } => (Text::UpdateFailed, reason.to_string()),
+            Status::Failed {
+                reason,
+                offer: None,
+            } => (Text::UpdateCheckFailed, reason.to_string()),
+            Status::Unknown
+            | Status::Checking
+            | Status::UpToDate
+            | Status::Downloading { .. }
+            | Status::Installing(_) => {
+                return Notification::info(crate::settings::update_status(status));
+            }
+        };
+        Notification::info(message).title(t(title))
+    }
+
+    /// The button of that notification: only the verb, the text next to it names the build.
+    fn update_notice_button(status: &Status) -> Option<&'static str> {
+        match status {
+            Status::Available(offer) if offer.file.is_some() => Some(t(Text::UpdateNoticeInstall)),
+            Status::Available(_) | Status::Failed { offer: Some(_), .. } => {
+                Some(t(Text::UpdateDownload))
+            }
+            Status::Installed(_) => Some(t(Text::UpdateNoticeRestart)),
+            Status::Unknown
+            | Status::Checking
+            | Status::UpToDate
+            | Status::Downloading { .. }
+            | Status::Installing(_)
+            | Status::Failed { offer: None, .. } => None,
+        }
+    }
+
     /// Tells where the update stands, with the button of its next step.
     fn tell_update(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         /// One notification at a time: the next step replaces the one before.
@@ -1052,18 +1384,18 @@ impl Workspace {
             return;
         };
         // Over the folders: the web view of the reading pane would cover it on the right.
-        let notice = Notification::info(crate::settings::update_status(&status))
+        let notice = Self::update_notice(&status)
             .id::<UpdateNotice>()
             .placement(Anchor::BottomLeft);
-        let notice = match Self::update_label(&status) {
-            Some((label, true)) => {
+        let notice = match Self::update_notice_button(&status) {
+            Some(label) => {
                 let workspace = cx.entity().downgrade();
                 notice.action(move |_, _, cx| {
                     let workspace = workspace.clone();
                     Button::new("update-notice")
                         .primary()
                         .xsmall()
-                        .label(label.clone())
+                        .label(label)
                         .on_click(cx.listener(move |notice, _, window, cx| {
                             notice.dismiss(window, cx);
                             _ = workspace.update(cx, |workspace, cx| {
@@ -1091,26 +1423,11 @@ impl Workspace {
         let draft = if command == "compose" {
             Some(Draft::new())
         } else {
-            let labels = QuoteLabels {
-                from: t(Text::From).into(),
-                sent: t(Text::Sent).into(),
-                to: t(Text::To).into(),
-                cc: t(Text::Cc).into(),
-                subject: t(Text::Subject).into(),
-                forwarded: t(Text::ForwardedMessage).into(),
-            };
             let state = self.state.read(cx);
-            let date = state
+            let Quote { labels, date } = state
                 .opened
                 .as_ref()
-                .map(|opened| {
-                    let message = &opened.message;
-                    dates::long(
-                        message.sent_at.or(message.received_at),
-                        &TimeZone::system(),
-                        language(),
-                    )
-                })
+                .map(|opened| quote(&opened.message))
                 .unwrap_or_default();
             match command {
                 "reply" => state.reply_draft(false, &labels, &date),
@@ -1124,8 +1441,48 @@ impl Workspace {
         }
     }
 
+    /// Starts a new message to `person`, with the same limits as any other new message.
+    pub(crate) fn write_to(
+        &mut self,
+        person: Recipient,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.state.read(cx).may(WriteKind::Drafts) {
+            window.push_notification(t(Text::ReadOnlyNotice), cx);
+            return;
+        }
+        if self.compose.is_some() {
+            return;
+        }
+        let draft = Draft {
+            to: vec![person],
+            ..Draft::new()
+        };
+        self.open_compose(draft, window, cx);
+    }
+
+    /// Opens the reply an agent has written, once nothing else is being written.
+    pub(crate) fn open_agent_reply(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.compose.is_some() {
+            window.push_notification(t(Text::UpdateCloseMessage), cx);
+            return;
+        }
+        let draft = self
+            .state
+            .update(cx, |state, cx| state.take_agent_reply(cx));
+        if let Some(draft) = draft {
+            self.open_compose(draft, window, cx);
+        }
+    }
+
     /// Opens a message of the Drafts folder in the compose pane.
-    fn edit_draft(&mut self, message_id: i64, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn edit_draft(
+        &mut self,
+        message_id: i64,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if self.compose.is_some() {
             return;
         }
@@ -1150,15 +1507,22 @@ impl Workspace {
             &compose,
             window,
             |this, _, event: &ComposeEvent, window, cx| {
-                let closing = std::mem::take(&mut this.closing);
+                let next = this.after_compose.take();
                 if *event == ComposeEvent::Kept {
                     return;
                 }
                 this.compose = None;
                 this._compose_subscription = None;
-                if closing {
-                    window.remove_window();
-                    return;
+                match next {
+                    Some(AfterCompose::CloseWindow) => return window.remove_window(),
+                    Some(AfterCompose::ShowMailbox(state)) => {
+                        this.show_mailbox(&state, window, cx);
+                    }
+                    Some(AfterCompose::Reveal(state, place)) => {
+                        this.reveal(&state, place, window, cx);
+                    }
+                    Some(AfterCompose::AddMailbox) => this.add_mailbox(window, cx),
+                    None => {}
                 }
                 if *event == ComposeEvent::Sent {
                     window.push_notification(t(Text::MessageSent), cx);
@@ -1192,6 +1556,12 @@ impl Workspace {
                 self.focus_list(window, cx);
             }
             Entry::OpenAttachment(id) => self.open_attachment(id, window, cx),
+            Entry::ShowMailbox(index) => {
+                let state = self.mailboxes.read(cx).states().nth(index).cloned();
+                if let Some(state) = state {
+                    self.show_mailbox(&state, window, cx);
+                }
+            }
             Entry::MoveTo(id) => {
                 self.state
                     .update(cx, |state, cx| state.move_selected(id, cx));
@@ -1217,7 +1587,10 @@ impl Workspace {
             state.folder_id
         };
         let folders = state.folders.clone();
-        let account = state.account.clone();
+        let mailboxes = self.mailboxes.read(cx);
+        let (several, can_add) = (mailboxes.several(), mailboxes.can_add());
+        // One mailbox alone needs no list: only its owner is named.
+        let account = state.account.clone().filter(|_| !several);
         let focused = self.folders_focus.is_focused(window);
         v_flex()
             .id("folders")
@@ -1228,6 +1601,7 @@ impl Workspace {
             .bg(cx.theme().sidebar)
             .p_2()
             .gap_0p5()
+            .when(several, |sidebar| sidebar.child(self.render_mailboxes(cx)))
             .when_some(account, |sidebar, account| {
                 sidebar.child(
                     v_flex()
@@ -1295,6 +1669,117 @@ impl Workspace {
                                 .child(folder.unread_count.to_string()),
                         )
                     })
+            }))
+            .when(can_add, |sidebar| {
+                sidebar.child(
+                    h_flex().pt_2().child(
+                        Button::new("add-mailbox")
+                            .ghost()
+                            .xsmall()
+                            .icon(Icon::new(gpui_kit::assets::IconName::Plus))
+                            .label(t(Text::AddMailbox))
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.perform("add_mailbox", window, cx);
+                            })),
+                    ),
+                )
+            })
+    }
+
+    /// The mailboxes to choose from, above the folders of the one shown.
+    fn render_mailboxes(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let mailboxes = self.mailboxes.read(cx);
+        let rows: Vec<(Entity<AppState>, Summary, bool)> = mailboxes
+            .states()
+            .map(|state| {
+                (
+                    state.clone(),
+                    Summary::of(state.read(cx)),
+                    mailboxes.can_remove(state),
+                )
+            })
+            .collect();
+        v_flex()
+            .pb_2()
+            .mb_2()
+            .gap_0p5()
+            .border_b_1()
+            .border_color(cx.theme().border)
+            .children(rows.into_iter().enumerate().map(|(index, row)| {
+                let (state, summary, removable) = row;
+                let active = state == self.state;
+                let name = summary
+                    .name
+                    .unwrap_or_else(|| t(Text::SignInRequired).to_owned());
+                h_flex()
+                    .id(("mailbox", index))
+                    .w_full()
+                    .gap_2()
+                    .px_2()
+                    .py_1()
+                    .rounded(cx.theme().radius)
+                    .cursor_pointer()
+                    .when(active, |row| {
+                        row.bg(cx.theme().sidebar_accent)
+                            .text_color(cx.theme().sidebar_accent_foreground)
+                    })
+                    .hover(|row| row.bg(cx.theme().sidebar_accent))
+                    .role(Role::Button)
+                    .aria_label(format!("{name} {}", summary.address))
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.show_mailbox(&state, window, cx);
+                    }))
+                    .child(
+                        v_flex()
+                            .flex_1()
+                            .overflow_hidden()
+                            .whitespace_nowrap()
+                            .child(
+                                div()
+                                    .text_sm()
+                                    .text_ellipsis()
+                                    .when(active, |name| name.font_weight(FontWeight::SEMIBOLD))
+                                    .child(name),
+                            )
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .text_ellipsis()
+                                    .text_color(cx.theme().muted_foreground)
+                                    .child(summary.address),
+                            ),
+                    )
+                    .when(summary.signed_out, |row| {
+                        row.child(
+                            Icon::new(gpui_kit::assets::IconName::TriangleAlert)
+                                .small()
+                                .text_color(cx.theme().warning),
+                        )
+                    })
+                    .when(summary.unread > 0, |row| {
+                        row.child(
+                            div()
+                                .flex_none()
+                                .text_xs()
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(cx.theme().link)
+                                .child(summary.unread.to_string()),
+                        )
+                    })
+                    .when(active && removable, |row| {
+                        row.child(
+                            Button::new("remove-mailbox")
+                                .ghost()
+                                .xsmall()
+                                .icon(Icon::new(gpui_kit::assets::IconName::X))
+                                .tooltip(t(Text::RemoveMailbox))
+                                .on_click(cx.listener(|this, _, window, cx| {
+                                    cx.stop_propagation();
+                                    this.perform("remove_mailbox", window, cx);
+                                })),
+                        )
+                    })
+                    .test_support()
             }))
     }
 
@@ -1598,21 +2083,70 @@ impl Workspace {
         self.render_opened(opened, cx).into_any_element()
     }
 
+    /// A line of recipients under the sender. Each name opens the card of its person; past
+    /// [`PEOPLE_SHOWN`], a last entry brings the others.
+    fn render_people(
+        &self,
+        id: &'static str,
+        title: Text,
+        message_id: i64,
+        people: &[Recipient],
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let shown = if self.all_people_of == Some(message_id) {
+            people.len()
+        } else {
+            people.len().min(PEOPLE_SHOWN)
+        };
+        let hidden = people.len() - shown;
+        h_flex()
+            .id(id)
+            .w_full()
+            .flex_wrap()
+            .gap_x_1()
+            // Hundreds of recipients leave room for the message.
+            .max_h(px(120.))
+            .overflow_y_scroll()
+            .text_xs()
+            .text_color(cx.theme().muted_foreground)
+            .child(div().flex_none().child(format!("{} :", t(title))))
+            .children(people[..shown].iter().enumerate().map(|(index, person)| {
+                h_flex()
+                    .max_w_full()
+                    .child(person_name((id, index), person, cx))
+                    .when(index + 1 < people.len(), |entry| {
+                        entry.child(div().flex_none().child(","))
+                    })
+            }))
+            .when(hidden > 0, |line| {
+                line.child(
+                    div()
+                        .id((id, people.len()))
+                        .flex_none()
+                        .cursor_pointer()
+                        .text_color(cx.theme().link)
+                        .hover(|more| more.underline())
+                        .role(Role::Button)
+                        .aria_label(format!("+{hidden} {}", t(Text::MorePeople)))
+                        .child(format!("+{hidden} {}", t(Text::MorePeople)))
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.all_people_of = Some(message_id);
+                            cx.notify();
+                        }))
+                        .test_support(),
+                )
+            })
+    }
+
     fn render_opened(&self, opened: Opened, cx: &mut Context<Self>) -> impl IntoElement {
         let message = &opened.message;
+        let agents = self.state.read(cx).has_agents();
         let zone = TimeZone::system();
         let muted = cx.theme().muted_foreground;
         let subject = if message.subject.trim().is_empty() {
             t(Text::NoSubject).to_owned()
         } else {
             message.subject.clone()
-        };
-        let people = |recipients: &[rustlook_core::store::Recipient]| {
-            recipients
-                .iter()
-                .map(|recipient| recipient.label().to_owned())
-                .collect::<Vec<_>>()
-                .join(", ")
         };
         let body = match &opened.body {
             Body::Loading => div()
@@ -1791,9 +2325,14 @@ impl Workspace {
                                             .gap_2()
                                             .child(
                                                 div()
+                                                    .min_w_0()
                                                     .text_sm()
                                                     .font_weight(FontWeight::SEMIBOLD)
-                                                    .child(sender_name),
+                                                    .child(person_name(
+                                                        "sender",
+                                                        &message.sender,
+                                                        cx,
+                                                    )),
                                             )
                                             .child(
                                                 div()
@@ -1803,34 +2342,22 @@ impl Workspace {
                                             ),
                                     )
                                     .when(!message.to.is_empty(), |header| {
-                                        header.child(
-                                            div()
-                                                .overflow_hidden()
-                                                .whitespace_nowrap()
-                                                .text_ellipsis()
-                                                .text_xs()
-                                                .text_color(muted)
-                                                .child(format!(
-                                                    "{} : {}",
-                                                    t(Text::To),
-                                                    people(&message.to)
-                                                )),
-                                        )
+                                        header.child(self.render_people(
+                                            "to",
+                                            Text::To,
+                                            message.id,
+                                            &message.to,
+                                            cx,
+                                        ))
                                     })
                                     .when(!message.cc.is_empty(), |header| {
-                                        header.child(
-                                            div()
-                                                .overflow_hidden()
-                                                .whitespace_nowrap()
-                                                .text_ellipsis()
-                                                .text_xs()
-                                                .text_color(muted)
-                                                .child(format!(
-                                                    "{} : {}",
-                                                    t(Text::Cc),
-                                                    people(&message.cc)
-                                                )),
-                                        )
+                                        header.child(self.render_people(
+                                            "cc",
+                                            Text::Cc,
+                                            message.id,
+                                            &message.cc,
+                                            cx,
+                                        ))
                                     }),
                             )
                             .child(
@@ -1862,6 +2389,15 @@ impl Workspace {
                                                 "forward",
                                                 cx,
                                             ))
+                                            .when(agents, |bar| {
+                                                bar.child(action(
+                                                    "read-agent",
+                                                    IconName::Bot,
+                                                    Text::ReplyWithAgent,
+                                                    "reply_with_agent",
+                                                    cx,
+                                                ))
+                                            })
                                             .child(action(
                                                 "open-in-outlook",
                                                 IconName::ExternalLink,
@@ -1923,6 +2459,7 @@ impl Workspace {
                                 })),
                         )
                     })
+                    .children(self.render_meeting(&opened, cx))
                     .when(blocked > 0, |card| {
                         card.child(
                             h_flex()
@@ -1995,7 +2532,7 @@ impl Workspace {
             return None;
         }
         match state.activity {
-            Activity::SignInRequired => Some(Welcome::SignIn),
+            Activity::SignInRequired | Activity::OtherMailbox(_) => Some(Welcome::SignIn),
             Activity::SigningIn => Some(Welcome::SigningIn),
             Activity::Syncing => Some(Welcome::Connecting),
             _ => None,
@@ -2003,6 +2540,8 @@ impl Workspace {
     }
 
     fn render_welcome(&self, welcome: Welcome, cx: &mut Context<Self>) -> impl IntoElement {
+        // A mailbox that is being added can be given up: the others are one click away.
+        let can_give_up = self.mailboxes.read(cx).can_remove(&self.state);
         let panel = v_flex()
             .items_center()
             .gap_3()
@@ -2044,6 +2583,16 @@ impl Workspace {
                         .into_any_element()
                 }),
         };
+        let panel = panel.when(can_give_up, |panel| {
+            panel.child(
+                Button::new("give-up-mailbox")
+                    .ghost()
+                    .label(t(Text::Cancel))
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.perform("remove_mailbox", window, cx);
+                    })),
+            )
+        });
         div()
             .id("welcome")
             .size_full()
@@ -2061,6 +2610,10 @@ impl Workspace {
             Activity::Offline => (t(Text::Offline).to_owned(), cx.theme().warning),
             Activity::SignInRequired => (t(Text::SignInRequired).to_owned(), cx.theme().warning),
             Activity::SigningIn => (t(Text::SigningIn).to_owned(), cx.theme().warning),
+            Activity::OtherMailbox(address) => (
+                format!("{} {address}", OTHER_MAILBOX.t()),
+                cx.theme().warning,
+            ),
             Activity::Failed(reason) => (
                 format!("{}: {reason}", t(Text::SyncFailed)),
                 cx.theme().danger,
@@ -2076,6 +2629,29 @@ impl Workspace {
         let update = state
             .updates()
             .and_then(|updates| Self::update_label(updates.read(cx).status()));
+        let agent_reply = state.agent_reply().map(|reply| match reply {
+            AgentReply::Writing { agent, .. } => h_flex()
+                .gap_1()
+                .child(format!("{} {}", agent.name(), agent::WRITING.t()))
+                .child(
+                    Button::new("status-agent-stop")
+                        .ghost()
+                        .xsmall()
+                        .label(agent::STOP.t())
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.state.update(cx, |state, cx| state.stop_agent(cx));
+                        })),
+                )
+                .into_any_element(),
+            AgentReply::Written { agent, .. } => Button::new("status-agent-open")
+                .primary()
+                .xsmall()
+                .label(format!("{} {}", agent::OPEN_REPLY.t(), agent.name()))
+                .on_click(cx.listener(|this, _, window, cx| {
+                    this.open_agent_reply(window, cx);
+                }))
+                .into_any_element(),
+        });
         // The welcome screen has its own button.
         let can_sign_in = state.can_sign_in() && state.account.is_some();
         StatusBar::new()
@@ -2105,6 +2681,7 @@ impl Workspace {
                                 })),
                         )
                     })
+                    .children(agent_reply)
                     .when(pending > 0, |bar| {
                         bar.child(format!("{pending} {}", t(Text::PendingActions)))
                     })
@@ -2153,6 +2730,69 @@ impl Workspace {
                     .child(format!("{unread} {}", t(Text::Unread))),
             )
     }
+}
+
+const QUIET_ON: Pair = Pair(
+    "Do not disturb is on: new mail makes no notification and no sound",
+    "Ne pas déranger est activé : un nouveau message ne fait ni notification ni son",
+);
+const QUIET_OFF: Pair = Pair("Do not disturb is off", "Ne pas déranger est désactivé");
+const REMOVE_TITLE: Pair = Pair("Remove this mailbox?", "Retirer cette boîte ?");
+const REMOVE: Pair = Pair("Remove", "Retirer");
+const REMOVE_HELP: Pair = Pair(
+    "Its messages and its session are deleted from this computer. Nothing changes in Outlook, and you can add it again.",
+    "Ses messages et sa session sont supprimés de cet ordinateur. Rien ne change dans Outlook, et vous pourrez l'ajouter de nouveau.",
+);
+const REMOVE_PENDING: Pair = Pair(
+    "What you did and Outlook does not know yet is lost.",
+    "Ce que vous avez fait et qu'Outlook ne sait pas encore est perdu.",
+);
+const MAILBOX_STAYS: Pair = Pair(
+    "The first mailbox cannot be removed",
+    "La première boîte ne peut pas être retirée",
+);
+const MAILBOX_NOT_ADDED: Pair = Pair(
+    "The mailbox could not be added",
+    "La boîte n'a pas pu être ajoutée",
+);
+const MAILBOX_NOT_REMOVED: Pair = Pair(
+    "The mailbox could not be removed",
+    "La boîte n'a pas pu être retirée",
+);
+const ALREADY_HERE: Pair = Pair(
+    "This mailbox is already in Rustlook:",
+    "Cette boîte est déjà dans Rustlook :",
+);
+const OTHER_MAILBOX: Pair = Pair(
+    "Sign in as the owner of this mailbox, not as",
+    "Connectez-vous avec le compte de cette boîte, pas avec",
+);
+
+/// How many recipients a line of the open message shows before the user asks for the others.
+const PEOPLE_SHOWN: usize = 10;
+
+/// The name of someone on the open message. A click opens their card.
+fn person_name<I: Into<ElementId>>(
+    id: I,
+    person: &Recipient,
+    cx: &mut Context<Workspace>,
+) -> impl IntoElement + use<I> {
+    let opened = person.clone();
+    div()
+        .id(id)
+        .min_w_0()
+        .overflow_hidden()
+        .whitespace_nowrap()
+        .text_ellipsis()
+        .cursor_pointer()
+        .hover(|name| name.text_color(cx.theme().link).underline())
+        .role(Role::Button)
+        .aria_label(person.label().to_owned())
+        .child(person.label().to_owned())
+        .on_click(cx.listener(move |this, _, window, cx| {
+            person::open(this, opened.clone(), window, cx);
+        }))
+        .test_support()
 }
 
 /// What the window shows before there is a mailbox.
@@ -2233,11 +2873,15 @@ impl Render for Workspace {
             Reply => "reply",
             ReplyAll => "reply_all",
             Forward => "forward",
+            ReplyWithAgent => "reply_with_agent",
             Compose => "compose",
             Search => "search",
             GoToInbox => "go_inbox",
             GoToSent => "go_sent",
             GoToDrafts => "go_drafts",
+            NextMailbox => "next_mailbox",
+            AddMailbox => "add_mailbox",
+            RemoveMailbox => "remove_mailbox",
             CommandPalette => "palette",
             Refresh => "refresh",
             SignIn => "sign_in",
@@ -2255,7 +2899,14 @@ impl Render for Workspace {
             NewerInConversation => "newer_in_conversation",
             OpenAttachment => "open_attachment",
             OpenInOutlook => "open_in_outlook",
+            AcceptMeeting => "accept_meeting",
+            TentativeMeeting => "tentative_meeting",
+            DeclineMeeting => "decline_meeting",
+            ProposeTime => "propose_time",
+            RemoveMeeting => "remove_meeting",
+            JoinMeeting => "join_meeting",
             ToggleTheme => "toggle_theme",
+            ToggleDoNotDisturb => "do_not_disturb",
             UpdateRustlook => "update",
             OpenSettings => "settings",
             Quit => "quit",
@@ -2264,6 +2915,8 @@ impl Render for Workspace {
             .on_action(cx.listener(|this, _: &Escape, window, cx| {
                 if let Some(compose) = this.compose.clone() {
                     compose.update(cx, |compose, cx| compose.close(cx));
+                } else if this.answer.is_some() {
+                    this.close_answer(window, cx);
                 } else if this.search_open || this.state.read(cx).search.is_some() {
                     this.close_search(window, cx);
                 } else {

@@ -5,7 +5,7 @@
 //! Markdown the user typed is kept beside it in the cache, so that a draft opened again is
 //! edited as it was written, not as the HTML it became.
 
-use rustlook_store::{FolderKind, NewMessage, Recipient};
+use rustlook_store::{FolderKind, MessageKind, NewMessage, Recipient};
 
 use crate::compose::{ComposeKind, Draft, Problem};
 use crate::engine::{EngineError, EngineResult, MailEngine, now_millis};
@@ -63,6 +63,7 @@ impl MailEngine {
                 has_attachments: !outgoing.attachments.is_empty() || !draft.carried.is_empty(),
                 size: outgoing.html.len() as i64,
                 change_key: saved.change_key,
+                kind: Some(MessageKind::Message),
                 ..NewMessage::default()
             }],
         )?;
@@ -95,7 +96,8 @@ impl MailEngine {
     /// save finds that a forward goes without the files of its original: the caller tells the
     /// user, and calling again sends it.
     ///
-    /// This is the only way mail leaves Rustlook. The caller asks the user first.
+    /// This is the only way mail leaves Rustlook. The caller asks the user first, unless they
+    /// allowed AI agents to send in the settings.
     pub async fn send_draft(&self, account_id: i64, draft: &mut Draft) -> EngineResult<()> {
         self.check_writable(WriteKind::Send)?;
         if !draft.attachments.is_empty() {

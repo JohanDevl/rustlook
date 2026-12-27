@@ -1,9 +1,38 @@
 <p align="center"><img src="assets/logo/rustlook-256.png" width="128" alt="The Rustlook logo: a letter sealed with a rust-coloured seal that has an eye"></p>
 
-# Rustlook
+<h1 align="center">Rustlook</h1>
 
-A native, keyboard-first client for Outlook (Microsoft 365), written in Rust with
-[GPUI](https://www.gpui.rs/). It targets Windows, Linux and macOS.
+<p align="center">
+  A native, keyboard-first client for Outlook (Microsoft 365),<br>
+  written in Rust with <a href="https://www.gpui.rs/">GPUI</a>, for Windows, Linux and macOS.
+</p>
+
+<p align="center">
+  <a href="https://github.com/JohanDevl/rustlook/releases/latest"><img src="https://img.shields.io/github/v/release/JohanDevl/rustlook?label=release&amp;color=b7410e" alt="Latest release"></a>
+  <a href="https://github.com/JohanDevl/rustlook/actions/workflows/ci.yml?query=branch%3Adevelop"><img src="https://img.shields.io/github/actions/workflow/status/JohanDevl/rustlook/ci.yml?branch=develop&amp;label=CI" alt="State of the CI on develop"></a>
+  <a href="https://github.com/JohanDevl/rustlook/actions/workflows/audit.yml"><img src="https://img.shields.io/github/actions/workflow/status/JohanDevl/rustlook/audit.yml?branch=develop&amp;label=audit" alt="State of the RustSec audit of the dependencies"></a>
+  <a href="#download"><img src="https://img.shields.io/badge/platforms-Windows%20%7C%20Linux%20%7C%20macOS-4c566a" alt="Platforms: Windows, Linux and macOS"></a>
+  <a href="#build-from-source"><img src="https://img.shields.io/badge/Rust-1.100%2B-4c566a?logo=rust" alt="Rust 1.100 or newer"></a>
+  <a href="#license"><img src="https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-4c566a" alt="License: MIT or Apache 2.0"></a>
+</p>
+
+<p align="center">
+  <a href="https://rustlook.johandev.com">Website</a> ·
+  <a href="#download">Download</a> ·
+  <a href="#using-it">Using it</a> ·
+  <a href="#settings">Settings</a> ·
+  <a href="#ai-agents">AI agents</a> ·
+  <a href="#build-from-source">Build from source</a> ·
+  <a href="ROADMAP.md">Roadmap</a> ·
+  <a href="SECURITY.md">Security</a>
+</p>
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/screenshots/dark.webp">
+    <img src="assets/screenshots/read.webp" width="900" alt="The Rustlook window: folders on the left, the inbox in the middle, and an open message about a release plan on the right">
+  </picture>
+</p>
 
 > [!WARNING]
 > Rustlook is an unofficial project. It is not affiliated with, endorsed by or supported by
@@ -14,9 +43,60 @@ A native, keyboard-first client for Outlook (Microsoft 365), written in Rust wit
 > [!NOTE]
 > Early development. Rustlook reads, searches, files and writes mail on a Microsoft 365
 > mailbox, on Windows, Linux and macOS; every kind of change it makes was tried on a real one
-> first. The automatic replies can only be looked at, until saving them was tried too.
+> first. The automatic replies and the invitations to meetings can only be looked at, until
+> changing them was tried too.
 > [ROADMAP.md](ROADMAP.md) says what works, what is missing and what comes next;
 > [PLAN.md](PLAN.md) tracks the milestones, the decisions and the open problems.
+
+## Highlights
+
+- **No app for an admin to approve.** You sign in to Outlook on the web as usual, and tokens
+  never leave that page ([how it works](#why)).
+- **Keyboard first.** Everything is reachable from the keyboard, and `Ctrl+K` (`Cmd+K` on
+  macOS) finds every command and folder.
+- **A local cache.** Synced mail stays readable offline, and search answers from it at once.
+- **Remote pictures under control.** By default, only those of colleagues load by themselves.
+- **Markdown for writing.** Drafts save themselves in your mailbox while you write.
+- **AI agents, if you want them.** A local MCP server, off by default, with a permission for
+  each kind of change.
+- **Updates from the app.** Stable or nightly, and nothing is installed before you click.
+
+## Screenshots
+
+These show `rustlook --demo`, an invented mailbox.
+
+<table>
+  <tr>
+    <td width="50%" valign="top">
+      <img src="assets/screenshots/palette.webp" alt="The command palette open over the inbox, listing commands with their keys"><br>
+      <b>Command palette</b><br>One shortcut leads to every command and every folder.
+    </td>
+    <td width="50%" valign="top">
+      <img src="assets/screenshots/search.webp" alt="Search results in the message list, with the matching words highlighted"><br>
+      <b>Search</b><br>Results come from the local cache, with the words found highlighted.
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <img src="assets/screenshots/write.webp" alt="A reply being written in Markdown in the pane on the right"><br>
+      <b>Write</b><br>Messages are typed in Markdown and sent as HTML.
+    </td>
+    <td width="50%" valign="top">
+      <img src="assets/screenshots/settings.webp" alt="The settings window on its Layout page, whose settings are shared with Outlook on the web"><br>
+      <b>Settings</b><br>Those of Rustlook and those of your mailbox, in one window.
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <img src="assets/screenshots/read.webp" alt="The Rustlook window in its light theme"><br>
+      <b>Light theme</b><br>Folders, messages and the open message, side by side.
+    </td>
+    <td width="50%" valign="top">
+      <img src="assets/screenshots/dark.webp" alt="The same Rustlook window in its dark theme"><br>
+      <b>Dark theme</b><br>It follows your system, or the theme you pick.
+    </td>
+  </tr>
+</table>
 
 ## Why
 
@@ -130,6 +210,13 @@ window or Dock icon (Chromium headless; on Windows, WebView2 in a hidden window)
 browser profile, so the next start goes straight to your mail. If the session expires, the
 status bar offers to sign in again and the cache stays readable in the meantime.
 
+**Several mailboxes.** "Add a mailbox", in the folder pane or in the palette, opens a sign-in for
+another Microsoft 365 work account. The window shows one mailbox at a time: pick it in the folder
+pane, or go to the next one with `g m`. The others keep in step in the background, and each is
+found again as you left it. A message leaves from the mailbox it was written in, and the
+confirmation names it. "Remove this mailbox" deletes the copy and the session of an added mailbox
+from this computer; nothing changes on the server. The settings of Rustlook are the same for all.
+
 Everything is reachable from the keyboard. `Ctrl` is `Cmd` on macOS.
 
 | Keys | Action |
@@ -141,6 +228,7 @@ Everything is reachable from the keyboard. `Ctrl` is `Cmd` on macOS.
 | `Space` / `Shift+Space` | Scroll the message |
 | `/` | Search: words, `from:`, `to:`, `subject:`, `has:attachment`, `is:unread`, `is:flagged`, `before:`, `after:`. The cache answers at once; `Enter` also asks the server |
 | `g i`, `g s`, `g d` | Go to Inbox, Sent Items, Drafts |
+| `g m` | Show the next mailbox, when there are several |
 | `Ctrl+K` | Command palette: every command and every folder |
 | `Ctrl+1` / `2` / `3` | Focus the folders, the list, the reading pane |
 | `i` / `Shift+I` | Show the remote pictures of the open message / always for this sender (by default only colleagues' load by themselves; see Settings) |
@@ -150,6 +238,8 @@ Everything is reachable from the keyboard. `Ctrl` is `Cmd` on macOS.
 | `Ctrl+R` | Check for new mail now |
 | `e`, `#`, `u`, `s`, `v` | Archive, delete (to Deleted Items), read/unread, flag, move to a folder |
 | `c`, `r`, `a`, `f` | New message, reply, reply all, forward |
+| `y`, `t`, `n` | Accept, tentatively accept or decline the open invitation: opens the answer, which `Ctrl+Enter` sends |
+| `w` | Have an agent installed on this computer write a reply (see [AI agents](#ai-agents)) |
 | `Ctrl+Q` | Quit |
 
 While writing a message:
@@ -166,7 +256,15 @@ While writing a message:
 The text of a message is typed in Markdown (`**bold**`, `*italic*`, `- list`,
 `[link](https://…)`) and sent as HTML. The draft saves itself in the Drafts folder of the
 mailbox while you write, and `Enter` on a draft opens it again. Nothing is sent before you
-confirm.
+confirm, unless you allow AI agents to send.
+
+An invitation shows when and where the meeting takes place, what else is in your calendar at
+that time, and a button to join it online. You can accept it, accept it tentatively or decline
+it, add a message, propose another time, or change your calendar without telling the organizer.
+A button only prepares the answer: it leaves once you send it. A cancellation offers to remove
+the meeting from your calendar. For now this works in `rustlook --demo` only. On a real mailbox
+the meeting shows, and `o` opens Outlook on the web to answer: Rustlook refuses to until
+`rustlook-dev write-check --meetings` has tried it there.
 
 Closing the window leaves Rustlook running: its icon in the menu bar (macOS) or in the
 notification area (Windows, Linux) brings the window back, and so does starting Rustlook
@@ -175,13 +273,32 @@ being written is saved in Drafts before the window closes. Settings has a switch
 instead (`[general] close_to_tray = false` in `config.toml`). Where the desktop shows no such
 icon, as GNOME without the AppIndicator extension, closing the window quits.
 
+**New mail.** A notification of your system tells the sender, the subject and the first words of
+each new message of the inbox, in every mailbox and with the window closed too. A click opens the
+message. More than three at once make a single notification, and none shows while that inbox is in
+front of you. The icon of Rustlook shows that messages are unread: their number in the Dock on
+macOS, a dot in the menu bar or in the notification area. **Settings > New mail alerts** has a
+switch for each, a sound, and "Do not disturb", which is in the command palette as well:
+
+```toml
+[notifications]
+enabled = true          # a notification for new mail
+do_not_disturb = false  # true: neither notification nor sound for now
+sound = false           # also plays while your system is set to not disturb
+badge = true            # unread messages on the icon
+```
+
+If your session ends while the window is closed, a notification tells you to sign in again. macOS
+asks once whether Rustlook may show notifications, and shows none for a copy started with
+`cargo run`.
+
 ## Settings
 
 `Cmd+,` or `Ctrl+,` opens two sets of settings in one window. Its search finds a setting by its
 name, its page or its description.
 
-**Rustlook** has the settings of the app on this computer: appearance, language, reading, what
-Rustlook may change in the mailbox, synchronization, browser, keys, updates. They are saved in
+**Rustlook** has the settings of the app on this computer: appearance, language, reading, new mail
+alerts, what Rustlook may change in the mailbox, AI agents, synchronization, browser, keys, updates. They are saved in
 `config.toml` as you change them. `rustlook-dev paths` prints where that file, the cache and the
 browser profile live.
 
@@ -203,10 +320,61 @@ Rustlook can be kept from changing the mailbox, entirely or in part:
 [mailbox]
 writes = []                    # only read: no mark, no move, no draft, nothing sent
 # writes = ["marks", "moves"]  # read and file, but never write or send
-# kinds: "marks", "moves", "drafts", "send", "attachments", "settings", "replies"
+# kinds: "marks", "moves", "drafts", "send", "attachments", "settings", "replies", "meetings"
 ```
 
-Left out, the default, Rustlook does what a mail client does. Sending always asks first.
+Left out, the default, Rustlook does what a mail client does. Sending from the window always
+asks first.
+
+## AI agents
+
+Rustlook works with the AI agents of your computer in two ways. The demo has neither.
+
+**Agents reach the mailbox (MCP).** Rustlook can host a local
+[MCP](https://modelcontextprotocol.io) server while it runs. It is off by default:
+**Settings > AI agents** turns it on, chooses what agents may do, and sets up Claude Code,
+Codex CLI, Copilot CLI, VS Code and Cursor in one click. For any other agent, the same page
+copies the configuration.
+
+With several mailboxes, you choose which ones agents reach: all of them, later ones included, or
+those you pick. Only the first one is picked at the start, so a mailbox you add stays closed to
+agents until you open it. The permissions below hold for every mailbox they reach.
+
+An agent can list folders and messages, search, read a message, a conversation or an
+attachment, only in the folders you allow; none is allowed at first. Each change is a
+permission of its own, off until you turn it on:
+
+| Permission | What it lets agents do |
+|---|---|
+| Save drafts | Write new messages and replies in the Drafts folder. Rustlook tells you and offers to open them |
+| Send mail | Send the drafts they saved, **without asking you**. Never a draft of yours, nor one you opened since |
+| Move messages | Between the folders they may read |
+| Delete messages | To Deleted Items, never for good |
+
+```toml
+[mcp]
+enabled = false      # whether the server runs
+port = 40725         # on 127.0.0.1
+all_mailboxes = false  # true: every mailbox, later ones included
+mailboxes = [1]      # otherwise those picked in Settings: 1 is the first one
+all_folders = false  # true: every folder, later ones included
+folders = []         # otherwise those picked in Settings, by their id on the server
+drafts = false
+send = false
+moves = false
+deletes = false
+```
+
+Rustlook tells you in its window when an agent saved a draft, sent, moved or deleted. A
+permission taken away stops the agents already connected too, and none goes further than
+`[mailbox] writes`. Read [SECURITY.md](SECURITY.md) before you let an agent send: a message it
+reads can try to trick it.
+
+**An agent writes a reply (`w`).** With Claude Code or Codex installed, Rustlook hands it the
+text of the open message, the messages before it and what you want to say. The reply opens as a
+draft, for you to change and send. The agent is started without your settings, your MCP servers,
+a shell or the web ([SECURITY.md](SECURITY.md) has the details), and the server above need not
+run. The text goes to the provider of the agent, with your own account there.
 
 ## Limits
 
@@ -223,8 +391,14 @@ Left out, the default, Rustlook does what a mail client does. Sending always ask
   another client opens as plain text.
 - **Files are added to the draft when it is sent**, not while it is written (up to 25 MB in
   all). A draft saved by Rustlook shows its files in Outlook only once it was sent.
-- **One account, mail only.** No calendar, no contacts, no shared mailboxes, no rules.
-- **No notifications yet.** Rustlook only shows new mail in its window.
+- **Mail only.** No calendar, no contacts, no shared mailboxes, no rules. Invitations are shown
+  with the mail they came in.
+- **Several mailboxes are new.** They were tested on invented mailboxes, not yet on two real
+  accounts. Only Microsoft 365 work accounts are supported, there is no common inbox, and the first
+  mailbox cannot be removed. Each mailbox runs a browser of its own, which takes memory.
+- **Notifications have no buttons.** A click opens the message; replying or archiving is done in
+  the window. They were not tried by hand on every system yet, and mail that a rule sorts into
+  another folder than the inbox makes none.
 - **No push.** New mail is checked for every 30 seconds while the window is in front, every
   5 minutes otherwise (`[sync]` in `config.toml`).
 - **Windows keeps the session only where it can** (see Requirements).
@@ -263,10 +437,10 @@ sudo apt install build-essential pkg-config libfontconfig-dev libwayland-dev \
 | `rustlook-core` | Models, sync engine, actions. No UI dependency |
 | `rustlook-store` | SQLite cache, migrations, full-text search |
 | `rustlook-bridge` | Web engine, DevTools protocol, Outlook on the web endpoints |
-| `rustlook-mcp` | Placeholder for a local MCP server for AI agents (read, search and draft, never send). Not built yet |
+| `rustlook-mcp` | AI agents: the local MCP server, its setup in their settings, the replies they write |
 | `rustlook-dev` | Developer tools |
 
-Dependencies point one way: `ui -> core -> (bridge, store)` and `mcp -> core`.
+Dependencies point one way: `ui -> mcp -> core -> (bridge, store)`.
 
 ## Contributing
 
@@ -290,6 +464,9 @@ The logo is in `assets/logo`: `rustlook.svg` is its source, with PNG sizes, `rus
 Microsoft mark.
 
 ## License
+
+Parts of `rustlook-mcp` are adapted from rusty-teams, under the
+[MIT license](crates/rustlook-mcp/LICENSE-rusty-teams).
 
 Licensed under either of [Apache License, Version 2.0](LICENSE-APACHE) or
 [MIT license](LICENSE-MIT) at your option.

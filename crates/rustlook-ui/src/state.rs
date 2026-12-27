@@ -16,7 +16,7 @@ use rustlook_core::compose::{Draft, Original, QuoteLabels};
 use rustlook_core::config::{Config, RemotePictures};
 use rustlook_core::engine::{EngineError, EngineResult, MailEngine};
 use rustlook_core::html::{Document, ImageSource, PageOptions, web_page};
-use rustlook_core::source::{Session, SourceError, WriteKind, Writes};
+use rustlook_core::source::{Detail, Session, SourceError, WriteKind, Writes};
 use rustlook_core::store::{
     Account, Attachment, Folder, FolderKind, Message, OutboxEntry, Recipient, SearchHit,
     SearchQuery,
@@ -24,9 +24,15 @@ use rustlook_core::store::{
 
 use crate::updates::Updates;
 
+mod agents;
+mod arrivals;
+mod meetings;
 mod outlook;
 mod preferences;
 
+pub use agents::{AgentReply, Ask, ServerStatus, quote};
+pub use arrivals::Place;
+pub use meetings::{MeetingDone, MeetingView};
 pub use outlook::{Density, ListLook, MailboxSettings, Saved};
 
 /// How many messages of a folder are listed at once.
@@ -67,6 +73,9 @@ pub enum Activity {
     SignInRequired,
     /// The browser window is shown and the user is signing in to Microsoft 365.
     SigningIn,
+    /// Somebody else signed in, at this address: that session was dropped, and the user has
+    /// to sign in as the owner of this mailbox.
+    OtherMailbox(String),
     Failed(String),
 }
 
@@ -94,6 +103,8 @@ pub struct Opened {
     pub message: Message,
     pub body: Body,
     pub attachments: Vec<Attachment>,
+    /// The meeting the message is about, when it is about one.
+    pub meeting: Option<MeetingView>,
     /// The pictures the text shows from its own attachments, as `data:` URLs by content id.
     pub inline_images: HashMap<String, String>,
     /// The message as its sender styled it, for the web view.
@@ -130,6 +141,20 @@ pub enum StateEvent {
     ListChanged,
     /// Another message is selected.
     SelectionChanged,
+    /// An agent changed something in the mailbox: see [`AppState::take_agent_news`].
+    AgentActed,
+    /// The reply to this message, asked of an agent, is written.
+    AgentWrote(i64),
+    /// An agent could not write the reply it was asked for.
+    AgentFailed(String),
+    /// The invitation or the cancellation in this message was dealt with.
+    MeetingDone(i64, MeetingDone),
+    /// It was not, or the server did not say so.
+    MeetingFailed(i64, String),
+    /// The mailbox that was being added is one Rustlook has already, at this address.
+    AlreadyHere(String),
+    /// New mail in the inbox, newest first.
+    MailArrived(Vec<Message>),
 }
 
 /// How many people of the list have their photo asked for, from the top: the others are
@@ -163,8 +188,18 @@ fn photo_image(bytes: Vec<u8>) -> Option<Arc<Image>> {
     Some(Arc::new(Image::from_bytes(format, bytes)))
 }
 
-/// The key of a person in [`AppState::photo`].
-fn photo_key(address: &str) -> String {
+/// What is known of a person whose card was opened.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PersonDetails {
+    Loading,
+    /// In the order to show them; empty when nobody knows this person.
+    Ready(Vec<Detail>),
+    /// Asked again when the card is opened again.
+    Failed,
+}
+
+/// The key of a person in [`AppState::photo`] and [`AppState::person_details`].
+fn person_key(address: &str) -> String {
     address.trim().to_lowercase()
 }
 
@@ -187,6 +222,8 @@ pub struct AppState {
     config_path: Option<PathBuf>,
     /// The updates of Rustlook itself, for a build that has any.
     updates: Option<Entity<Updates>>,
+    /// The AI agents of this computer, when they may be worked with.
+    agents: Option<agents::Agents>,
     /// Whether this is the in-memory demo mailbox.
     pub demo: bool,
     pub account: Option<Account>,
@@ -209,7 +246,15 @@ pub struct AppState {
     open_generation: u64,
     sync_task: Option<Task<()>>,
     body_task: Option<Task<()>>,
+    meeting_task: Option<Task<()>>,
+    meetings: meetings::Meetings,
     poll_task: Option<Task<()>>,
+    /// Stops the connection or the sign-in under way.
+    connecting: Option<tokio::task::AbortHandle>,
+    /// The addresses of the other mailboxes of the window.
+    others: Vec<String>,
+    /// Whether this is the mailbox the window shows, out of several.
+    shown: bool,
     search_task: Option<Task<()>>,
     inline_task: Option<Task<()>>,
     pictures_task: Option<Task<()>>,
@@ -220,6 +265,8 @@ pub struct AppState {
     /// The people whose photo is still to ask for, in the order they are shown.
     photo_queue: VecDeque<String>,
     photo_task: Option<Task<()>>,
+    /// The people whose card was opened in this run, by lower-case address.
+    details: HashMap<String, PersonDetails>,
 }
 
 impl EventEmitter<StateEvent> for AppState {}
@@ -227,6 +274,7 @@ impl EventEmitter<StateEvent> for AppState {}
 fn activity_for(error: &EngineError) -> Activity {
     match error {
         EngineError::Source(SourceError::SignInRequired) => Activity::SignInRequired,
+        EngineError::OtherMailbox(address) => Activity::OtherMailbox(address.clone()),
         EngineError::Source(SourceError::Unavailable(_)) | EngineError::ActionsPending(_) => {
             Activity::Offline
         }
@@ -263,6 +311,7 @@ impl AppState {
             config,
             config_path: None,
             updates: None,
+            agents: None,
             demo,
             account: None,
             folders: Vec::new(),
@@ -278,7 +327,12 @@ impl AppState {
             open_generation: 0,
             sync_task: None,
             body_task: None,
+            meeting_task: None,
+            meetings: meetings::Meetings::default(),
             poll_task: None,
+            connecting: None,
+            others: Vec::new(),
+            shown: true,
             search_task: None,
             inline_task: None,
             pictures_task: None,
@@ -286,6 +340,7 @@ impl AppState {
             photos: HashMap::new(),
             photo_queue: VecDeque::new(),
             photo_task: None,
+            details: HashMap::new(),
         }
     }
 
@@ -333,7 +388,36 @@ impl AppState {
 
     /// Whether the user can be offered to sign in.
     pub fn can_sign_in(&self) -> bool {
-        self.session.is_some() && self.activity == Activity::SignInRequired
+        self.session.is_some()
+            && matches!(
+                self.activity,
+                Activity::SignInRequired | Activity::OtherMailbox(_)
+            )
+    }
+
+    /// Tells this mailbox which ones are beside it.
+    pub(crate) fn set_others(&mut self, others: Vec<String>, cx: &mut Context<Self>) {
+        if self.others != others {
+            self.others = others;
+            cx.notify();
+        }
+    }
+
+    /// The address mail leaves from, when there are several mailboxes to tell apart.
+    pub fn sender_to_show(&self) -> Option<&str> {
+        let account = self.account.as_ref()?;
+        (!self.others.is_empty()).then_some(account.address.as_str())
+    }
+
+    /// Whether the window shows this mailbox. New mail is looked for less often in the
+    /// others.
+    pub(crate) fn set_shown(&mut self, shown: bool, cx: &mut Context<Self>) {
+        if self.shown != shown {
+            self.shown = shown;
+            if self.poll_task.is_some() {
+                self.start_polling(cx);
+            }
+        }
     }
 
     /// Runs engine work off the UI thread and hands the result back. `None` when the work
@@ -347,6 +431,23 @@ impl AppState {
             EngineRuntime::Gpui => cx.background_spawn(async move { Some(future.await) }),
             EngineRuntime::Tokio => {
                 let handle = runtime().spawn(future);
+                cx.background_spawn(async move { handle.await.ok() })
+            }
+        }
+    }
+
+    /// The same for what opens the connection, which can take minutes and is stopped when
+    /// the mailbox is removed.
+    fn connection_task<T: Send + 'static>(
+        &mut self,
+        cx: &Context<Self>,
+        future: impl Future<Output = T> + Send + 'static,
+    ) -> Task<Option<T>> {
+        match self.engine_runtime {
+            EngineRuntime::Gpui => self.engine_task(cx, future),
+            EngineRuntime::Tokio => {
+                let handle = runtime().spawn(future);
+                self.connecting = Some(handle.abort_handle());
                 cx.background_spawn(async move { handle.await.ok() })
             }
         }
@@ -553,7 +654,52 @@ impl AppState {
 
     /// The photo of the person at `address`, once it is known.
     pub fn photo(&self, address: &str) -> Option<Arc<Image>> {
-        self.photos.get(&photo_key(address)).cloned().flatten()
+        self.photos.get(&person_key(address)).cloned().flatten()
+    }
+
+    /// What is known of the person at `address`, once [`AppState::want_person_details`] asked.
+    pub fn person_details(&self, address: &str) -> Option<&PersonDetails> {
+        self.details.get(&person_key(address))
+    }
+
+    /// Asks what is known of the person at `address`, their photo included, unless it was
+    /// already told in this run.
+    pub fn want_person_details(&mut self, address: &str, cx: &mut Context<Self>) {
+        let key = person_key(address);
+        // The list only asks for the photos of the people it shows, not of every recipient.
+        if !self.photos.contains_key(&key) {
+            self.photo_queue.retain(|queued| *queued != key);
+            self.photo_queue.push_front(key.clone());
+            if self.photo_task.is_none() {
+                self.fetch_photos(cx);
+            }
+        }
+        if matches!(
+            self.details.get(&key),
+            Some(PersonDetails::Loading | PersonDetails::Ready(_))
+        ) {
+            return;
+        }
+        self.details.insert(key.clone(), PersonDetails::Loading);
+        let engine = self.engine.clone();
+        let asked = address.to_owned();
+        let work = self.engine_task(cx, async move { engine.person_details(&asked).await });
+        cx.spawn(async move |this, cx| {
+            let details = match work.await {
+                Some(Ok(details)) => PersonDetails::Ready(details),
+                Some(Err(error)) => {
+                    tracing::debug!(%error, "the details of a person could not be fetched");
+                    PersonDetails::Failed
+                }
+                None => PersonDetails::Failed,
+            };
+            _ = this.update(cx, |state, cx| {
+                state.details.insert(key, details);
+                cx.notify();
+            });
+        })
+        .detach();
+        cx.notify();
     }
 
     /// Asks for the photos of the people the list and the open message show, top first.
@@ -583,7 +729,7 @@ impl AppState {
             .chain(found)
             .chain(listed)
             .flatten()
-            .map(photo_key)
+            .map(person_key)
             .filter(|key| !self.photos.contains_key(key) && seen.insert(key.clone()))
             .take(PHOTOS_PER_LIST)
             .collect();
@@ -668,15 +814,26 @@ impl AppState {
         let engine = self.engine.clone();
         let known = self.account.as_ref().map(|account| account.id);
         let session = self.session.clone().filter(|_| !self.connected);
-        let work = self.engine_task(cx, async move {
-            if let Some(session) = session
+        let others = self.others.clone();
+        let work = self.connection_task(cx, async move {
+            if let Some(session) = &session
                 && !session.connect().await?
             {
                 return Err(SourceError::SignInRequired.into());
             }
-            let account_id = match known {
-                Some(id) => id,
-                None => engine.identify().await?.id,
+            let account_id = match (known, &session) {
+                (Some(id), Some(session)) => {
+                    // The user may have signed in as somebody else since.
+                    let checked = engine.check_owner(id).await;
+                    if let Err(EngineError::OtherMailbox(_)) = &checked {
+                        // At once: nothing of this mailbox may go out through that session.
+                        session.forget().await;
+                    }
+                    checked?;
+                    id
+                }
+                (Some(id), None) => id,
+                (None, _) => engine.identify_beside(&others).await?.id,
             };
             engine.sync(account_id).await.map(|_| ())
         });
@@ -689,6 +846,9 @@ impl AppState {
     fn sync_finished(&mut self, outcome: Option<EngineResult<()>>, cx: &mut Context<Self>) {
         // After a failure the connection is looked at again before the next sync.
         self.connected = matches!(outcome, Some(Ok(())));
+        if let Some(Err(EngineError::AlreadyHere(address))) = &outcome {
+            cx.emit(StateEvent::AlreadyHere(address.clone()));
+        }
         self.activity = match outcome {
             Some(Ok(())) => Activity::Idle,
             Some(Err(error)) => {
@@ -702,6 +862,9 @@ impl AppState {
         } else {
             self.reload(cx);
         }
+        // Whatever the outcome: the inbox comes first, and a later folder may have failed.
+        self.tell_arrivals(cx);
+        self.follow_meeting(cx);
         if self.connected {
             self.drop_old_bodies();
             self.read_settings_once(cx);
@@ -712,7 +875,10 @@ impl AppState {
     pub fn check_mail(&mut self, cx: &mut Context<Self>) {
         if !matches!(
             self.activity,
-            Activity::Syncing | Activity::SigningIn | Activity::SignInRequired
+            Activity::Syncing
+                | Activity::SigningIn
+                | Activity::SignInRequired
+                | Activity::OtherMailbox(_)
         ) {
             self.sync(cx);
         }
@@ -724,7 +890,9 @@ impl AppState {
         let background = Duration::from_secs(self.config.sync.poll_background_seconds);
         self.poll_task = Some(cx.spawn(async move |this, cx| {
             loop {
-                let Ok(in_front) = this.update(cx, |_, cx| cx.active_window().is_some()) else {
+                let Ok(in_front) =
+                    this.update(cx, |state, cx| state.shown && cx.active_window().is_some())
+                else {
                     break;
                 };
                 let wait = if in_front { focused } else { background };
@@ -747,7 +915,7 @@ impl AppState {
         }
         self.activity = Activity::SigningIn;
         cx.notify();
-        let work = self.engine_task(cx, async move { session.sign_in().await });
+        let work = self.connection_task(cx, async move { session.sign_in().await });
         self.sync_task = Some(cx.spawn(async move |this, cx| {
             let outcome = work.await;
             _ = this.update(cx, |state, cx| match outcome {
@@ -777,15 +945,35 @@ impl AppState {
     /// Closes the connection to the mailbox, waiting for it: the engine behind it writes
     /// the session to disk on the way out. For the moment the app quits.
     pub fn disconnect(&mut self) {
+        if let Some(session) = self.release() {
+            runtime().block_on(session.disconnect());
+        }
+    }
+
+    /// Stops the work on this mailbox and hands over its connection, to be closed. `None`
+    /// when there is nothing to close.
+    pub(crate) fn release(&mut self) -> Option<Arc<dyn Session>> {
+        // First, while there is a mailbox to answer them from.
+        self.stop_agents();
         self.sync_task = None;
         self.body_task = None;
         self.poll_task = None;
-        let Some(session) = self.session.take() else {
-            return;
-        };
-        if self.engine_runtime == EngineRuntime::Tokio {
-            runtime().block_on(session.disconnect());
+        self.session
+            .take()
+            .filter(|_| self.engine_runtime == EngineRuntime::Tokio)
+    }
+
+    /// The same for a mailbox the user removes: a sign-in under way ends too, so that it
+    /// does not bring the browser back.
+    pub(crate) fn retire(&mut self) -> Option<Arc<dyn Session>> {
+        if let Some(connecting) = self.connecting.take() {
+            connecting.abort();
         }
+        self.photo_task = None;
+        self.search_task = None;
+        let session = self.session.take();
+        self.release();
+        session
     }
 
     /// Sends the queued actions to the server in the background.
@@ -949,6 +1137,8 @@ impl AppState {
         self.opened = None;
         self.open_generation += 1;
         self.body_task = None;
+        self.meeting_task = None;
+        self.meetings.dealt_with = None;
         self.inline_task = None;
         self.pictures_task = None;
     }
@@ -995,9 +1185,13 @@ impl AppState {
             return;
         };
         self.open_generation += 1;
+        self.meeting_task = None;
+        self.meetings.dealt_with = None;
         let generation = self.open_generation;
+        let meeting = self.meeting_view(&message);
         self.opened = Some(Opened {
             message,
+            meeting,
             body: Body::Loading,
             attachments: Vec::new(),
             inline_images: HashMap::new(),
@@ -1113,6 +1307,7 @@ impl AppState {
             })
             .collect();
         self.redraw_body(cx);
+        self.load_meeting(cx);
         if !inline.is_empty() {
             self.load_inline_images(id, inline, cx);
         }
@@ -1415,22 +1610,27 @@ impl AppState {
         let removed = matches!(outcome, Ok(count) if count > 0);
         self.after_action(outcome, cx);
         if removed && self.position(id).is_none() {
-            let next = {
-                let listed = self.listed();
-                self.place_after_removal(position)
-                    .and_then(|place| listed.get(place).or(listed.last()))
-                    .map(|message| message.id)
-            };
-            match next {
-                Some(next) => {
-                    self.selected = None;
-                    self.select(Some(next), cx);
-                }
-                None => {
-                    self.close_message(cx);
-                    cx.emit(StateEvent::SelectionChanged);
-                    cx.notify();
-                }
+            self.select_place(position, cx);
+        }
+    }
+
+    /// Selects the line that takes the place of the one that was at `position`.
+    fn select_place(&mut self, position: usize, cx: &mut Context<Self>) {
+        let next = {
+            let listed = self.listed();
+            self.place_after_removal(position)
+                .and_then(|place| listed.get(place).or(listed.last()))
+                .map(|message| message.id)
+        };
+        match next {
+            Some(next) => {
+                self.selected = None;
+                self.select(Some(next), cx);
+            }
+            None => {
+                self.close_message(cx);
+                cx.emit(StateEvent::SelectionChanged);
+                cx.notify();
             }
         }
     }
@@ -1462,32 +1662,44 @@ impl AppState {
     /// A reply to the open message, or to everyone on it, with the original quoted. `None`
     /// until the message is open with its body.
     pub fn reply_draft(&self, all: bool, labels: &QuoteLabels, date: &str) -> Option<Draft> {
-        self.with_original(labels, date, |original| {
+        self.reply_to(self.opened.as_ref()?.message.id, all, labels, date)
+    }
+
+    /// The same for any message whose body is in the cache.
+    fn reply_to(
+        &self,
+        message_id: i64,
+        all: bool,
+        labels: &QuoteLabels,
+        date: &str,
+    ) -> Option<Draft> {
+        self.with_original(message_id, labels, date, |original| {
             Draft::reply(original, &self.own_address(), all)
         })
     }
 
     /// A forward of the open message.
     pub fn forward_draft(&self, labels: &QuoteLabels, date: &str) -> Option<Draft> {
-        self.with_original(labels, date, Draft::forward)
+        self.with_original(
+            self.opened.as_ref()?.message.id,
+            labels,
+            date,
+            Draft::forward,
+        )
     }
 
     fn with_original(
         &self,
+        message_id: i64,
         labels: &QuoteLabels,
         date: &str,
         build: impl FnOnce(&Original<'_>) -> Draft,
     ) -> Option<Draft> {
-        let opened = self.opened.as_ref()?;
+        let store = self.engine.store();
         // The cache has the body as it was sanitized, whatever the reading pane shows of it.
-        let body = self.engine.store().body(opened.message.id).ok().flatten()?;
+        let body = store.body(message_id).ok().flatten()?;
         // And the recipients in full, which came with the body.
-        let message = self
-            .engine
-            .store()
-            .message(opened.message.id)
-            .ok()
-            .flatten()?;
+        let message = store.message(message_id).ok().flatten()?;
         Some(build(&Original {
             message: &message,
             html: &body.html,
@@ -1549,6 +1761,9 @@ impl AppState {
 
     /// Opens a message of the Drafts folder for editing.
     pub fn open_draft(&self, message_id: i64, cx: &Context<Self>) -> Task<Result<Draft, String>> {
+        if let Some(agents) = &self.agents {
+            agents.take_over(message_id);
+        }
         self.draft_task(cx, async move |engine, _| {
             engine.open_draft(message_id).await
         })

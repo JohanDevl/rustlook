@@ -12,14 +12,20 @@ use rustlook_bridge::engine::BoxFuture;
 use rustlook_bridge::owa::body::{BodyText, MessageDetails};
 use rustlook_bridge::owa::folders::Folder as OwaFolder;
 use rustlook_bridge::owa::items::{MessageSummary, Person};
+use rustlook_bridge::owa::meetings::{self, ItemKind, MeetingDetails};
 use rustlook_bridge::owa::write::{self, ItemRef, ResponseKind};
 use rustlook_bridge::{Bridge, BridgeError, LiveBridge, Request, SessionState, owa};
-use rustlook_store::{FolderKind, Importance, NewAttachment, NewFolder, NewMessage, Recipient};
+use rustlook_store::{
+    FolderKind, Importance, Meeting, MessageKind, NewAttachment, NewFolder, NewMessage, Recipient,
+    Standing,
+};
 
 use crate::compose::{CarriedFile, ComposeKind, OutgoingMessage};
+use crate::html::Document;
+use crate::meetings::{MeetingAnswer, MeetingReply};
 use crate::source::{
-    Area, BodyContent, FetchedBody, FoundMessage, MailSource, Mailbox, MessagePage, Recipients,
-    SavedDraft, Session, Settings, SourceError, SourceResult, WriteKind,
+    Area, BodyContent, Detail, FetchedBody, FoundMessage, MailSource, Mailbox, MessagePage,
+    Recipients, SavedDraft, Session, Settings, SourceError, SourceResult, WriteKind,
 };
 
 /// How long the user gets to sign in once the browser window is shown.
@@ -101,6 +107,42 @@ fn recipient(person: Person) -> Recipient {
     Recipient::new(person.name, person.address)
 }
 
+fn message_kind(kind: ItemKind) -> MessageKind {
+    match kind {
+        ItemKind::Message => MessageKind::Message,
+        ItemKind::Request => MessageKind::Invitation,
+        ItemKind::Response => MessageKind::Answer,
+        ItemKind::Cancellation => MessageKind::Cancellation,
+    }
+}
+
+/// The meeting as the cache stores it.
+fn meeting(details: MeetingDetails) -> Meeting {
+    Meeting {
+        start: details.start,
+        end: details.end,
+        all_day: details.all_day,
+        recurring: details.recurring,
+        location: details.location,
+        organizer: recipient(details.organizer),
+        standing: match details.standing {
+            meetings::Standing::Unanswered => Standing::Unanswered,
+            meetings::Standing::Organizer => Standing::Organizer,
+            meetings::Standing::Accepted => Standing::Accepted,
+            meetings::Standing::Tentative => Standing::Tentative,
+            meetings::Standing::Declined => Standing::Declined,
+        },
+        out_of_date: details.out_of_date,
+        conflicts: details.conflicts,
+        conflict_count: details.conflict_count,
+        proposed: details.proposed,
+        join_url: details.join_url,
+        can_answer: details.possible.answer,
+        can_propose: details.possible.propose_time,
+        can_remove: details.possible.remove,
+    }
+}
+
 /// A line of the server's list as the cache stores it.
 pub fn new_message(summary: MessageSummary) -> NewMessage {
     // The list only has the display names of the recipients; the addresses come with the body.
@@ -135,6 +177,7 @@ pub fn new_message(summary: MessageSummary) -> NewMessage {
         size: summary.size,
         change_key: summary.change_key,
         sender_internal: summary.from_internal,
+        kind: summary.kind.map(message_kind),
     }
 }
 
@@ -164,6 +207,7 @@ pub fn fetched_body(details: MessageDetails) -> FetchedBody {
             bcc: people(details.bcc),
         }),
         sender_internal: details.from_internal,
+        kind: message_kind(details.kind),
     }
 }
 
@@ -186,7 +230,8 @@ pub use crate::source::Writes;
 /// one setting of each area (messages, display, view, calendar, junk mail) is changed, read
 /// back, and put back, and the others stay as they were.
 ///
-/// The automatic replies have only been read there so far.
+/// The automatic replies have only been read there so far, and no invitation was answered:
+/// `rustlook-dev write-check --meetings` is what tries it.
 pub const PROVEN: Writes = Writes {
     marks: true,
     moves: true,
@@ -195,6 +240,7 @@ pub const PROVEN: Writes = Writes {
     attachments: true,
     settings: true,
     replies: false,
+    meetings: false,
 };
 
 /// Whether replies and forwards made from their original (`ReplyToItem`, `ReplyAllToItem`,
@@ -251,6 +297,26 @@ impl OwaSource {
         self
     }
 
+    /// A message in its current version, with the answer that has the rest of it. Asked now,
+    /// not taken from the cache: reading a message is enough to change its version.
+    async fn current(
+        &self,
+        remote_id: &str,
+    ) -> Result<(Option<ItemRef>, serde_json::Value), BridgeError> {
+        let request = owa::body::get_item_request(remote_id);
+        let answer = self.bridge.send(request).await?.body;
+        Ok((write::parse_written_item(&answer)?, answer))
+    }
+
+    /// The message about a meeting to act on, once that is allowed.
+    async fn meeting_message(&self, remote_id: &str) -> SourceResult<ItemRef> {
+        if !self.writes.meetings {
+            return not_enabled();
+        }
+        let (item, _) = self.current(remote_id).await?;
+        item.ok_or_else(|| SourceError::Refused("the message is gone".into()))
+    }
+
     /// Looks up the message that `message` answers or forwards. `None` when there is none.
     async fn reference(&self, message: &OutgoingMessage) -> Result<Option<Reference>, BridgeError> {
         let kind = match message.kind {
@@ -262,13 +328,7 @@ impl OwaSource {
         let Some(original) = &message.reference else {
             return Ok(None);
         };
-        // Asked now, not taken from the cache: reading the message changed its version.
-        let answer = self
-            .bridge
-            .send(owa::body::get_item_request(original))
-            .await?
-            .body;
-        let Some(item) = write::parse_written_item(&answer)? else {
+        let (Some(item), answer) = self.current(original).await? else {
             return Ok(None);
         };
         let files = match kind {
@@ -602,6 +662,47 @@ impl MailSource for OwaSource {
         })
     }
 
+    fn meeting<'a>(&'a self, remote_id: &'a str) -> BoxFuture<'a, SourceResult<Meeting>> {
+        Box::pin(async move { Ok(meeting(meetings::meeting(&*self.bridge, remote_id).await?)) })
+    }
+
+    fn answer_meeting<'a>(
+        &'a self,
+        remote_id: &'a str,
+        reply: &'a MeetingReply,
+    ) -> BoxFuture<'a, SourceResult<()>> {
+        Box::pin(async move {
+            let invitation = self.meeting_message(remote_id).await?;
+            let comment = reply.comment.trim();
+            // What was typed is text: it is written so, whatever it looks like.
+            let html = (!comment.is_empty()).then(|| Document::from_plain_text(comment).to_html());
+            let request = write::answer_meeting_request(
+                &invitation,
+                match reply.answer {
+                    MeetingAnswer::Accept => write::MeetingAnswer::Accept,
+                    MeetingAnswer::Tentative => write::MeetingAnswer::Tentative,
+                    MeetingAnswer::Decline => write::MeetingAnswer::Decline,
+                },
+                html.as_deref(),
+                reply.proposed,
+                reply.notify,
+            )?;
+            let answer = self.write(self.writes.meetings, request).await?;
+            owa::ews::response_messages(&answer)?;
+            Ok(())
+        })
+    }
+
+    fn remove_meeting<'a>(&'a self, remote_id: &'a str) -> BoxFuture<'a, SourceResult<()>> {
+        Box::pin(async move {
+            let cancellation = self.meeting_message(remote_id).await?;
+            let request = write::remove_meeting_request(&cancellation);
+            let answer = self.write(self.writes.meetings, request).await?;
+            owa::ews::response_messages(&answer)?;
+            Ok(())
+        })
+    }
+
     fn search<'a>(
         &'a self,
         text: &'a str,
@@ -636,6 +737,10 @@ impl MailSource for OwaSource {
         Box::pin(async move { Ok(owa::photos::photo(&*self.bridge, address).await?) })
     }
 
+    fn person_details<'a>(&'a self, address: &'a str) -> BoxFuture<'a, SourceResult<Vec<Detail>>> {
+        Box::pin(async move { Ok(owa::personas::persona(&*self.bridge, address).await?) })
+    }
+
     fn settings(&self, area: Area) -> BoxFuture<'_, SourceResult<Settings>> {
         Box::pin(async move { Ok(owa::settings::settings(&*self.bridge, area).await?) })
     }
@@ -668,6 +773,14 @@ impl Session for LiveBridge {
         Box::pin(async move {
             if let Err(error) = self.shutdown().await {
                 tracing::warn!(%error, "the engine did not stop cleanly");
+            }
+        })
+    }
+
+    fn forget(&self) -> BoxFuture<'_, ()> {
+        Box::pin(async move {
+            if let Err(error) = self.forget_session().await {
+                tracing::warn!(%error, "the session could not be deleted");
             }
         })
     }

@@ -17,9 +17,12 @@
 //!   and to all, and forwards it, always to the owner only; sends the reply, throws the other
 //!   two away.
 //! - `--settings`: changes one harmless setting of Outlook in each area, and puts it back;
-//! - `--automatic-replies`: the same for the automatic replies, which have to be off and stay so.
+//! - `--automatic-replies`: the same for the automatic replies, which have to be off and stay so;
+//! - `--meetings`: answers the invitations another account sent for this, see
+//!   [`crate::meeting_trial`]. The answers go to that account, the only mail of a check that
+//!   leaves for somebody else.
 //!
-//! The last two work without the draft.
+//! The last three work without the draft.
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -33,7 +36,7 @@ use rustlook_core::owa_source::{OwaSource, Writes};
 use rustlook_core::source::{BodyContent, MailSource, Mailbox};
 use rustlook_core::store::{FolderKind, NewFolder, NewMessage, Recipient};
 
-use crate::settings_trial;
+use crate::{meeting_trial, settings_trial};
 
 pub struct Options {
     pub kind: EngineKind,
@@ -415,6 +418,7 @@ pub async fn run(options: Options) -> anyhow::Result<()> {
                 == Writes {
                     settings: writes.settings,
                     replies: writes.replies,
+                    meetings: writes.meetings,
                     ..Writes::NONE
                 }
                 && writes != Writes::NONE,
@@ -454,6 +458,11 @@ pub async fn run(options: Options) -> anyhow::Result<()> {
                 println!("settings: one of each area is changed, then put back.");
                 let source = OwaSource::new(bridge.clone()).allowing(writes);
                 settings_trial::run(&*bridge, &source, &keys).await?;
+            }
+            if writes.meetings {
+                println!("meetings: only invitations made for this check are answered.");
+                let source = OwaSource::new(bridge.clone()).allowing(writes);
+                meeting_trial::run(&*bridge, &source).await?;
             }
             println!("write check passed");
             Ok(())

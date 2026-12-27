@@ -8,6 +8,8 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
+use crate::paths::FIRST_MAILBOX;
+
 #[derive(Debug, thiserror::Error)]
 pub enum ConfigError {
     #[error("cannot read {path}: {source}")]
@@ -123,10 +125,12 @@ pub enum Write {
     Settings,
     /// Changing the automatic replies.
     Replies,
+    /// Answering invitations to meetings, after a confirmation each time.
+    Meetings,
 }
 
 impl Write {
-    pub const ALL: [Write; 7] = [
+    pub const ALL: [Write; 8] = [
         Write::Marks,
         Write::Moves,
         Write::Drafts,
@@ -134,6 +138,7 @@ impl Write {
         Write::Attachments,
         Write::Settings,
         Write::Replies,
+        Write::Meetings,
     ];
 
     /// What the engine calls this kind of change.
@@ -147,6 +152,7 @@ impl Write {
             Write::Attachments => WriteKind::Attachments,
             Write::Settings => WriteKind::Settings,
             Write::Replies => WriteKind::Replies,
+            Write::Meetings => WriteKind::Meetings,
         }
     }
 }
@@ -222,13 +228,26 @@ impl Default for Sync {
     }
 }
 
-/// Read, and without effect until notifications are built (milestone M6).
+/// What tells of new mail outside the window. Only the inbox of each mailbox counts.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Notifications {
-    /// A system notification for each new message of the inbox.
+    /// A system notification for each new message.
     pub enabled: bool,
+    /// Neither notifications nor sound for now. The unread count still shows.
     pub do_not_disturb: bool,
+    /// A sound with the notifications. Off by default: the OS silences the notifications by
+    /// itself when the user asked it for quiet, but it does not silence this sound.
+    pub sound: bool,
+    /// How many messages are unread, on the icon of Rustlook.
+    pub badge: bool,
+}
+
+impl Notifications {
+    /// Whether new mail is announced now.
+    pub fn announces(&self) -> bool {
+        self.enabled && !self.do_not_disturb
+    }
 }
 
 impl Default for Notifications {
@@ -236,6 +255,8 @@ impl Default for Notifications {
         Notifications {
             enabled: true,
             do_not_disturb: false,
+            sound: false,
+            badge: true,
         }
     }
 }
@@ -265,12 +286,81 @@ pub struct Images {
     pub remote: RemotePictures,
 }
 
-/// Read, and without effect until the MCP server is built (milestone M8).
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+/// The local MCP server: what the AI agents of this computer may do with the mailboxes. Each
+/// kind of change has a permission of its own, off unless the user turns it on, and none goes
+/// beyond what `[mailbox]` lets Rustlook itself do.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Mcp {
-    /// Whether the local MCP server for AI agents runs. Off unless the user turns it on.
+    /// Whether the server runs. Off unless the user turns it on.
     pub enabled: bool,
+    /// The port of 127.0.0.1 it listens on.
+    pub port: u16,
+    /// Whether agents may reach every mailbox, those added later included.
+    pub all_mailboxes: bool,
+    /// The mailboxes agents may reach otherwise, by number: 1 is the first one, and the others
+    /// have the name of their folder. Only the first one unless the user adds others.
+    pub mailboxes: Vec<u32>,
+    /// Whether agents may read every folder of those mailboxes, those made later included.
+    pub all_folders: bool,
+    /// The folders agents may read otherwise, by the id the server gives them.
+    pub folders: Vec<String>,
+    /// Whether agents may save drafts in the Drafts folder.
+    pub drafts: bool,
+    /// Whether agents may send the drafts they saved, without the user confirming.
+    pub send: bool,
+    /// Whether agents may move messages between the folders they may read.
+    pub moves: bool,
+    /// Whether agents may move messages to the deleted items.
+    pub deletes: bool,
+}
+
+impl Mcp {
+    pub const DEFAULT_PORT: u16 = 40725;
+
+    /// Whether agents may reach the mailbox with this number.
+    pub fn may_reach(&self, mailbox: u32) -> bool {
+        self.enabled && (self.all_mailboxes || self.mailboxes.contains(&mailbox))
+    }
+
+    /// Lets agents reach a mailbox, or not.
+    pub fn allow_mailbox(&mut self, mailbox: u32, allowed: bool) {
+        self.mailboxes.retain(|number| *number != mailbox);
+        if allowed {
+            self.mailboxes.push(mailbox);
+            self.mailboxes.sort_unstable();
+        }
+    }
+
+    /// Whether agents may read the folder with this server id, in a mailbox they may reach.
+    pub fn may_read(&self, folder: &str) -> bool {
+        self.enabled && (self.all_folders || self.folders.iter().any(|id| id == folder))
+    }
+
+    /// Lets agents read a folder, or not.
+    pub fn allow_folder(&mut self, folder: &str, allowed: bool) {
+        self.folders.retain(|id| id != folder);
+        if allowed {
+            self.folders.push(folder.to_owned());
+        }
+    }
+}
+
+impl Default for Mcp {
+    fn default() -> Self {
+        Mcp {
+            enabled: false,
+            port: Mcp::DEFAULT_PORT,
+            all_mailboxes: false,
+            mailboxes: vec![FIRST_MAILBOX],
+            all_folders: false,
+            folders: Vec::new(),
+            drafts: false,
+            send: false,
+            moves: false,
+            deletes: false,
+        }
+    }
 }
 
 /// Which builds are offered as updates.
@@ -334,6 +424,9 @@ impl Config {
             .sync
             .poll_background_seconds
             .max(self.sync.poll_focused_seconds);
+        if self.mcp.port == 0 {
+            self.mcp.port = Mcp::DEFAULT_PORT;
+        }
         self.sync.initial_inbox_messages = self.sync.initial_inbox_messages.clamp(10, 5000);
         self.sync.initial_folder_messages = self.sync.initial_folder_messages.clamp(0, 5000);
         self
@@ -430,7 +523,7 @@ mod tests {
         assert_eq!(config.general.theme, Theme::System);
         assert_eq!(config.general.language, Language::Auto);
         assert!(config.general.close_to_tray);
-        assert!(config.notifications.enabled);
+        assert!(config.notifications.announces() && !config.notifications.sound);
         assert!(
             !config.mcp.enabled,
             "the MCP server is off unless asked for"
@@ -462,12 +555,17 @@ mod tests {
             [notifications]
             enabled = false
             do_not_disturb = true
+            sound = true
+            badge = false
 
             [images]
             trusted_senders = ["news@example.com", "@example.org"]
 
             [mcp]
             enabled = true
+            port = 0
+            folders = ["inbox-id"]
+            drafts = true
 
             [keys]
             archive = "y"
@@ -490,8 +588,33 @@ mod tests {
             config.sync.initial_folder_messages, 50,
             "an unset key keeps its default"
         );
-        assert!(!config.notifications.enabled && config.notifications.do_not_disturb);
-        assert!(config.mcp.enabled);
+        assert_eq!(
+            config.notifications,
+            Notifications {
+                enabled: false,
+                do_not_disturb: true,
+                sound: true,
+                badge: false,
+            }
+        );
+        assert_eq!(
+            config.mcp,
+            Mcp {
+                enabled: true,
+                port: Mcp::DEFAULT_PORT,
+                all_mailboxes: false,
+                mailboxes: vec![FIRST_MAILBOX],
+                all_folders: false,
+                folders: vec!["inbox-id".into()],
+                drafts: true,
+                send: false,
+                moves: false,
+                deletes: false,
+            },
+            "what is not written is not allowed, and an impossible port is replaced"
+        );
+        assert!(config.mcp.may_read("inbox-id") && !config.mcp.may_read("other-id"));
+        assert!(config.mcp.may_reach(FIRST_MAILBOX) && !config.mcp.may_reach(2));
         assert_eq!(
             config.images.remote,
             RemotePictures::Organization,
@@ -535,7 +658,7 @@ mod tests {
             }
         );
         let all = Config::parse(
-            "[mailbox]\nwrites = [\"marks\", \"moves\", \"drafts\", \"send\", \"attachments\", \"settings\", \"replies\"]",
+            "[mailbox]\nwrites = [\"marks\", \"moves\", \"drafts\", \"send\", \"attachments\", \"settings\", \"replies\", \"meetings\"]",
         );
         assert_eq!(all.unwrap().mailbox.permissions(), Writes::ALL);
         // A word that is not a kind of write is an error, not a silent permission.

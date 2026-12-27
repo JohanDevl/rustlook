@@ -14,9 +14,9 @@ des fonctionnalités, comparé à Outlook, est dans [ROADMAP.md](ROADMAP.md).
 | **M3** | UI de lecture GPUI, au clavier | **Fait** (macOS vérifié ici, Windows et Linux par l'utilisateur) : dossiers, lecture, lu/non lu, suivi, archiver, supprimer, déplacer, au clavier ; chaque requête prouvée sur la vraie boîte. L'affichage du vrai courrier reste à valider par l'utilisateur |
 | **M4** | Recherche locale (FTS5) et serveur | **Fait** (macOS vérifié ici, Windows et Linux par l'utilisateur) : recherche locale avec opérateurs et surlignage, complément serveur fusionné sans doublon, vérifié sur la vraie boîte |
 | **M5** | Rédaction : nouveau message, réponses, transfert, brouillons, pièces jointes | **Fait** (macOS vérifié ici, Windows et Linux par l'utilisateur) : pièces jointes par `CreateAttachment` (une par fichier, à l'envoi, sans doublon après un échec), prouvées sur la vraie boîte le 2026-12-17 (`write-check --drafts --attachments --send-to-self --moves` : ajout, pas de doublon, envoi à soi-même reçu avec son fichier). Réponses et transferts créés à partir de l'original côté serveur (décision 37), prouvés sur la vraie boîte le 2026-12-18. Brouillon et envoi prouvés sur la vraie boîte (envoi à soi-même) |
-| M6 | Temps réel et notifications (bonus) | À faire. Les réglages `[notifications]` sont lus, sans effet |
+| M6 | Temps réel et notifications (bonus) | **En cours** : notifications, son, nombre de non lus et « Ne pas déranger » faits (décision 43), testés dans la fenêtre de test, à essayer à la main sur les trois OS. Reste le temps réel : le courrier est relevé toutes les 30 s ou 5 min |
 | M7 | Calendrier en lecture seule (bonus) | À faire |
-| M8 | Serveur MCP (bonus) | À faire : `rustlook-mcp` ne fait que lister les outils prévus, `[mcp]` est lu sans effet |
+| M8 | Agents IA (bonus) | **Construit, à essayer sur la vraie boîte** : serveur MCP local (lecture par dossier ; brouillons, envoi, déplacement, suppression, chacun avec sa permission, tout désactivé par défaut), configuration en un clic de cinq clients, réponse rédigée par Claude Code ou Codex (`w`). Testé sur la boîte de démo en HTTP réel, et avec de faux agents (décision 39) |
 | M9 | Packaging et finitions (bonus) | **En cours** : releases automatiques à chaque push sur `main` qui porte une nouvelle version de `Cargo.toml` : tag `v<version>` créé puis release publiée (`.github/workflows/release.yml`) : `.dmg`/`.zip` de `Rustlook.app` (macOS arm64), `.exe` (Windows x64), AppImage, `.deb`, `.tar.gz` (Linux x64, Ubuntu 22.04), `rustlook-dev` pour chaque OS, sommes SHA-256, notes générées. Chaque push sur `develop` publie les mêmes fichiers en pré-release `nightly-<date>-<heure>` (UTC). **v0.1.0 et v0.2.0 publiées le 2026-12-17** (9 fichiers chacune). Paquet macOS lancé en local (signature ad hoc, icône, bundle) ; fichiers Windows et Linux contrôlés dans leur forme et leur contenu, pas encore lancés sur ces OS. Mises à jour depuis l'application, canaux stable et nightly. Reste : signature Apple et Microsoft, `.msi`, captures d'écran |
 
 **Essais sur la vraie boîte (macOS, 2026-12-16).** Lecture : `read-check` passe (propriétaire,
@@ -46,7 +46,7 @@ teste et vérifie les moteurs sur les trois OS à chaque commit.
 
 - Workspace Cargo de six crates : `rustlook-bridge`, `rustlook-store`, `rustlook-core`,
   `rustlook-ui` (binaire `rustlook`), `rustlook-mcp`, `rustlook-dev`.
-  Sens des dépendances : `ui -> core -> (bridge, store)` et `mcp -> core`.
+  Sens des dépendances : `ui -> mcp -> core -> (bridge, store)`.
 - `rustlook-bridge` :
   - client CDP minimal (`cdp`) sur WebSocket local, ou servi par le moteur lui-même ;
   - moteur Chromium (`engine::chromium`) : détection Chrome, Edge, Chromium, Brave, profil
@@ -110,6 +110,7 @@ teste et vérifie les moteurs sur les trois OS à chaque commit.
     de confiance, MCP, raccourcis) ;
   - dossiers de l'application par OS, journalisation avec redaction.
 - `rustlook-ui` (binaire `rustlook`) :
+  - `mailboxes` : les boîtes de la fenêtre, celle qui est affichée, ajout et retrait (décision 40) ;
   - trois panneaux redimensionnables (dossiers, liste virtualisée groupée par date,
     lecture), barre d'état, thème clair ou sombre, anglais et français ;
   - tout au clavier : `j`/`k`, `Entrée`, `g i`, `/`, palette `Ctrl+K`, raccourcis
@@ -144,7 +145,7 @@ teste et vérifie les moteurs sur les trois OS à chaque commit.
   - `write-check` : essaie les écritures sur un brouillon que l'outil crée lui-même,
     adressé au propriétaire de la boîte, et relit la boîte après chaque étape ; chaque
     famille demande son option (`--drafts`, `--marks`, `--moves`, `--send-to-self`,
-    `--attachments`, `--replies`, `--settings`, `--automatic-replies`), qui vaut accord de l'utilisateur. Lancé les 2026-12-16,
+    `--attachments`, `--replies`, `--settings`, `--automatic-replies`, `--meetings`), qui vaut accord de l'utilisateur. Lancé les 2026-12-16,
     2026-12-17 et 2026-12-18 (`--replies`) ;
   - `read-check` : lit la vraie boîte comme le fait l'application (propriétaire, dossiers,
     liste de la boîte de réception, corps, sync dans un cache jetable) et dit ce qui a
@@ -243,8 +244,10 @@ travail locales, non versionnées.
     comme du texte. Le Markdown d'un brouillon est gardé dans le cache à côté du brouillon,
     pour le rouvrir tel qu'il a été tapé.
 20. **Rien ne part sans confirmation.** L'envoi passe par un seul appel du moteur
-    (`send_draft`), que seule la boîte de dialogue de confirmation déclenche. Un envoi
-    échoué laisse le brouillon et n'est jamais rejoué tout seul.
+    (`send_draft`), que seule la boîte de dialogue de confirmation déclenche, sauf si
+    l'utilisateur a donné aux agents le droit d'envoyer (décision 39). Un envoi
+    échoué laisse le brouillon et n'est jamais rejoué tout seul. Une réponse à une invitation
+    se confirme dans sa carte (décision 42).
 21. **Le brouillon vit sur le serveur**, dans le dossier Brouillons, comme dans Outlook :
     enregistré 1,5 s après la dernière frappe, les appels en file pour ne jamais créer
     deux brouillons. `Échap` ferme et garde, l'abandon supprime aussi côté serveur.
@@ -353,6 +356,78 @@ travail locales, non versionnées.
     demande la fenêtre par une socket Unix ou un tube nommé, puis s'arrête. Pendant la
     fermeture du premier, il attend puis prend la suite. Un échec ici n'empêche jamais
     l'application de démarrer. La démo n'est pas concernée.
+39. **Agents IA : chaque droit est séparé et désactivé par défaut.** Le serveur MCP vit dans
+    l'application (un seul processus par profil de navigateur, décision 15), sur 127.0.0.1,
+    avec un jeton gardé dans son propre fichier et une vérification de `Host` et `Origin`.
+    Lire se règle dossier par dossier ; enregistrer des brouillons, envoyer, déplacer et
+    supprimer ont chacun leur permission, relue à chaque appel et bornée par `[mailbox]`.
+    L'envoi ne demande alors plus de confirmation, à la demande de l'utilisateur ; en échange,
+    un agent n'envoie que les brouillons qu'il a créés depuis le démarrage et que personne n'a
+    ouverts, un par un, sans nouvel essai après un échec. Supprimer s'arrête aux éléments
+    supprimés. La fenêtre annonce chaque changement. **Réponse rédigée (`w`)** : l'agent reçoit
+    le texte et rend du texte. Vérifié contre une fausse API locale : Claude Code n'a aucun
+    outil ; Codex n'a ni shell, ni web, ni serveur MCP, mais garde un outil d'édition de fichiers
+    (retenu par son bac à sable en lecture seule) et des sous-agents. Les autres agents ne
+    sont pas proposés, faute d'avoir pu vérifier la même chose. Une partie du code vient de
+    rusty-teams (MIT, `crates/rustlook-mcp/LICENSE-rusty-teams`).
+40. **Plusieurs boîtes dans une fenêtre, une seule affichée à la fois** (choix de
+    l'utilisateur, plutôt qu'une boîte commune ou une instance par compte ; comptes
+    Microsoft 365 professionnels seulement). Un `AppState` reste une boîte ; `Mailboxes` en
+    tient plusieurs, et la fenêtre suit celle qui est affichée. La première boîte garde ses
+    fichiers dans le dossier de données : ni migration, ni nouvelle connexion. Les autres sont
+    dans `<données>/mailboxes/<n>/` (cache, profil de navigateur, pièces jointes) et ces
+    dossiers sont la liste, sans copie dans `config.toml`. Retirer une boîte pose d'abord une
+    marque `removed`, puis efface ; ce qui reste part au démarrage suivant. La première ne se
+    retire pas : c'est elle qui fait tourner le serveur MCP. **Ne jamais mélanger deux boîtes** : après chaque
+    connexion, le propriétaire est comparé à celui du cache. Si c'est quelqu'un d'autre, la
+    session est effacée avant toute synchronisation ; une boîte déjà présente n'est pas ajoutée
+    deux fois. Sous Windows, la connexion silencieuse par le compte du système ne sert qu'à la
+    première. Les réglages sont communs. Les boîtes non affichées sont relevées au rythme de
+    l'arrière-plan. Un message en cours est enregistré dans sa boîte avant d'en changer.
+41. **Les agents atteignent toutes les boîtes, ou celles que l'utilisateur choisit** (à sa
+    demande ; complète la décision 39). Un seul serveur, un seul jeton ; `[mcp] mailboxes` ou
+    `all_mailboxes` dit quelles boîtes existent pour les agents. Au départ, la première seule :
+    une boîte ajoutée ne s'ouvre pas d'elle-même. Les droits sont communs aux boîtes ouvertes,
+    les dossiers se choisissent dans chacune. Chaque cache numérote ses messages à partir de 1 :
+    les identifiants donnés aux agents contiennent donc le numéro de la boîte, pour qu'une
+    suppression ne touche jamais le message de même numéro d'une autre. Un nouveau message doit
+    nommer sa boîte dès qu'il y en a plusieurs ; une réponse part de celle du message. Retirer
+    une boîte retire aussi son accès, car son numéro peut resservir.
+42. **Invitations : une carte au-dessus du message, et une réponse en deux temps** (à la demande
+    de l'utilisateur, d'après Outlook sur le web). La carte dit quand, où, qui organise, ce qui
+    est en conflit, et la réponse déjà donnée ; elle montre aussi les réponses reçues, avec
+    l'heure proposée, et les annulations.
+    - Un bouton (ou `y`, `t`, `n`) prépare la réponse dans la carte : message, e-mail ou non à
+      l'organisateur, autre heure. Rien ne part avant « Envoyer la réponse » : c'est la
+      confirmation de la décision 20, sans boîte de dialogue de plus. Le formulaire est dans la
+      carte parce que la web view recouvre tout ce qui flotterait sur le message.
+    - La réponse part tout de suite et ne passe pas par l'outbox, comme un envoi : elle n'est
+      jamais rejouée. Après un échec, Rustlook demande de regarder le calendrier.
+    - Les détails sont lus à part du corps (`GetItem` avec toutes les propriétés, puis l'élément
+      du calendrier) : s'ils échouent, le message s'ouvre quand même. Le cache les garde.
+    - Écritures : `CreateItem` avec `AcceptItem`, `TentativelyAcceptItem`, `DeclineItem` ou
+      `RemoveItem`. Formes EWS standard, **non capturées**. Famille `meetings`, **pas encore**
+      dans `PROVEN` : sur une vraie boîte la carte s'affiche, sans ses boutons de réponse.
+    - Le lien pour rejoindre vient de l'expéditeur : seules les pages `https` de Teams, Zoom,
+      Google Meet et Webex ont un bouton.
+    - Les agents ne peuvent pas répondre aux invitations.
+43. **Notifications par GPUI, décidées par le moteur.** GPUI sait déjà afficher une notification
+    du système sur les trois OS : aucune dépendance de plus.
+    - Le moteur dit ce qui est nouveau (`take_arrivals`) : non lu, dans la boîte de réception,
+      reçu après le plus récent message connu (à dix minutes près), et inconnu des autres
+      dossiers. Jamais à la première sync. Gardé à part du rapport de sync : une sync qui échoue
+      après la boîte de réception ne perd rien.
+    - `notifications` vit sans fenêtre et suit toutes les boîtes. Rien quand la boîte de réception
+      concernée est affichée au premier plan ; une seule notification au-delà de trois messages ;
+      retirée une fois le message lu, sauf sous Linux où le protocole ne le permet pas.
+    - Le clic retrouve le message par son identifiant du serveur, car macOS garde les
+      notifications d'une exécution à l'autre et le cache peut redonner ses propres numéros. Un
+      message en cours d'écriture est d'abord enregistré.
+    - Les notifications de GPUI sont muettes : le son est joué par Rustlook (`chime`), et
+      désactivé par défaut parce qu'il ne suit pas le mode Ne pas déranger du système.
+    - macOS n'affiche de notification que pour l'application lancée depuis son paquet, pas par
+      `cargo run`. L'autorisation est demandée au démarrage, sinon la première serait perdue.
+    - Une session expirée est signalée une fois : sans elle, plus aucun message n'arriverait.
 
 ## Problèmes ouverts
 
@@ -365,6 +440,13 @@ travail locales, non versionnées.
   --automatic-replies` et l'accord du propriétaire de la boîte. L'essai refuse de démarrer tant
   qu'elles sont activées.
   Ensuite seulement, `replies` passe à `true` dans `PROVEN`.
+- **Réponses aux invitations à essayer** avec `rustlook-dev write-check --meetings` et l'accord
+  du propriétaire de la boîte. On ne peut pas répondre à sa propre invitation : un autre compte
+  doit d'abord en envoyer, avec pour objet « Rustlook write check » suivi de `accept`,
+  `tentative`, `decline`, `propose`, `silent` ou `remove` (cette dernière ensuite annulée).
+  L'essai dit ce qui n'a pas été essayé. `write-check --clean --moves` supprime aussi ces
+  invitations : ne pas le lancer avant l'essai. Quand tout a passé, `meetings` passe à `true` dans
+  `PROVEN`. La lecture des détails n'a pas non plus été vue sur une vraie invitation.
 - **Marques et déplacements prouvés sur un brouillon de l'outil**, et la suppression sur
   des messages reçus et envoyés : les mêmes requêtes servent aux autres messages, mais
   l'usage réel dans l'application reste à observer.
@@ -385,6 +467,10 @@ travail locales, non versionnées.
   contiennent. Le remplacement est testé sur des fichiers temporaires (avec `ditto` et
   `codesign` sur macOS). Restent à essayer à la main sur chaque OS : une vraie mise à jour, le
   redémarrage, et le `.deb` par `pkexec`, qui n'a été lancé nulle part.
+- **Plusieurs boîtes à essayer avec deux vrais comptes** : ajout, passage de l'une à l'autre,
+  redémarrage, retrait, et sous Windows la connexion du second compte. Les tests n'utilisent que
+  des boîtes inventées. Chaque boîte a son navigateur (environ 230 Mo mesurés pour une sur macOS).
+  `o` ouvre Outlook dans le navigateur de l'utilisateur, sans choisir le compte.
 - **Toolchains anciennes sur macOS récent.** Sur la machine de développement, Rust 1.96 et
   antérieur ne chargent plus les proc-macros (éditeur de liens du système trop récent).
   D'où la toolchain épinglée.
@@ -399,12 +485,11 @@ Ce qui dépend de l'utilisateur :
 
 1. Transmettre le détail des essais Windows et Linux, pour le noter ici.
 2. Utiliser l'application sur sa boîte (macOS) et signaler ce qui ne va pas : affichage
-   des mails, actions, rédaction.
+   des mails, actions, rédaction, agents IA (serveur, configuration des clients, `w`).
 
 Sans attendre :
 
-3. La suite est dans [ROADMAP.md](ROADMAP.md), section « Next » : notifications,
-   démarrage avec la session, puis temps réel (M6), serveur MCP (M8), calendrier (M7). M8 passe
-   avant M7 : il s'appuie sur le cache et les brouillons, alors que les appels du calendrier
-   restent à découvrir. Une release se publie en montant la version de `Cargo.toml`, puis en
-   fusionnant `develop` dans `main`.
+3. La suite est dans [ROADMAP.md](ROADMAP.md), section « Next » : démarrage avec la
+   session, puis temps réel (M6), calendrier (M7), dont les appels restent à découvrir. Une
+   release se publie en montant la version de `Cargo.toml`, puis en fusionnant `develop` dans
+   `main`.

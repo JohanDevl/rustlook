@@ -3,21 +3,22 @@ use rusqlite::{Connection, OptionalExtension, Row, params, params_from_iter};
 use crate::error::{Result, StoreError};
 use crate::folders::adjust_counts;
 use crate::models::{
-    Attachment, Importance, Message, MessageBody, NewAttachment, NewMessage, Recipient, UpsertStats,
+    Attachment, Importance, Meeting, Message, MessageBody, MessageKind, NewAttachment, NewMessage,
+    Recipient, UpsertStats,
 };
 use crate::store::{Store, now_millis};
 
 const COLUMNS: &str = "id, account_id, folder_id, remote_id, conversation_id, sender_name, \
      sender_address, to_json, cc_json, bcc_json, subject, preview, received_at, sent_at, is_read, \
      is_flagged, is_draft, importance, categories_json, has_attachments, size, change_key, \
-     body_html IS NOT NULL, sender_internal";
+     body_html IS NOT NULL, sender_internal, kind";
 
 /// The same columns for a query that names the table `m`.
-pub(crate) const COLUMNS_QUALIFIED: &str = "m.id, m.account_id, m.folder_id, m.remote_id,      m.conversation_id, m.sender_name, m.sender_address, m.to_json, m.cc_json, m.bcc_json,      m.subject, m.preview, m.received_at, m.sent_at, m.is_read, m.is_flagged, m.is_draft,      m.importance, m.categories_json, m.has_attachments, m.size, m.change_key,      m.body_html IS NOT NULL, m.sender_internal";
+pub(crate) const COLUMNS_QUALIFIED: &str = "m.id, m.account_id, m.folder_id, m.remote_id,      m.conversation_id, m.sender_name, m.sender_address, m.to_json, m.cc_json, m.bcc_json,      m.subject, m.preview, m.received_at, m.sent_at, m.is_read, m.is_flagged, m.is_draft,      m.importance, m.categories_json, m.has_attachments, m.size, m.change_key,      m.body_html IS NOT NULL, m.sender_internal, m.kind";
 
 /// How many columns [`COLUMNS`] and [`COLUMNS_QUALIFIED`] select: what a query adds after
 /// them starts at this index.
-pub(crate) const MESSAGE_COLUMN_COUNT: usize = 24;
+pub(crate) const MESSAGE_COLUMN_COUNT: usize = 25;
 
 /// Newest first; messages without a date last.
 const NEWEST_FIRST: &str = "ORDER BY received_at IS NULL, received_at DESC, id DESC";
@@ -57,7 +58,10 @@ pub(crate) fn message_from(row: &Row<'_>) -> rusqlite::Result<Message> {
         size: row.get(20)?,
         change_key: row.get(21)?,
         has_body: row.get(22)?,
-        sender_internal: row.get(MESSAGE_COLUMN_COUNT - 1)?,
+        sender_internal: row.get(23)?,
+        kind: row
+            .get::<_, Option<String>>(MESSAGE_COLUMN_COUNT - 1)?
+            .map(|kind| MessageKind::parse(&kind)),
     })
 }
 
@@ -159,9 +163,9 @@ impl Store {
                 "INSERT INTO messages (account_id, folder_id, remote_id, conversation_id,
                      sender_name, sender_address, to_json, cc_json, bcc_json, subject, preview,
                      received_at, sent_at, is_read, is_flagged, is_draft, importance,
-                     categories_json, has_attachments, size, change_key, sender_internal)
+                     categories_json, has_attachments, size, change_key, sender_internal, kind)
                  VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16,
-                         ?17, ?18, ?19, ?20, ?21, ?22)",
+                         ?17, ?18, ?19, ?20, ?21, ?22, ?23)",
             )?;
             let mut update = transaction.prepare(
                 // The list only knows display names; once a message was opened, its full
@@ -175,7 +179,8 @@ impl Store {
                      is_read = ?14, is_flagged = ?15, is_draft = ?16, importance = ?17,
                      categories_json = ?18, has_attachments = ?19, size = ?20, change_key = ?21,
                      sender_internal = CASE WHEN sender_checked_at IS NULL THEN ?22
-                                            ELSE sender_internal END
+                                            ELSE sender_internal END,
+                     kind = coalesce(?23, kind)
                  WHERE account_id = ?1 AND remote_id = ?3",
             )?;
             for message in messages {
@@ -207,6 +212,7 @@ impl Store {
                     message.size,
                     message.change_key,
                     message.sender_internal,
+                    message.kind.map(MessageKind::as_str),
                 ];
                 let id = match existing {
                     Some((id, old_key, was_draft)) => {
@@ -252,6 +258,15 @@ impl Store {
             )?
             .collect::<rusqlite::Result<_>>()?;
         Ok(messages)
+    }
+
+    /// When the newest cached message of the folder was received.
+    pub fn newest_received(&self, folder_id: i64) -> Result<Option<i64>> {
+        Ok(self.lock()?.query_row(
+            "SELECT max(received_at) FROM messages WHERE folder_id = ?1",
+            [folder_id],
+            |row| row.get(0),
+        )?)
     }
 
     pub fn count_messages(&self, folder_id: i64) -> Result<i64> {
@@ -321,6 +336,40 @@ impl Store {
             params![id, internal, now_millis()],
         )?;
         Ok(())
+    }
+
+    /// Records what a message is to a calendar, as the message itself says.
+    pub fn set_kind(&self, id: i64, kind: MessageKind) -> Result<()> {
+        self.lock()?.execute(
+            "UPDATE messages SET kind = ?2 WHERE id = ?1",
+            params![id, kind.as_str()],
+        )?;
+        Ok(())
+    }
+
+    /// Keeps the meeting a message is about.
+    pub fn set_meeting(&self, id: i64, meeting: &Meeting) -> Result<()> {
+        let json = serde_json::to_string(meeting).unwrap_or_default();
+        self.lock()?.execute(
+            "UPDATE messages SET meeting_json = ?2 WHERE id = ?1",
+            params![id, json],
+        )?;
+        Ok(())
+    }
+
+    /// The meeting a message is about, as it was the last time it was asked for.
+    pub fn meeting(&self, id: i64) -> Result<Option<Meeting>> {
+        let json: Option<String> = self
+            .lock()?
+            .query_row(
+                "SELECT meeting_json FROM messages WHERE id = ?1",
+                [id],
+                |row| row.get(0),
+            )
+            .optional()?
+            .flatten();
+        // One an older or newer build wrote otherwise is asked for again.
+        Ok(json.and_then(|json| serde_json::from_str(&json).ok()))
     }
 
     /// The server ids of the cached messages of the folder received at or after `since`.
@@ -396,7 +445,7 @@ impl Store {
             .lock()?
             .query_row(
                 "SELECT body_html, coalesce(body_text, ''), coalesce(body_fetched_at, 0),
-                        body_rich, sender_checked_at IS NOT NULL
+                        body_rich, sender_checked_at IS NOT NULL, kind IS NOT NULL
                  FROM messages WHERE id = ?1 AND body_html IS NOT NULL",
                 [id],
                 |row| {
@@ -406,6 +455,7 @@ impl Store {
                         fetched_at: row.get(2)?,
                         rich: row.get(3)?,
                         sender_checked: row.get(4)?,
+                        kind_known: row.get(5)?,
                     })
                 },
             )

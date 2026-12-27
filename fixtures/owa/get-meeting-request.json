@@ -1,0 +1,77 @@
+{
+  "Header": {
+    "ServerVersionInfo": {
+      "MajorBuildNumber": 9500,
+      "MajorVersion": 15,
+      "MinorBuildNumber": 10,
+      "MinorVersion": 20,
+      "Version": "V2018_01_08"
+    }
+  },
+  "Body": {
+    "__type": "GetItemResponse:#Exchange",
+    "ResponseMessages": {
+      "Items": [
+        {
+          "__type": "ItemInfoResponseMessage:#Exchange",
+          "ResponseClass": "Success",
+          "ResponseCode": "NoError",
+          "Items": [
+            {
+              "__type": "MeetingRequest:#Exchange",
+              "ItemId": {
+                "__type": "ItemId:#Exchange",
+                "Id": "AAkALgAAAAAAHYQDEapmEc2byACqAC-EWg0AinvitationEXAMPLE0001xxxxxxxxA=",
+                "ChangeKey": "CwAAABYAAADkkkkkkkkkkkkkkkkkkkkkkkkkkkkk"
+              },
+              "ItemClass": "IPM.Schedule.Meeting.Request",
+              "Subject": "Revue du plan de livraison",
+              "ResponseObjects": [
+                { "__type": "AcceptItem:#Exchange" },
+                { "__type": "TentativelyAcceptItem:#Exchange" },
+                { "__type": "DeclineItem:#Exchange" },
+                { "__type": "ReplyToItem:#Exchange" },
+                { "__type": "ForwardItem:#Exchange" }
+              ],
+              "AssociatedCalendarItemId": {
+                "__type": "ItemId:#Exchange",
+                "Id": "AAkALgAAAAAAHYQDEapmEc2byACqAC-EWg0AcalendarEXAMPLE0001xxxxxxxxxxA=",
+                "ChangeKey": "DwAAABYAAADkkkkkkkkkkkkkkkkkkkkkkkkkkkkk"
+              },
+              "IsOutOfDate": false,
+              "ResponseType": "NoResponseReceived",
+              "MeetingRequestType": "NewMeetingRequest",
+              "IntendedFreeBusyStatus": "Busy",
+              "Start": "2026-12-17T13:00:00Z",
+              "End": "2026-12-17T14:00:00Z",
+              "IsAllDayEvent": false,
+              "Location": "Salle Turing",
+              "IsRecurring": false,
+              "CalendarItemType": "Single",
+              "MyResponseType": "NoResponseReceived",
+              "AllowNewTimeProposal": true,
+              "Organizer": {
+                "Mailbox": {
+                  "Name": "Grace Hopper",
+                  "EmailAddress": "grace.hopper@example.com",
+                  "RoutingType": "SMTP",
+                  "MailboxType": "Mailbox"
+                }
+              },
+              "ConflictingMeetingCount": 1,
+              "AdjacentMeetingCount": 0,
+              "ConflictingMeetings": [
+                {
+                  "__type": "CalendarItem:#Exchange",
+                  "Subject": "Point hebdomadaire",
+                  "Start": "2026-12-17T13:30:00Z",
+                  "End": "2026-12-17T14:30:00Z"
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  }
+}

@@ -12,6 +12,7 @@ use rustlook_core::engine::{MailEngine, SyncOptions};
 use rustlook_core::store::Store;
 use rustlook_ui::i18n::{self, Lang};
 use rustlook_ui::keymap;
+use rustlook_ui::mailboxes::Mailboxes;
 use rustlook_ui::shell::{self, Request};
 use rustlook_ui::state::AppState;
 
@@ -39,7 +40,7 @@ impl App {
                 state.sync(cx);
                 state
             });
-            shell::init(state.clone(), None, None, cx);
+            shell::init(Mailboxes::only(state.clone(), cx), None, None, cx);
             shell::handle(Request::Show, cx);
             state
         });

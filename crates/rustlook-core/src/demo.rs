@@ -8,12 +8,16 @@ use std::collections::HashMap;
 use std::sync::Mutex;
 
 use rustlook_bridge::engine::BoxFuture;
-use rustlook_store::{FolderKind, Importance, NewAttachment, NewFolder, NewMessage, Recipient};
+use rustlook_store::{
+    FolderKind, Importance, Meeting, MessageKind, NewAttachment, NewFolder, NewMessage, Recipient,
+    Standing,
+};
 
 use crate::compose::{CarriedFile, ComposeKind, OutgoingMessage};
+use crate::meetings::{MeetingAnswer, MeetingReply};
 use crate::source::{
-    Area, BodyContent, FetchedBody, FoundMessage, Key, Kind, MailSource, Mailbox, MessagePage,
-    SavedDraft, Session, Settings, SourceError, SourceResult, Value,
+    Area, BodyContent, Detail, DetailKind, FetchedBody, FoundMessage, Key, Kind, MailSource,
+    Mailbox, MessagePage, SavedDraft, Session, Settings, SourceError, SourceResult, Value,
 };
 
 /// What the ids of the files added to a draft start with, unlike those of a forwarded message.
@@ -42,6 +46,8 @@ struct State {
     offline: bool,
     signed_out: bool,
     refusal: Option<String>,
+    /// The folder whose messages cannot be listed.
+    broken_folder: Option<String>,
     /// Whether replies and forwards are saved as new messages, as when Outlook Web refuses to
     /// make them from their original.
     plain_replies: bool,
@@ -55,6 +61,10 @@ struct State {
     files: HashMap<String, Vec<u8>>,
     /// The settings of the mailbox, all areas together.
     settings: Settings,
+    /// The meetings the messages are about, by message id.
+    meetings: HashMap<String, Meeting>,
+    /// The answers given to invitations, by message id.
+    answers: Vec<(String, MeetingReply)>,
 }
 
 impl State {
@@ -95,6 +105,15 @@ impl State {
             .ok_or_else(|| {
                 SourceError::Refused(format!("the mailbox has no {} folder", kind.as_str()))
             })
+    }
+
+    /// Deletes an invitation that was answered, when the settings say so, as Outlook does.
+    fn file_answered(&mut self, index: usize) -> SourceResult<()> {
+        if self.settings.get(&Key::DeleteAnsweredInvitations) == Some(&Value::Toggle(true)) {
+            self.messages[index].folder = self.folder_of(FolderKind::Deleted)?;
+        }
+        self.touch(index);
+        Ok(())
     }
 
     fn position(&self, remote_id: &str) -> Option<usize> {
@@ -205,6 +224,7 @@ impl DemoSource {
         let mut state = self.lock();
         state.revision += 1;
         header.change_key = Some(format!("ck{}", state.revision));
+        header.kind.get_or_insert_default();
         state.messages.push(DemoMessage {
             folder: folder_remote_id.to_owned(),
             header,
@@ -220,6 +240,113 @@ impl DemoSource {
                 attachments.iter().any(|attachment| !attachment.is_inline);
             state.messages[index].attachments = attachments;
         }
+    }
+
+    /// Puts a message about a meeting on the "server".
+    pub fn add_meeting(
+        &self,
+        folder_remote_id: &str,
+        header: NewMessage,
+        body: BodyContent,
+        meeting: Meeting,
+    ) {
+        self.lock()
+            .meetings
+            .insert(header.remote_id.clone(), meeting);
+        self.add_message(folder_remote_id, header, body);
+    }
+
+    /// The answers given to invitations, oldest first, each with the id of its invitation.
+    pub fn answers(&self) -> Vec<(String, MeetingReply)> {
+        self.lock().answers.clone()
+    }
+
+    /// Adds messages about meetings to the inbox of [`DemoSource::sample`]: an invitation
+    /// that clashes with another meeting, a series, an answer and a cancellation.
+    pub fn add_sample_meetings(&self, now: i64) {
+        let me = Recipient::new("Demo User", "demo.user@example.com");
+        // On the hour, tomorrow.
+        let soon = now / HOUR * HOUR + DAY;
+        let organized = |name: &str, start: i64, length: i64| Meeting {
+            start: Some(start),
+            end: Some(start + length),
+            organizer: person(name),
+            ..Meeting::default()
+        };
+        let add = |id: &str, from: &str, subject: &str, minutes: i64, kind, text: &str, meeting| {
+            let html = format!("<p>{text}</p>");
+            let received = now - minutes * MINUTE;
+            let header = NewMessage {
+                remote_id: id.to_owned(),
+                conversation_id: Some(format!("conversation-{id}")),
+                sender: person(from),
+                to: vec![me.clone()],
+                subject: subject.to_owned(),
+                preview: crate::html::Document::from_html(&html).to_text(),
+                received_at: Some(received),
+                sent_at: Some(received),
+                size: 4096,
+                kind: Some(kind),
+                ..NewMessage::default()
+            };
+            self.add_meeting("inbox", header, BodyContent::Html(html), meeting);
+        };
+        add(
+            "demo-invitation",
+            "Grace Hopper",
+            "Release plan review",
+            5,
+            MessageKind::Invitation,
+            "Hi, let us go through the release plan together. <a href=\"https://teams.microsoft.com/l/meetup-join/demo\">Join the meeting</a>",
+            Meeting {
+                location: "Room Turing".into(),
+                conflicts: vec!["Weekly sync".into()],
+                conflict_count: 1,
+                can_answer: true,
+                can_propose: true,
+                ..organized("Grace Hopper", soon, HOUR)
+            },
+        );
+        add(
+            "demo-series",
+            "Alan Turing",
+            "Reading group",
+            26 * 60,
+            MessageKind::Invitation,
+            "One paper every week. Bring yours.",
+            Meeting {
+                recurring: true,
+                location: "Library".into(),
+                standing: Standing::Tentative,
+                can_answer: true,
+                ..organized("Alan Turing", soon + 3 * DAY, HOUR / 2)
+            },
+        );
+        add(
+            "demo-answer",
+            "Ada Lovelace",
+            "Declined: Architecture workshop",
+            27 * 60,
+            MessageKind::Answer,
+            "I am away that day. Would the day after work?",
+            Meeting {
+                standing: Standing::Declined,
+                proposed: Some((soon + 2 * DAY, soon + 2 * DAY + 2 * HOUR)),
+                ..organized("Demo User", soon + DAY, 2 * HOUR)
+            },
+        );
+        add(
+            "demo-cancelled",
+            "Katherine Johnson",
+            "Canceled: Budget review",
+            28 * 60,
+            MessageKind::Cancellation,
+            "The budget is approved: no need to meet.",
+            Meeting {
+                can_remove: true,
+                ..organized("Katherine Johnson", soon + 2 * DAY, HOUR)
+            },
+        );
     }
 
     /// Gives an attachment its content.
@@ -303,6 +430,11 @@ impl DemoSource {
         self.lock().refusal = Some(reason.to_owned());
     }
 
+    /// The messages of this folder cannot be listed, while everything else answers.
+    pub fn fail_messages_of(&self, folder_remote_id: Option<&str>) {
+        self.lock().broken_folder = folder_remote_id.map(str::to_owned);
+    }
+
     /// Whether a move gives the message a new id, as some servers do.
     pub fn set_new_ids_on_move(&self, enabled: bool) {
         self.lock().new_ids_on_move = enabled;
@@ -369,6 +501,14 @@ impl Session for DemoSource {
             self.lock().calls.push("disconnect".into());
         })
     }
+
+    fn forget(&self) -> BoxFuture<'_, ()> {
+        Box::pin(async move {
+            let mut state = self.lock();
+            state.calls.push("forget".into());
+            state.signed_out = true;
+        })
+    }
 }
 
 impl MailSource for DemoSource {
@@ -415,6 +555,11 @@ impl MailSource for DemoSource {
         Box::pin(async move {
             let mut state = self.lock();
             state.enter(format!("messages {folder_remote_id} {offset} {limit}"))?;
+            if state.broken_folder.as_deref() == Some(folder_remote_id) {
+                return Err(SourceError::Unavailable(
+                    "the folder does not answer".into(),
+                ));
+            }
             let mut headers: Vec<&NewMessage> = state
                 .messages
                 .iter()
@@ -455,6 +600,7 @@ impl MailSource for DemoSource {
                 attachments: state.messages[index].attachments.clone(),
                 recipients: None,
                 sender_internal: Some(state.messages[index].header.sender_internal),
+                kind: state.messages[index].header.kind.unwrap_or_default(),
             })
         })
     }
@@ -729,6 +875,86 @@ impl MailSource for DemoSource {
         })
     }
 
+    fn meeting<'a>(&'a self, remote_id: &'a str) -> BoxFuture<'a, SourceResult<Meeting>> {
+        Box::pin(async move {
+            let mut state = self.lock();
+            state.enter(format!("meeting {remote_id}"))?;
+            state
+                .meetings
+                .get(remote_id)
+                .cloned()
+                .ok_or_else(|| SourceError::Refused(format!("{remote_id} is not about a meeting")))
+        })
+    }
+
+    fn answer_meeting<'a>(
+        &'a self,
+        remote_id: &'a str,
+        reply: &'a MeetingReply,
+    ) -> BoxFuture<'a, SourceResult<()>> {
+        Box::pin(async move {
+            let mut state = self.lock();
+            state.enter_change(format!("answer_meeting {remote_id}"))?;
+            let index = state
+                .position(remote_id)
+                .ok_or_else(|| SourceError::Refused(format!("no message {remote_id}")))?;
+            let meeting = state
+                .meetings
+                .get_mut(remote_id)
+                .filter(|meeting| meeting.can_answer)
+                .ok_or_else(|| SourceError::Refused("nothing to answer".into()))?;
+            meeting.standing = reply.answer.standing();
+            let organizer = meeting.organizer.clone();
+            state.answers.push((remote_id.to_owned(), reply.clone()));
+            if reply.notify {
+                let word = match reply.answer {
+                    MeetingAnswer::Accept => "Accepted",
+                    MeetingAnswer::Tentative => "Tentative",
+                    MeetingAnswer::Decline => "Declined",
+                };
+                let sent = state.folder_of(FolderKind::Sent)?;
+                let invitation = &state.messages[index].header;
+                let header = NewMessage {
+                    remote_id: format!("{remote_id}-answer-{}", state.answers.len()),
+                    conversation_id: invitation.conversation_id.clone(),
+                    sender: Recipient::new(&state.mailbox.display_name, &state.mailbox.address),
+                    to: vec![organizer],
+                    subject: format!("{word}: {}", invitation.subject),
+                    preview: reply.comment.clone(),
+                    received_at: Some(crate::engine::now_millis()),
+                    is_read: true,
+                    ..NewMessage::default()
+                };
+                state.messages.push(DemoMessage {
+                    folder: sent,
+                    header,
+                    body: BodyContent::Text(reply.comment.clone()),
+                    attachments: Vec::new(),
+                });
+                let last = state.messages.len() - 1;
+                state.touch(last);
+            }
+            state.file_answered(index)
+        })
+    }
+
+    fn remove_meeting<'a>(&'a self, remote_id: &'a str) -> BoxFuture<'a, SourceResult<()>> {
+        Box::pin(async move {
+            let mut state = self.lock();
+            state.enter_change(format!("remove_meeting {remote_id}"))?;
+            let index = state
+                .position(remote_id)
+                .ok_or_else(|| SourceError::Refused(format!("no message {remote_id}")))?;
+            let meeting = state
+                .meetings
+                .get_mut(remote_id)
+                .filter(|meeting| meeting.can_remove)
+                .ok_or_else(|| SourceError::Refused("nothing to remove".into()))?;
+            meeting.can_remove = false;
+            state.file_answered(index)
+        })
+    }
+
     fn search<'a>(
         &'a self,
         text: &'a str,
@@ -803,6 +1029,17 @@ impl MailSource for DemoSource {
         })
     }
 
+    fn person_details<'a>(&'a self, address: &'a str) -> BoxFuture<'a, SourceResult<Vec<Detail>>> {
+        Box::pin(async move {
+            self.lock().enter(format!("person_details {address}"))?;
+            Ok(DEMO_DETAILS
+                .iter()
+                .filter(|(name, ..)| person(name).address.eq_ignore_ascii_case(address))
+                .map(|(_, kind, value)| Detail::new(*kind, *value))
+                .collect())
+        })
+    }
+
     fn settings(&self, area: Area) -> BoxFuture<'_, SourceResult<Settings>> {
         Box::pin(async move {
             let mut state = self.lock();
@@ -858,6 +1095,28 @@ const DEMO_PHOTOS: [(&str, &[u8]); 3] = [
         "Ada Lovelace",
         include_bytes!("../assets/demo/ada-lovelace.png"),
     ),
+];
+
+/// What the directory knows of some of the demo people. The numbers are of the ranges kept
+/// for fiction.
+const DEMO_DETAILS: [(&str, DetailKind, &str); 13] = [
+    ("Grace Hopper", DetailKind::JobTitle, "Head of Compilers"),
+    ("Grace Hopper", DetailKind::Department, "Engineering"),
+    ("Grace Hopper", DetailKind::Company, "Example Ltd"),
+    ("Grace Hopper", DetailKind::Office, "Harbour, floor 3"),
+    ("Grace Hopper", DetailKind::WorkPhone, "+1 202 555 0143"),
+    ("Grace Hopper", DetailKind::MobilePhone, "+1 202 555 0178"),
+    (
+        "Grace Hopper",
+        DetailKind::WorkAddress,
+        "12 Example Street, 20001 Washington, United States",
+    ),
+    ("Ada Lovelace", DetailKind::JobTitle, "Analyst"),
+    ("Ada Lovelace", DetailKind::Department, "Engines"),
+    ("Ada Lovelace", DetailKind::Office, "B-204"),
+    ("Ada Lovelace", DetailKind::WorkPhone, "+44 20 7946 0123"),
+    ("Alan Turing", DetailKind::JobTitle, "Researcher"),
+    ("Alan Turing", DetailKind::MobilePhone, "+44 7700 900123"),
 ];
 
 fn person(name: &str) -> Recipient {
@@ -1003,6 +1262,67 @@ const SAMPLES: [Sample; 12] = [
 const PLAIN_BODY: &str = "Hi,\n\nNot every mail is HTML. This one is plain text, with a link:\nhttps://example.com/plain-text\n\n> Do we keep line breaks?\n> And quotes?\n\nYes to both.\n\nAlan";
 
 impl DemoSource {
+    /// A second, small mailbox, of somebody else: its folders and messages share nothing with
+    /// those of [`DemoSource::sample`].
+    pub fn second(now: i64) -> Self {
+        let source = DemoSource::empty("demo.user@example.org", "Demo User (Studio)");
+        for (remote_id, name, kind) in [
+            ("studio-inbox", "Inbox", FolderKind::Inbox),
+            ("studio-drafts", "Drafts", FolderKind::Drafts),
+            ("studio-sent", "Sent Items", FolderKind::Sent),
+            ("studio-deleted", "Deleted Items", FolderKind::Deleted),
+            ("studio-archive", "Archive", FolderKind::Archive),
+        ] {
+            source.add_folder(remote_id, name, kind, None);
+        }
+        let me = Recipient::new("Demo User (Studio)", "demo.user@example.org");
+        for (index, (from, subject, text)) in [
+            (
+                "Hedy Lamarr",
+                "Welcome to the studio",
+                "Hi,\n\nThis mailbox is a second one, beside the first. Each has its own cache and its own session.\n\nHedy",
+            ),
+            (
+                "Annie Easley",
+                "Invoice for January",
+                "Hello,\n\nCould you confirm the amount before Friday?\n\nAnnie",
+            ),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let received = now - (index as i64 + 1) * HOUR;
+            let header = NewMessage {
+                remote_id: format!("studio-{:02}", index + 1),
+                conversation_id: Some(format!("studio-conversation-{index}")),
+                sender: person(from),
+                to: vec![me.clone()],
+                subject: subject.to_owned(),
+                preview: text.split_whitespace().collect::<Vec<_>>().join(" "),
+                received_at: Some(received),
+                sent_at: Some(received),
+                size: text.len() as i64,
+                ..NewMessage::default()
+            };
+            source.add_message("studio-inbox", header, BodyContent::Text(text.to_owned()));
+        }
+        source
+    }
+
+    /// Another mailbox answers from now on, as when somebody else signs in.
+    pub fn turn_into(&self, other: DemoSource) {
+        let other = other.state.into_inner().expect("demo mailbox");
+        *self.lock() = other;
+    }
+
+    /// The owner of the mailbox gets another name or address.
+    pub fn set_owner(&self, address: &str, display_name: &str) {
+        self.lock().mailbox = Mailbox {
+            address: address.to_owned(),
+            display_name: display_name.to_owned(),
+        };
+    }
+
     /// A mailbox with a few folders and invented messages. `now` is the current time in Unix
     /// milliseconds; `filler` adds that many short messages to the inbox, to try long lists.
     pub fn sample(now: i64, filler: usize) -> Self {

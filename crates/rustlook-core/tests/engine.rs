@@ -5,8 +5,11 @@ use std::sync::Arc;
 use rustlook_core::config;
 use rustlook_core::demo::DemoSource;
 use rustlook_core::engine::{EngineError, MailEngine, SyncOptions};
+use rustlook_core::meetings::{MeetingAnswer, MeetingReply};
 use rustlook_core::source::BodyContent;
-use rustlook_store::{FolderKind, NewMessage, OutboxState, Recipient, SearchQuery, Store};
+use rustlook_store::{
+    FolderKind, MessageKind, NewMessage, OutboxState, Recipient, SearchQuery, Standing, Store,
+};
 
 /// 2027-01-15T12:00:00Z
 const NOW: i64 = 1_800_014_400_000;
@@ -102,6 +105,63 @@ async fn the_account_is_recorded_as_signed_in() {
 }
 
 #[tokio::test]
+async fn a_mailbox_that_is_already_there_is_not_added_again() {
+    let source = Arc::new(DemoSource::sample(NOW, 0));
+    let store = Arc::new(Store::open_in_memory().unwrap());
+    let engine = MailEngine::new(store.clone(), source, SyncOptions::default());
+    let others = ["Demo.User@Example.com ".to_owned()];
+    let error = engine.identify_beside(&others).await.unwrap_err();
+    assert!(matches!(error, EngineError::AlreadyHere(_)), "{error}");
+    assert!(store.accounts().unwrap().is_empty(), "nothing is recorded");
+    let others = ["somebody.else@example.com".to_owned()];
+    engine.identify_beside(&others).await.unwrap();
+}
+
+#[tokio::test]
+async fn the_cache_of_a_mailbox_is_kept_from_whoever_else_signs_in() {
+    let world = World::synced().await;
+    world.engine.check_owner(world.account).await.unwrap();
+    assert_eq!(
+        world.source.calls(),
+        ["mailbox"],
+        "one call when all is well"
+    );
+
+    // Another mailbox answers now, with folders the cache does not know.
+    let other = MailEngine::new(
+        world.store.clone(),
+        Arc::new(DemoSource::second(NOW)),
+        SyncOptions::default(),
+    );
+    let error = other.check_owner(world.account).await.unwrap_err();
+    assert!(
+        matches!(&error, EngineError::OtherMailbox(address) if address == "demo.user@example.org"),
+        "{error}"
+    );
+    assert!(world.cached("demo-01"));
+}
+
+#[tokio::test]
+async fn a_mailbox_whose_address_changed_keeps_its_cache() {
+    let world = World::synced().await;
+    world
+        .source
+        .set_owner("Demo.Married@example.com", "Demo Married");
+    world.engine.check_owner(world.account).await.unwrap();
+    let account = world.store.account(world.account).unwrap().unwrap();
+    assert_eq!(account.address, "demo.married@example.com");
+    assert_eq!(account.display_name, "Demo Married");
+    assert!(world.cached("demo-01"));
+    assert_eq!(world.store.accounts().unwrap().len(), 1);
+
+    // An address Outlook does not give says nothing: the mailbox stays as it is.
+    world.source.set_owner("", "Demo Married");
+    world.engine.check_owner(world.account).await.unwrap();
+    let account = world.store.account(world.account).unwrap().unwrap();
+    assert_eq!(account.address, "demo.married@example.com");
+}
+
+#[tokio::test]
 async fn the_first_sync_takes_the_folders_then_the_inbox_then_the_rest() {
     let world = World::new(30, options(20, 5, 10)).await;
     let report = world.engine.sync(world.account).await.unwrap();
@@ -180,6 +240,113 @@ async fn new_changed_and_deleted_messages_are_picked_up() {
     assert!(world.message("demo-02").is_read);
     assert!(!world.cached("demo-06"));
     assert_eq!((inbox.total_count, inbox.unread_count), (7, 2));
+}
+
+/// The subjects of the new mail to announce.
+fn arrivals(world: &World) -> Vec<String> {
+    let arrived = world.engine.take_arrivals().unwrap();
+    arrived.into_iter().map(|message| message.subject).collect()
+}
+
+#[tokio::test]
+async fn new_mail_is_told_once_and_the_first_sync_brings_none() {
+    let world = World::synced().await;
+    assert!(arrivals(&world).is_empty(), "a mailbox is not news");
+
+    let text = || BodyContent::Text(String::new());
+    // The server may list a message a little after a newer one.
+    for (id, subject, at) in [
+        ("new-1", "Older", NOW + HOUR),
+        ("new-2", "Newer", NOW + HOUR + 1),
+    ] {
+        world
+            .source
+            .add_message("inbox", incoming(id, subject, at), text());
+    }
+    world.engine.sync(world.account).await.unwrap();
+    assert_eq!(arrivals(&world), ["Newer", "Older"]);
+    assert!(arrivals(&world).is_empty());
+
+    world.source.add_message(
+        "inbox",
+        incoming("late", "Late", NOW + HOUR - 60_000),
+        text(),
+    );
+    world.engine.sync(world.account).await.unwrap();
+    assert_eq!(arrivals(&world), ["Late"]);
+}
+
+#[tokio::test]
+async fn what_is_not_new_mail_is_not_told() {
+    let world = World::synced().await;
+    let text = || BodyContent::Text(String::new());
+    // Read on another device already, put back in the inbox from a folder the cache does not
+    // have it from, and new in another folder.
+    let read = NewMessage {
+        is_read: true,
+        ..incoming("read", "Read elsewhere", NOW + HOUR)
+    };
+    world.source.add_message("inbox", read, text());
+    let old = incoming("old", "Put back", NOW - 1000 * HOUR);
+    world.source.add_message("inbox", old, text());
+    let sorted = incoming("sorted", "Sorted by a rule", NOW + HOUR);
+    world.source.add_message("projects", sorted, text());
+    world.engine.sync(world.account).await.unwrap();
+    assert!(world.cached("read") && world.cached("old") && world.cached("sorted"));
+    assert!(arrivals(&world).is_empty());
+
+    // The cache has this one in another folder: it was moved, not received.
+    world.source.relocate_message("sorted", "inbox");
+    world.engine.sync(world.account).await.unwrap();
+    assert!(arrivals(&world).is_empty());
+
+    // Read before anybody asked.
+    let quick = incoming("quick", "Quick", NOW + 2 * HOUR);
+    world.source.add_message("inbox", quick, text());
+    world.engine.sync(world.account).await.unwrap();
+    let quick = world.id("quick");
+    world.engine.mark_read(&[quick], true).unwrap();
+    assert!(arrivals(&world).is_empty());
+}
+
+#[tokio::test]
+async fn new_mail_is_told_when_the_sync_fails_after_the_inbox() {
+    let world = World::synced().await;
+    world.source.add_message(
+        "inbox",
+        incoming("new-1", "Fresh news", NOW + HOUR),
+        BodyContent::Text(String::new()),
+    );
+    let archived = incoming("filed", "Filed", NOW + HOUR);
+    world
+        .source
+        .add_message("archive", archived, BodyContent::Text(String::new()));
+    world.source.fail_messages_of(Some("archive"));
+    assert!(world.engine.sync(world.account).await.is_err());
+    assert_eq!(arrivals(&world), ["Fresh news"]);
+
+    world.source.fail_messages_of(None);
+    world.engine.sync(world.account).await.unwrap();
+    assert!(arrivals(&world).is_empty(), "it was told already");
+}
+
+#[tokio::test]
+async fn mail_that_comes_to_an_emptied_inbox_is_told() {
+    let world = World::synced().await;
+    for id in world.source.server_folder("inbox") {
+        world.source.remove_message(&id);
+    }
+    world.engine.sync(world.account).await.unwrap();
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap();
+    world.source.add_message(
+        "inbox",
+        incoming("new-1", "Fresh news", now.as_millis() as i64),
+        BodyContent::Text(String::new()),
+    );
+    world.engine.sync(world.account).await.unwrap();
+    assert_eq!(arrivals(&world), ["Fresh news"]);
 }
 
 #[tokio::test]
@@ -1645,4 +1812,166 @@ async fn a_photo_and_its_absence_are_asked_for_once_and_kept_offline() {
             .is_err(),
         "never asked, and the server is away"
     );
+}
+
+// ---------------------------------------------------------------------------------------
+// Meetings
+// ---------------------------------------------------------------------------------------
+
+/// The demo mailbox with its messages about meetings, after a sync.
+async fn with_meetings() -> World {
+    let world = World::new(0, options(50, 50, 20)).await;
+    world.source.add_sample_meetings(NOW);
+    world.engine.sync(world.account).await.unwrap();
+    world.source.clear_calls();
+    world
+}
+
+#[tokio::test]
+async fn an_invitation_tells_its_meeting_and_the_cache_keeps_it() {
+    let world = with_meetings().await;
+    let id = world.id("demo-invitation");
+    assert_eq!(
+        world.message("demo-invitation").kind,
+        Some(MessageKind::Invitation)
+    );
+    world.engine.body(id).await.unwrap();
+    let meeting = world.engine.meeting(id).await.unwrap().unwrap();
+    assert_eq!(meeting.location, "Room Turing");
+    assert_eq!(meeting.standing, Standing::Unanswered);
+    assert_eq!(
+        meeting.join_url.as_deref(),
+        Some("https://teams.microsoft.com/l/meetup-join/demo"),
+        "found in the text of the invitation"
+    );
+
+    world.source.set_offline(true);
+    assert_eq!(
+        world.engine.meeting(id).await.unwrap().as_ref(),
+        Some(&meeting),
+        "offline, the cache answers"
+    );
+    assert!(
+        world.engine.meeting(world.id("demo-series")).await.is_err(),
+        "never read, and the server is away"
+    );
+    assert_eq!(
+        world.engine.meeting(world.id("demo-02")).await.unwrap(),
+        None,
+        "a message like any other asks nothing"
+    );
+}
+
+#[tokio::test]
+async fn an_answer_goes_out_once_after_what_was_waiting() {
+    let world = with_meetings().await;
+    let id = world.id("demo-invitation");
+    world.engine.meeting(id).await.unwrap();
+    world.engine.mark_read(&[id], true).unwrap();
+    world.source.clear_calls();
+    let reply = MeetingReply {
+        comment: "See you there".into(),
+        ..MeetingReply::new(MeetingAnswer::Accept)
+    };
+    world.engine.answer_meeting(id, &reply).await.unwrap();
+    let calls = world.source.calls();
+    assert_eq!(calls.len(), 2, "{calls:?}");
+    assert_eq!(calls[1], "answer_meeting demo-invitation");
+    assert_eq!(
+        world.source.answers(),
+        [("demo-invitation".to_owned(), reply)]
+    );
+    assert_eq!(
+        world.engine.cached_meeting(id).unwrap().unwrap().standing,
+        Standing::Accepted
+    );
+}
+
+#[tokio::test]
+async fn an_answer_that_fails_is_not_tried_again() {
+    let world = with_meetings().await;
+    let id = world.id("demo-invitation");
+    world.engine.meeting(id).await.unwrap();
+    world.source.set_offline(true);
+    let reply = MeetingReply::new(MeetingAnswer::Decline);
+    assert!(world.engine.answer_meeting(id, &reply).await.is_err());
+    world.source.set_offline(false);
+    world.engine.sync(world.account).await.unwrap();
+    assert!(world.source.answers().is_empty());
+    assert_eq!(
+        world.engine.cached_meeting(id).unwrap().unwrap().standing,
+        Standing::Unanswered
+    );
+}
+
+#[tokio::test]
+async fn only_what_calls_for_an_answer_gets_one() {
+    let world = with_meetings().await;
+    let accept = MeetingReply::new(MeetingAnswer::Accept);
+    for other in ["demo-02", "demo-answer", "demo-cancelled"] {
+        let error = world
+            .engine
+            .answer_meeting(world.id(other), &accept)
+            .await
+            .unwrap_err();
+        assert!(matches!(error, EngineError::NotThatMeeting(_)), "{error}");
+    }
+    let nonsense = MeetingReply {
+        proposed: Some((NOW, NOW - HOUR)),
+        ..MeetingReply::new(MeetingAnswer::Tentative)
+    };
+    let error = world
+        .engine
+        .answer_meeting(world.id("demo-invitation"), &nonsense)
+        .await
+        .unwrap_err();
+    assert!(matches!(error, EngineError::WrongProposal), "{error}");
+    assert!(world.source.answers().is_empty());
+    assert!(
+        world.source.calls().is_empty(),
+        "{:?}",
+        world.source.calls()
+    );
+}
+
+#[tokio::test]
+async fn a_meeting_called_off_leaves_the_calendar_and_its_message_the_inbox() {
+    let world = with_meetings().await;
+    let id = world.id("demo-cancelled");
+    world.engine.meeting(id).await.unwrap();
+    world.engine.remove_meeting(id).await.unwrap();
+    assert!(!world.engine.cached_meeting(id).unwrap().unwrap().can_remove);
+    let error = world
+        .engine
+        .remove_meeting(world.id("demo-invitation"))
+        .await
+        .unwrap_err();
+    assert!(matches!(error, EngineError::NotThatMeeting(_)), "{error}");
+}
+
+#[tokio::test]
+async fn a_message_cached_before_meetings_were_known_is_looked_at_once_more() {
+    let world = World::new(0, options(50, 50, 20)).await;
+    // As in a cache of an earlier version: the list did not say what the message is.
+    world
+        .source
+        .edit_message("demo-02", |message| message.kind = None);
+    world.engine.sync(world.account).await.unwrap();
+    let id = world.id("demo-02");
+    let store = &world.store;
+    store.set_body(id, "<p>Kept</p>", "Kept").unwrap();
+    store.set_rich_body(id, "<p>Kept</p>").unwrap();
+    store.set_sender_internal(id, false).unwrap();
+    assert_eq!(world.message("demo-02").kind, None);
+
+    world.source.set_offline(true);
+    let kept = world.engine.body(id).await.unwrap();
+    assert_eq!(kept.html, "<p>Kept</p>", "offline, it still opens");
+    world.source.set_offline(false);
+    world.engine.body(id).await.unwrap();
+    assert_eq!(world.message("demo-02").kind, Some(MessageKind::Message));
+
+    world.source.clear_calls();
+    world.engine.body(id).await.unwrap();
+    assert!(world.source.calls().is_empty(), "known from now on");
 }

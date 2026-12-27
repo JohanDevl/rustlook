@@ -20,8 +20,8 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AppContext as _, Context, Entity, EventEmitter, ExternalPaths, FocusHandle, Focusable,
     FontWeight, InteractiveElement as _, IntoElement, ParentElement as _, PathPromptOptions,
-    Render, SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, Task, Window,
-    div, px,
+    Render, SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, Task,
+    TestSupportExt as _, Window, div, px,
 };
 use rustlook_core::compose::{
     ATTACHMENTS_LIMIT, ComposeKind, Draft, DraftAttachment, Problem, format_recipient,
@@ -189,7 +189,9 @@ impl ComposeView {
                 this.on_field_event(Field::Body, event, window, cx)
             }),
         ];
-        let view = ComposeView {
+        // An agent wrote this text and the server does not have it yet.
+        let unsaved = draft.remote_id.is_none() && !draft.body.trim().is_empty();
+        let mut view = ComposeView {
             show_bcc: !draft.bcc.is_empty() || state.read(cx).always_show_bcc(),
             state,
             draft,
@@ -201,7 +203,11 @@ impl ComposeView {
             suggestions: Vec::new(),
             suggesting: None,
             suggestion_task: None,
-            status: Status::Clean,
+            status: if unsaved {
+                Status::Edited
+            } else {
+                Status::Clean
+            },
             notice: None,
             busy: false,
             next: None,
@@ -211,13 +217,22 @@ impl ComposeView {
             focus: cx.focus_handle(),
             _subscriptions: subscriptions,
         };
-        // A reply already knows whom it goes to: the cursor starts in the text.
+        // A reply already knows whom it goes to: the cursor starts in the text. A message to
+        // someone picked in the window, with nothing written yet, starts with its subject.
         let first = if view.draft.recipient_count() == 0 {
             Field::To
+        } else if view.draft.kind == ComposeKind::New
+            && view.draft.subject.is_empty()
+            && view.draft.body.is_empty()
+        {
+            Field::Subject
         } else {
             Field::Body
         };
         view.focus_field(first, window, cx);
+        if unsaved {
+            view.schedule_autosave(cx);
+        }
         view
     }
 
@@ -699,6 +714,9 @@ impl ComposeView {
             names.push(&extra);
         }
         let mut description = format!("{} {}.", t(Text::ConfirmSendTo), names.join(", "));
+        if let Some(sender) = self.state.read(cx).sender_to_show() {
+            description = format!("{description} {}: {sender}.", t(Text::From));
+        }
         for warning in problems.iter().filter(|problem| !problem.is_blocking()) {
             description.push(' ');
             description.push_str(&problem_text(warning));
@@ -917,6 +935,7 @@ impl Render for ComposeView {
             Status::Sending => (t(Text::Sending).to_owned(), muted),
         };
         let sending = self.status == Status::Sending;
+        let sender = self.state.read(cx).sender_to_show().map(str::to_owned);
         v_flex()
             .id("compose")
             .key_context(keymap::COMPOSE_CONTEXT)
@@ -1005,6 +1024,24 @@ impl Render for ComposeView {
                     .gap_1()
                     .border_b_1()
                     .border_color(cx.theme().border)
+                    .when_some(sender, |fields, sender| {
+                        fields.child(
+                            h_flex()
+                                .id("compose-from")
+                                .test_support()
+                                .gap_2()
+                                .py_1()
+                                .child(
+                                    div()
+                                        .w(px(64.))
+                                        .flex_none()
+                                        .text_xs()
+                                        .text_color(muted)
+                                        .child(t(Text::From)),
+                                )
+                                .child(div().px_2().text_sm().child(sender)),
+                        )
+                    })
                     .child(self.render_field(Field::To, t(Text::To), cx))
                     .child(self.render_field(Field::Cc, t(Text::Cc), cx))
                     .when(self.show_bcc, |fields| {

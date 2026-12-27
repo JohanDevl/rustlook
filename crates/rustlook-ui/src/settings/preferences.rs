@@ -21,6 +21,7 @@ use super::fields::{self, TextField};
 use super::{CHANNELS, REMOTE_PICTURES, THEMES, channel_label, remote_label, theme_label};
 use crate::i18n::{self, Text, t};
 use crate::keymap;
+use crate::mailboxes::Mailboxes;
 use crate::shell;
 use crate::state::AppState;
 use crate::updates::Updates;
@@ -28,6 +29,7 @@ use crate::workspace::Workspace;
 
 pub fn section(
     state: &Entity<AppState>,
+    mailboxes: &Entity<Mailboxes>,
     workspace: &WeakEntity<Workspace>,
     browsers: &Entity<Browsers>,
     cx: &App,
@@ -35,7 +37,9 @@ pub fn section(
     SettingSection::new(t(Text::PreferencesTitle)).pages([
         appearance(state, workspace, cx),
         reading(state),
+        alerts(state),
         permissions(state, cx),
+        super::agents::agents(mailboxes, cx),
         synchronization(state),
         connection(state, browsers, cx),
         keys(state),
@@ -43,7 +47,7 @@ pub fn section(
     ])
 }
 
-fn page(title: Text, help: Text, icon: IconName) -> SettingPage {
+pub(super) fn page(title: Text, help: Text, icon: IconName) -> SettingPage {
     SettingPage::new(t(title))
         .description(t(help))
         .icon(Icon::new(icon))
@@ -51,7 +55,7 @@ fn page(title: Text, help: Text, icon: IconName) -> SettingPage {
 }
 
 /// The settings of the page called `title`, which the search finds by that name too.
-fn on_page(
+pub(super) fn on_page(
     title: Text,
     items: impl IntoIterator<Item = SettingItem>,
 ) -> impl Iterator<Item = SettingItem> {
@@ -91,7 +95,7 @@ fn choice<T: Copy + PartialEq + 'static>(
     )
 }
 
-fn number(
+pub(super) fn number(
     title: Text,
     range: std::ops::RangeInclusive<u32>,
     step: u32,
@@ -216,6 +220,62 @@ fn appearance(
     )
 }
 
+fn alerts(state: &Entity<AppState>) -> SettingPage {
+    let switch = |title: Text,
+                  help: Text,
+                  read: fn(&config::Notifications) -> bool,
+                  write: fn(&mut config::Notifications, bool)| {
+        let (reader, writer) = (state.clone(), state.clone());
+        SettingItem::new(
+            t(title),
+            SettingField::switch(
+                move |cx| read(&reader.read(cx).config().notifications),
+                move |on, cx| {
+                    writer.update(cx, |state, cx| {
+                        let mut notifications = state.config().notifications.clone();
+                        write(&mut notifications, on);
+                        state.set_notifications(notifications, cx);
+                    });
+                },
+            ),
+        )
+        .description(t(help))
+        // The page of Outlook that has this name is about something else.
+        .keywords(["Notifications"])
+    };
+    page(Text::AlertsTitle, Text::AlertsHelp, IconName::BellRing).group(SettingGroup::new().items(
+        on_page(
+            Text::AlertsTitle,
+            [
+                switch(
+                    Text::AlertsEnabled,
+                    Text::AlertsEnabledHelp,
+                    |it| it.enabled,
+                    |it, on| it.enabled = on,
+                ),
+                switch(
+                    Text::AlertsSound,
+                    Text::AlertsSoundHelp,
+                    |it| it.sound,
+                    |it, on| it.sound = on,
+                ),
+                switch(
+                    Text::AlertsQuiet,
+                    Text::AlertsQuietHelp,
+                    |it| it.do_not_disturb,
+                    |it, on| it.do_not_disturb = on,
+                ),
+                switch(
+                    Text::AlertsBadge,
+                    Text::AlertsBadgeHelp,
+                    |it| it.badge,
+                    |it, on| it.badge = on,
+                ),
+            ],
+        ),
+    ))
+}
+
 fn view_label(view: MailView) -> Text {
     match view {
         MailView::Web => Text::MailViewWeb,
@@ -324,6 +384,7 @@ fn write_label(write: Write) -> Text {
         Write::Attachments => Text::WriteAttachments,
         Write::Settings => Text::WriteSettings,
         Write::Replies => Text::WriteReplies,
+        Write::Meetings => Text::WriteMeetings,
     }
 }
 

@@ -22,6 +22,7 @@ gpui-kit.workspace = true
 image = { version = "0.25", default-features = false, features = ["png"] }
 jiff.workspace = true
 rustlook-core.workspace = true
+rustlook-mcp.workspace = true
 sys-locale.workspace = true
 tokio.workspace = true
 tracing.workspace = true
@@ -38,11 +39,18 @@ tray-icon = { version = "0.27", default-features = false }
 [target.'cfg(target_os = "linux")'.dependencies]
 ksni = { version = "0.3", features = ["blocking"] }
 
-# The logo in the Dock when the app is not run from its bundle.
+# The logo in the Dock when the app is not run from its bundle, the number of unread messages
+# on it, and the right to show notifications.
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = "0.6"
-objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSApplication", "NSImage", "NSResponder", "NSWorkspace"] }
-objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSBundle", "NSData", "NSString"] }
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSApplication", "NSDockTile", "NSImage", "NSResponder", "NSSound", "NSWorkspace"] }
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSBundle", "NSData", "NSError", "NSString"] }
+objc2-user-notifications = { version = "0.3", default-features = false, features = ["std", "bitflags", "block2", "UNUserNotificationCenter"] }
+block2 = "0.6"
+
+# The sound of new mail.
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.62", features = ["Win32_Foundation", "Win32_Media_Audio"] }
 
 # The logo as the icon of `rustlook.exe`, which the window and the taskbar show.
 [target.'cfg(windows)'.build-dependencies]
