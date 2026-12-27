@@ -265,12 +265,60 @@ pub struct Images {
     pub remote: RemotePictures,
 }
 
-/// Read, and without effect until the MCP server is built (milestone M8).
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+/// The local MCP server: what the AI agents of this computer may do with the mailbox. Each
+/// kind of change has a permission of its own, off unless the user turns it on, and none goes
+/// beyond what `[mailbox]` lets Rustlook itself do.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Mcp {
-    /// Whether the local MCP server for AI agents runs. Off unless the user turns it on.
+    /// Whether the server runs. Off unless the user turns it on.
     pub enabled: bool,
+    /// The port of 127.0.0.1 it listens on.
+    pub port: u16,
+    /// Whether agents may read every folder, those made later included.
+    pub all_folders: bool,
+    /// The folders agents may read otherwise, by the id the server gives them.
+    pub folders: Vec<String>,
+    /// Whether agents may save drafts in the Drafts folder.
+    pub drafts: bool,
+    /// Whether agents may send the drafts they saved, without the user confirming.
+    pub send: bool,
+    /// Whether agents may move messages between the folders they may read.
+    pub moves: bool,
+    /// Whether agents may move messages to the deleted items.
+    pub deletes: bool,
+}
+
+impl Mcp {
+    pub const DEFAULT_PORT: u16 = 40725;
+
+    /// Whether agents may read the folder with this server id.
+    pub fn may_read(&self, folder: &str) -> bool {
+        self.enabled && (self.all_folders || self.folders.iter().any(|id| id == folder))
+    }
+
+    /// Lets agents read a folder, or not.
+    pub fn allow_folder(&mut self, folder: &str, allowed: bool) {
+        self.folders.retain(|id| id != folder);
+        if allowed {
+            self.folders.push(folder.to_owned());
+        }
+    }
+}
+
+impl Default for Mcp {
+    fn default() -> Self {
+        Mcp {
+            enabled: false,
+            port: Mcp::DEFAULT_PORT,
+            all_folders: false,
+            folders: Vec::new(),
+            drafts: false,
+            send: false,
+            moves: false,
+            deletes: false,
+        }
+    }
 }
 
 /// Which builds are offered as updates.
@@ -334,6 +382,9 @@ impl Config {
             .sync
             .poll_background_seconds
             .max(self.sync.poll_focused_seconds);
+        if self.mcp.port == 0 {
+            self.mcp.port = Mcp::DEFAULT_PORT;
+        }
         self.sync.initial_inbox_messages = self.sync.initial_inbox_messages.clamp(10, 5000);
         self.sync.initial_folder_messages = self.sync.initial_folder_messages.clamp(0, 5000);
         self
@@ -468,6 +519,9 @@ mod tests {
 
             [mcp]
             enabled = true
+            port = 0
+            folders = ["inbox-id"]
+            drafts = true
 
             [keys]
             archive = "y"
@@ -491,7 +545,21 @@ mod tests {
             "an unset key keeps its default"
         );
         assert!(!config.notifications.enabled && config.notifications.do_not_disturb);
-        assert!(config.mcp.enabled);
+        assert_eq!(
+            config.mcp,
+            Mcp {
+                enabled: true,
+                port: Mcp::DEFAULT_PORT,
+                all_folders: false,
+                folders: vec!["inbox-id".into()],
+                drafts: true,
+                send: false,
+                moves: false,
+                deletes: false,
+            },
+            "what is not written is not allowed, and an impossible port is replaced"
+        );
+        assert!(config.mcp.may_read("inbox-id") && !config.mcp.may_read("other-id"));
         assert_eq!(
             config.images.remote,
             RemotePictures::Organization,

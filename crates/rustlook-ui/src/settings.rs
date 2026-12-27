@@ -24,6 +24,7 @@ use crate::state::{AppState, Saved};
 use crate::updates::Status;
 use crate::workspace::Workspace;
 
+mod agents;
 mod browser;
 mod catalogue;
 mod fields;
@@ -231,7 +232,10 @@ pub fn open(workspace: &mut Workspace, window: &mut Window, cx: &mut Context<Wor
     let state = workspace.state().clone();
     let owner = cx.entity().downgrade();
     // What another device changed since shows as soon as it is read.
-    state.update(cx, |state, cx| state.read_settings(cx));
+    state.update(cx, |state, cx| {
+        state.read_settings(cx);
+        state.look_at_clients(cx);
+    });
     let place = cx.new(|cx| SettingsState::new(window, cx));
     let search = place.clone();
     let browsers = cx.new(|_| browser::Browsers::find());

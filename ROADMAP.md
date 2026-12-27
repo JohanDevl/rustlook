@@ -28,8 +28,7 @@ Milestones, decisions and open problems are in [PLAN.md](PLAN.md).
 | 1 | Notifications, badge, sound | Rustlook stays in the tray with its window closed. The check every few minutes is enough to start with |
 | 2 | Start at login | In the tray, without a window |
 | 3 | Real time | Listen, from inside the page, to the notification channel Outlook on the web opens for itself. `GetFolderChangeDigest` is the fallback: a light call that says what changed |
-| 4 | MCP server for agents | Hosted by the app: only one process can use the browser profile. An agent proposes a draft, the user sends it |
-| 5 | Calendar, read-only | The calls are still to be found with `rustlook-dev discover` |
+| 4 | Calendar, read-only | The calls are still to be found with `rustlook-dev discover` |
 
 ## Sign-in and app
 
@@ -134,10 +133,11 @@ Not counted in the parity: Outlook has no equivalent.
 
 | Feature | State | Note |
 |---|---|---|
-| Local MCP server, off by default | Missing | `rustlook-mcp` only lists its planned tools |
-| Read and search the mail the user allows | Missing | |
-| Propose a draft the user reviews and sends | Missing | Agents never send, move or delete |
-| One-click setup for Claude Code, Codex CLI and others | Missing | |
+| Local MCP server, off by default | Partial | Tested on the demo mailbox, not tried on a real one yet |
+| Read and search the mail the user allows | Partial | Folder by folder. Same |
+| Save drafts, send, move, delete | Partial | One permission each, off by default. Same |
+| One-click setup for Claude Code, Codex CLI, Copilot CLI, VS Code and Cursor | Partial | Tested on made-up settings, not tried in each program yet |
+| Have an agent of this computer write a reply | Partial | Claude Code and Codex. Not tried with a real answer yet |
 
 ## Out of scope
 

@@ -95,7 +95,8 @@ impl MailEngine {
     /// save finds that a forward goes without the files of its original: the caller tells the
     /// user, and calling again sends it.
     ///
-    /// This is the only way mail leaves Rustlook. The caller asks the user first.
+    /// This is the only way mail leaves Rustlook. The caller asks the user first, unless they
+    /// allowed AI agents to send in the settings.
     pub async fn send_draft(&self, account_id: i64, draft: &mut Draft) -> EngineResult<()> {
         self.check_writable(WriteKind::Send)?;
         if !draft.attachments.is_empty() {

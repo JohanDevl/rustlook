@@ -22,6 +22,7 @@ gpui-kit.workspace = true
 image = { version = "0.25", default-features = false, features = ["png"] }
 jiff.workspace = true
 rustlook-core.workspace = true
+rustlook-mcp.workspace = true
 sys-locale.workspace = true
 tokio.workspace = true
 tracing.workspace = true

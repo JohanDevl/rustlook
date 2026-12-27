@@ -214,6 +214,10 @@ texts! {
     MoveToFolder: "Move to folder…", "Déplacer vers un dossier…";
     Reply: "Reply", "Répondre";
     ReplyAll: "Reply all", "Répondre à tous";
+    ReplyWithAgent: "Have an agent write a reply", "Faire écrire une réponse par un agent";
+    AgentsTitle: "AI agents", "Agents IA";
+    AgentsPort: "Port of the server", "Port du serveur";
+    AgentsHelp: "What the AI agents of this computer may do with this mailbox. Nothing until you allow it, and a right taken away is gone at once.", "Ce que les agents IA de cet ordinateur peuvent faire de cette boîte. Rien sans votre accord, et un droit retiré l'est tout de suite.";
     Forward: "Forward", "Transférer";
     Compose: "New message", "Nouveau message";
     Search: "Search", "Rechercher";

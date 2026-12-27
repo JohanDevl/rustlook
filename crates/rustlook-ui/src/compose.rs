@@ -189,7 +189,9 @@ impl ComposeView {
                 this.on_field_event(Field::Body, event, window, cx)
             }),
         ];
-        let view = ComposeView {
+        // An agent wrote this text and the server does not have it yet.
+        let unsaved = draft.remote_id.is_none() && !draft.body.trim().is_empty();
+        let mut view = ComposeView {
             show_bcc: !draft.bcc.is_empty() || state.read(cx).always_show_bcc(),
             state,
             draft,
@@ -201,7 +203,11 @@ impl ComposeView {
             suggestions: Vec::new(),
             suggesting: None,
             suggestion_task: None,
-            status: Status::Clean,
+            status: if unsaved {
+                Status::Edited
+            } else {
+                Status::Clean
+            },
             notice: None,
             busy: false,
             next: None,
@@ -224,6 +230,9 @@ impl ComposeView {
             Field::Body
         };
         view.focus_field(first, window, cx);
+        if unsaved {
+            view.schedule_autosave(cx);
+        }
         view
     }
 

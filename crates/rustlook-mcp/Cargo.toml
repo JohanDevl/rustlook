@@ -1,6 +1,6 @@
 [package]
 name = "rustlook-mcp"
-description = "Local MCP server of Rustlook for AI agents (read, search, draft: never send)"
+description = "How AI agents work with Rustlook: the local MCP server the app hosts, its setup in their clients, and replies written by the agents of this computer"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -8,13 +8,25 @@ license.workspace = true
 repository.workspace = true
 publish.workspace = true
 
-[[bin]]
-name = "rustlook-mcp"
-path = "src/main.rs"
-
 [dependencies]
-anyhow.workspace = true
+axum = { version = "0.8", default-features = false, features = ["http1", "tokio"] }
+getrandom = "0.4"
+jiff.workspace = true
+percent-encoding = "2"
+rmcp = { version = "=3.16.0", default-features = false, features = ["server", "macros", "transport-streamable-http-server"] }
 rustlook-core.workspace = true
+serde.workspace = true
+serde_json = { workspace = true, features = ["raw_value"] }
+subtle = "2"
+thiserror.workspace = true
+tokio.workspace = true
+tokio-util = "0.7"
+toml_edit = "0.25"
+tracing.workspace = true
+
+[dev-dependencies]
+rmcp = { version = "=3.16.0", features = ["client", "transport-streamable-http-client-reqwest"] }
+tempfile.workspace = true
 
 [lints]
 workspace = true
