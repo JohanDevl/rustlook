@@ -2824,11 +2824,18 @@ fn agents_get_in_only_once_allowed_and_each_right_is_given_on_its_own(cx: &mut T
 /// A stand-in for Claude Code, which prints what `script` does.
 #[cfg(unix)]
 fn fake_claude(home: &std::path::Path, script: &str) {
-    use std::os::unix::fs::PermissionsExt as _;
     let program = home.join("bin/claude");
     std::fs::create_dir_all(program.parent().unwrap()).unwrap();
-    std::fs::write(&program, format!("#!/bin/sh\n{script}\n")).unwrap();
-    std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let text = home.join("claude.sh");
+    std::fs::write(&text, format!("#!/bin/sh\n{script}\n")).unwrap();
+    // Written by another process: Linux refuses to run a file that is still open for writing,
+    // which it is in a program another test starts at that moment.
+    let installed = std::process::Command::new("install")
+        .args(["-m", "755"])
+        .args([&text, &program])
+        .status()
+        .unwrap();
+    assert!(installed.success());
 }
 
 #[cfg(unix)]
@@ -2868,13 +2875,21 @@ fn w_has_an_agent_write_a_reply_that_opens_as_a_draft(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn a_reply_written_while_the_user_is_elsewhere_waits_for_them(cx: &mut TestAppContext) {
     let home = tempfile::tempdir().unwrap();
-    fake_claude(home.path(), "cat >/dev/null; echo Done");
+    let moved_on = home.path().join("moved-on");
+    fake_claude(
+        home.path(),
+        &format!(
+            "cat >/dev/null; until [ -e '{}' ]; do sleep 0.05; done; echo Done",
+            moved_on.display()
+        ),
+    );
     let mailbox = Mailbox {
         agents_home: Some(home.path().into()),
         ..Mailbox::default()
     };
     let app = App::start_on(cx, Config::default(), mailbox);
     app.press(cx, &["j", "w", "enter", "j"]);
+    std::fs::write(&moved_on, "").unwrap();
     app.wait_for(cx, |state| {
         matches!(
             state.agent_reply(),

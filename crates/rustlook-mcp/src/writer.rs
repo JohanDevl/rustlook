@@ -372,15 +372,21 @@ mod tests {
 
     #[cfg(unix)]
     mod with_a_program {
-        use std::os::unix::fs::PermissionsExt as _;
-
         use super::*;
 
         /// A stand-in for an agent: a shell script.
         fn stand_in(folder: &Path, script: &str) -> (Machine, Found) {
             let program = folder.join("claude");
-            std::fs::write(&program, format!("#!/bin/sh\n{script}\n")).unwrap();
-            std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+            let text = folder.join("claude.sh");
+            std::fs::write(&text, format!("#!/bin/sh\n{script}\n")).unwrap();
+            // Written by another process: Linux refuses to run a file that is still open for
+            // writing, which it is in a program another test starts at that moment.
+            let installed = std::process::Command::new("install")
+                .args(["-m", "755"])
+                .args([&text, &program])
+                .status()
+                .unwrap();
+            assert!(installed.success());
             let machine = Machine {
                 home: folder.to_path_buf(),
                 programs: vec![folder.to_path_buf(), "/bin".into(), "/usr/bin".into()],
