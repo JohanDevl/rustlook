@@ -25,8 +25,11 @@ name: Release
 # files by their names: changing one here means changing `Package::file_name` in
 # crates/rustlook-core/src/update.rs too.
 #
+# The macOS files are signed and notarized once the secrets of packaging/macos/SIGNING.md are
+# set, and signed ad hoc until then.
+#
 # Started by hand (workflow_dispatch), it builds the same files as workflow artifacts and
-# publishes nothing. Such a build has no tag, so it does not look for updates.
+# publishes nothing, never signed by Apple. Such a build has no tag, so it does not look for updates.
 on:
   push:
     branches: [main, develop]
@@ -216,7 +219,11 @@ jobs:
     needs: version
     if: needs.version.outputs.build == 'true'
     runs-on: macos-latest
-    timeout-minutes: 90
+    # Apple takes minutes to notarize, sometimes much longer: macos.sh waits up to 30 minutes,
+    # twice.
+    timeout-minutes: 150
+    outputs:
+      signed: ${{ steps.signing.outputs.signed }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -226,13 +233,33 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           key: release
-      - name: Build and package
+      - name: Build
         env:
           RUSTLOOK_BUILD: ${{ needs.version.outputs.tag }}
           RUSTLOOK_BUILD_TIME: ${{ needs.version.outputs.commit_time }}
+          MACOS_STEP: build
+        run: scripts/package/macos.sh
+      # Signs and notarizes with the secrets of packaging/macos/SIGNING.md, on main and develop
+      # only: a build by hand can come from any branch. Without any secret, the packages are
+      # signed ad hoc. After the build, so that no build script runs with the key at hand.
+      - name: Prepare the signing
+        id: signing
+        env:
+          MACOS_CERTIFICATE: ${{ github.event_name == 'push' && secrets.MACOS_CERTIFICATE || '' }}
+          MACOS_CERTIFICATE_PASSWORD: ${{ github.event_name == 'push' && secrets.MACOS_CERTIFICATE_PASSWORD || '' }}
+          MACOS_NOTARY_KEY: ${{ github.event_name == 'push' && secrets.MACOS_NOTARY_KEY || '' }}
+          MACOS_NOTARY_KEY_ID: ${{ github.event_name == 'push' && secrets.MACOS_NOTARY_KEY_ID || '' }}
+          MACOS_NOTARY_ISSUER_ID: ${{ github.event_name == 'push' && secrets.MACOS_NOTARY_ISSUER_ID || '' }}
+        run: scripts/package/macos-keychain.sh create
+      - name: Package
+        env:
           VERSION: ${{ needs.version.outputs.version }}
           NAME: ${{ needs.version.outputs.name }}
+          MACOS_STEP: package
         run: scripts/package/macos.sh "$VERSION" "$NAME"
+      - name: Remove the signing key
+        if: always()
+        run: scripts/package/macos-keychain.sh delete
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: rustlook-macos
@@ -264,7 +291,13 @@ jobs:
         env:
           NIGHTLY: ${{ needs.version.outputs.nightly }}
           VERSION: ${{ needs.version.outputs.version }}
+          MACOS_SIGNED: ${{ needs.macos.outputs.signed }}
         run: |
+          if [ "$MACOS_SIGNED" = true ]; then
+            macos_first_time="It is signed and notarized by Apple."
+          else
+            macos_first_time="It is not signed by Apple, so macOS refuses to open it the first time: allow it in System Settings > Privacy & Security, Open Anyway."
+          fi
           if [ "$NIGHTLY" = true ]; then
             previous="$(git for-each-ref --count=1 --sort=-creatordate --format='%(refname:short)' 'refs/tags/v*')"
           else
@@ -280,7 +313,7 @@ jobs:
             echo
             echo "| OS | File |"
             echo "|---|---|"
-            echo "| macOS (Apple Silicon) | \`.dmg\`: open it and drag Rustlook to Applications. The first time, right click the app and choose Open: it is not signed by Apple. |"
+            echo "| macOS (Apple Silicon) | \`.dmg\`: open it and drag Rustlook to Applications. $macos_first_time |"
             echo "| Windows (x64) | \`-windows-x64.exe\`: run it. SmartScreen may warn that it is not signed: More info, Run anyway. |"
             echo "| Linux (x64) | \`.AppImage\` (make it executable and run it), or the \`.deb\`. A Chromium browser (Chrome, Chromium, Edge, Brave) must be installed. |"
             echo
