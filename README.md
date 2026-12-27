@@ -43,8 +43,8 @@
 > [!NOTE]
 > Early development. Rustlook reads, searches, files and writes mail on a Microsoft 365
 > mailbox, on Windows, Linux and macOS; every kind of change it makes was tried on a real one
-> first. The automatic replies and the invitations to meetings can only be looked at, until
-> changing them was tried too.
+> first, except the answers to invitations, which were not tried there yet. The automatic replies
+> can only be looked at, until changing them was tried too.
 > [ROADMAP.md](ROADMAP.md) says what works, what is missing and what comes next;
 > [PLAN.md](PLAN.md) tracks the milestones, the decisions and the open problems.
 
@@ -264,9 +264,8 @@ An invitation shows when and where the meeting takes place, what else is in your
 that time, and a button to join it online. You can accept it, accept it tentatively or decline
 it, add a message, propose another time, or change your calendar without telling the organizer.
 A button only prepares the answer: it leaves once you send it. A cancellation offers to remove
-the meeting from your calendar. For now this works in `rustlook --demo` only. On a real mailbox
-the meeting shows, and `o` opens Outlook on the web to answer: Rustlook refuses to until
-`rustlook-dev write-check --meetings` has tried it there.
+the meeting from your calendar. These answers were not tried on a real mailbox yet: check the first
+ones in Outlook on the web, which `o` opens.
 
 Closing the window leaves Rustlook running: its icon in the menu bar (macOS) or in the
 notification area (Windows, Linux) brings the window back, and so does starting Rustlook

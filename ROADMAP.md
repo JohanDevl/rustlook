@@ -114,7 +114,7 @@ Milestones, decisions and open problems are in [PLAN.md](PLAN.md).
 | Feature | State | Note |
 |---|---|---|
 | See the calendar | Missing | Read-only first |
-| Answer an invitation | Partial | When, where, conflicts, link to join, answers with a message or another time, cancellations. On a real mailbox the meeting shows but is not answered yet: `rustlook-dev write-check --meetings` has to try it first. Not tried on a real invitation |
+| Answer an invitation | Partial | When, where, conflicts, link to join, answers with a message or another time, cancellations. Allowed on a real mailbox, but the answers were not tried there yet: `rustlook-dev write-check --meetings` does it. No "Follow", which Outlook on the web has |
 | Meeting reminders | Missing | |
 | Contacts, profile card | Partial | A click on the sender or a recipient shows what the directory knows of them. No list of contacts, and the manager is not told |
 

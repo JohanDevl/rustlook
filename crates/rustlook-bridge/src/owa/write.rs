@@ -9,7 +9,8 @@
 //!
 //! The Outlook Web source only calls this module for the kinds of writes it was explicitly
 //! allowed, and the app only allows a request once it has been tried on a real mailbox with
-//! its owner watching (`PROVEN` and `THREADED_REPLIES_PROVEN` in `rustlook-core`).
+//! its owner watching (`PROVEN` and `THREADED_REPLIES_PROVEN` in `rustlook-core`). Answers to
+//! invitations are the one exception, allowed before their trial.
 
 use serde_json::{Value, json};
 
