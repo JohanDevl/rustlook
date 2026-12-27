@@ -61,7 +61,7 @@ mailbox. `[updates] check = false`, or the switch in Settings, stops these reque
 and copies built from source make none.
 
 Nothing is downloaded before you click. The file comes over HTTPS, and is installed only if its
-size and its SHA-256 are the ones GitHub gives for it. The files are not signed: an update is
+size and its SHA-256 are the ones GitHub gives for it. Rustlook does not check who signed it: an update is
 worth what a download from the releases page is worth, no more. Someone who controls the
 repository controls both the file and its checksum. The Debian package is installed as root by
 `apt-get`, after the system asked for your password.

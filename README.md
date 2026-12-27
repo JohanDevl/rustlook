@@ -123,8 +123,9 @@ Each [release](https://github.com/JohanDevl/rustlook/releases) has ready-made fi
 | Windows (x64) | `rustlook-<version>-windows-x64.exe`: a single program, nothing to install |
 | Linux (x64) | `rustlook-<version>-linux-x86_64.AppImage` (make it executable, run it), or `rustlook_<version>_amd64.deb` |
 
-They are not signed by Apple or Microsoft: macOS asks to confirm the first opening (right
-click the app, Open), and Windows SmartScreen may warn (More info, Run anyway).
+The Windows files are not signed: SmartScreen may warn (More info, Run anyway). The notes of each
+release say whether its macOS files are signed by Apple. If they are not, macOS refuses to open
+Rustlook the first time: allow it in System Settings > Privacy & Security, **Open Anyway**.
 `SHA256SUMS.txt` gives the checksum of each file. `rustlook-dev`, also in each release, runs
 the read and write checks that try Rustlook on a new machine.
 
@@ -135,6 +136,7 @@ every push to `main`, `.github/workflows/release.yml` reads that version: if the
 (`scripts/package/`), creates the tag on that commit and publishes the release. A version
 with a suffix (`0.3.0-rc.1`) gives a pre-release. A pull request to `main` that does not change
 the version, or that takes one already released, cannot be merged.
+[Signing the macOS packages](packaging/macos/SIGNING.md) says how to have them signed by Apple.
 
 Every push to `develop` builds the same files as a **nightly**, to try what comes next before it
 is released: a [pre-release](https://github.com/JohanDevl/rustlook/releases) named
