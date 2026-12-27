@@ -741,12 +741,12 @@ fn the_app_only_writes_what_was_proven_on_a_real_mailbox() {
     assert_eq!(proven(Writes::ALL), PROVEN);
     assert_eq!(proven(Writes::NONE), Writes::NONE);
     // Every kind was tried on a real mailbox with its owner (see PLAN.md), except changing
-    // the automatic replies and answering an invitation.
+    // the automatic replies, which stays off, and answering an invitation, which the owner
+    // of the project allowed before its trial.
     assert_eq!(
         PROVEN,
         Writes {
             replies: false,
-            meetings: false,
             ..Writes::ALL
         }
     );

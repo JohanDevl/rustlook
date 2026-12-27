@@ -228,7 +228,8 @@ travail locales, non versionnées.
     la famille n'est pas permise, avant de toucher le cache ou le serveur. Sur Outlook Web,
     l'application n'accorde que l'intersection des réglages (`[mailbox] writes`, tout par
     défaut, `[]` pour la lecture seule) et de la liste `PROVEN` du code. Les cinq
-    familles y sont depuis les essais `write-check` des 2026-12-16 et 2026-12-17.
+    familles y sont depuis les essais `write-check` des 2026-12-16 et 2026-12-17. Seule
+    exception : les réponses aux invitations, permises avant leur essai (décision 42).
 18. **Windows : WebView2 par défaut, Chromium au choix.** WebView2 perd les cookies de
     session à l'arrêt, quoi qu'on fasse (marque de crash, `--restore-last-session`, attente
     de 40 s avant l'arrêt : trois essais en CI, même résultat). Rendre ces cookies
@@ -406,8 +407,9 @@ travail locales, non versionnées.
     - Les détails sont lus à part du corps (`GetItem` avec toutes les propriétés, puis l'élément
       du calendrier) : s'ils échouent, le message s'ouvre quand même. Le cache les garde.
     - Écritures : `CreateItem` avec `AcceptItem`, `TentativelyAcceptItem`, `DeclineItem` ou
-      `RemoveItem`. Formes EWS standard, **non capturées**. Famille `meetings`, **pas encore**
-      dans `PROVEN` : sur une vraie boîte la carte s'affiche, sans ses boutons de réponse.
+      `RemoveItem`. Formes EWS standard, **non capturées**. Famille `meetings`, dans `PROVEN`
+      depuis le 2026-12-27 **avant son essai**, par choix de l'utilisateur : seule exception à
+      la décision 17.
     - Le lien pour rejoindre vient de l'expéditeur : seules les pages `https` de Teams, Zoom,
       Google Meet et Webex ont un bouton.
     - Les agents ne peuvent pas répondre aux invitations.
@@ -445,8 +447,12 @@ travail locales, non versionnées.
   doit d'abord en envoyer, avec pour objet « Rustlook write check » suivi de `accept`,
   `tentative`, `decline`, `propose`, `silent` ou `remove` (cette dernière ensuite annulée).
   L'essai dit ce qui n'a pas été essayé. `write-check --clean --moves` supprime aussi ces
-  invitations : ne pas le lancer avant l'essai. Quand tout a passé, `meetings` passe à `true` dans
-  `PROVEN`. La lecture des détails n'a pas non plus été vue sur une vraie invitation.
+  invitations : ne pas le lancer avant l'essai. Les réponses sont déjà permises dans
+  l'application (décision 42) : si un cas échoue, le corriger ou remettre `meetings` à `false`
+  dans `PROVEN`. Un premier lancement, le 2026-12-27, n'a trouvé aucune invitation à essayer.
+- **Lieu absent de la carte** : sur une vraie invitation, la date et les conflits s'affichent,
+  mais pas le lieu qu'Outlook sur le web montre. Il faut la réponse réelle de `GetItem`.
+- **« Suivre » manque** parmi les réponses : la requête d'Outlook sur le web reste à capturer.
 - **Marques et déplacements prouvés sur un brouillon de l'outil**, et la suppression sur
   des messages reçus et envoyés : les mêmes requêtes servent aux autres messages, mais
   l'usage réel dans l'application reste à observer.
