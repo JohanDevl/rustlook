@@ -5,8 +5,11 @@ use std::sync::Arc;
 use rustlook_core::config;
 use rustlook_core::demo::DemoSource;
 use rustlook_core::engine::{EngineError, MailEngine, SyncOptions};
+use rustlook_core::meetings::{MeetingAnswer, MeetingReply};
 use rustlook_core::source::BodyContent;
-use rustlook_store::{FolderKind, NewMessage, OutboxState, Recipient, SearchQuery, Store};
+use rustlook_store::{
+    FolderKind, MessageKind, NewMessage, OutboxState, Recipient, SearchQuery, Standing, Store,
+};
 
 /// 2027-01-15T12:00:00Z
 const NOW: i64 = 1_800_014_400_000;
@@ -1809,4 +1812,166 @@ async fn a_photo_and_its_absence_are_asked_for_once_and_kept_offline() {
             .is_err(),
         "never asked, and the server is away"
     );
+}
+
+// ---------------------------------------------------------------------------------------
+// Meetings
+// ---------------------------------------------------------------------------------------
+
+/// The demo mailbox with its messages about meetings, after a sync.
+async fn with_meetings() -> World {
+    let world = World::new(0, options(50, 50, 20)).await;
+    world.source.add_sample_meetings(NOW);
+    world.engine.sync(world.account).await.unwrap();
+    world.source.clear_calls();
+    world
+}
+
+#[tokio::test]
+async fn an_invitation_tells_its_meeting_and_the_cache_keeps_it() {
+    let world = with_meetings().await;
+    let id = world.id("demo-invitation");
+    assert_eq!(
+        world.message("demo-invitation").kind,
+        Some(MessageKind::Invitation)
+    );
+    world.engine.body(id).await.unwrap();
+    let meeting = world.engine.meeting(id).await.unwrap().unwrap();
+    assert_eq!(meeting.location, "Room Turing");
+    assert_eq!(meeting.standing, Standing::Unanswered);
+    assert_eq!(
+        meeting.join_url.as_deref(),
+        Some("https://teams.microsoft.com/l/meetup-join/demo"),
+        "found in the text of the invitation"
+    );
+
+    world.source.set_offline(true);
+    assert_eq!(
+        world.engine.meeting(id).await.unwrap().as_ref(),
+        Some(&meeting),
+        "offline, the cache answers"
+    );
+    assert!(
+        world.engine.meeting(world.id("demo-series")).await.is_err(),
+        "never read, and the server is away"
+    );
+    assert_eq!(
+        world.engine.meeting(world.id("demo-02")).await.unwrap(),
+        None,
+        "a message like any other asks nothing"
+    );
+}
+
+#[tokio::test]
+async fn an_answer_goes_out_once_after_what_was_waiting() {
+    let world = with_meetings().await;
+    let id = world.id("demo-invitation");
+    world.engine.meeting(id).await.unwrap();
+    world.engine.mark_read(&[id], true).unwrap();
+    world.source.clear_calls();
+    let reply = MeetingReply {
+        comment: "See you there".into(),
+        ..MeetingReply::new(MeetingAnswer::Accept)
+    };
+    world.engine.answer_meeting(id, &reply).await.unwrap();
+    let calls = world.source.calls();
+    assert_eq!(calls.len(), 2, "{calls:?}");
+    assert_eq!(calls[1], "answer_meeting demo-invitation");
+    assert_eq!(
+        world.source.answers(),
+        [("demo-invitation".to_owned(), reply)]
+    );
+    assert_eq!(
+        world.engine.cached_meeting(id).unwrap().unwrap().standing,
+        Standing::Accepted
+    );
+}
+
+#[tokio::test]
+async fn an_answer_that_fails_is_not_tried_again() {
+    let world = with_meetings().await;
+    let id = world.id("demo-invitation");
+    world.engine.meeting(id).await.unwrap();
+    world.source.set_offline(true);
+    let reply = MeetingReply::new(MeetingAnswer::Decline);
+    assert!(world.engine.answer_meeting(id, &reply).await.is_err());
+    world.source.set_offline(false);
+    world.engine.sync(world.account).await.unwrap();
+    assert!(world.source.answers().is_empty());
+    assert_eq!(
+        world.engine.cached_meeting(id).unwrap().unwrap().standing,
+        Standing::Unanswered
+    );
+}
+
+#[tokio::test]
+async fn only_what_calls_for_an_answer_gets_one() {
+    let world = with_meetings().await;
+    let accept = MeetingReply::new(MeetingAnswer::Accept);
+    for other in ["demo-02", "demo-answer", "demo-cancelled"] {
+        let error = world
+            .engine
+            .answer_meeting(world.id(other), &accept)
+            .await
+            .unwrap_err();
+        assert!(matches!(error, EngineError::NotThatMeeting(_)), "{error}");
+    }
+    let nonsense = MeetingReply {
+        proposed: Some((NOW, NOW - HOUR)),
+        ..MeetingReply::new(MeetingAnswer::Tentative)
+    };
+    let error = world
+        .engine
+        .answer_meeting(world.id("demo-invitation"), &nonsense)
+        .await
+        .unwrap_err();
+    assert!(matches!(error, EngineError::WrongProposal), "{error}");
+    assert!(world.source.answers().is_empty());
+    assert!(
+        world.source.calls().is_empty(),
+        "{:?}",
+        world.source.calls()
+    );
+}
+
+#[tokio::test]
+async fn a_meeting_called_off_leaves_the_calendar_and_its_message_the_inbox() {
+    let world = with_meetings().await;
+    let id = world.id("demo-cancelled");
+    world.engine.meeting(id).await.unwrap();
+    world.engine.remove_meeting(id).await.unwrap();
+    assert!(!world.engine.cached_meeting(id).unwrap().unwrap().can_remove);
+    let error = world
+        .engine
+        .remove_meeting(world.id("demo-invitation"))
+        .await
+        .unwrap_err();
+    assert!(matches!(error, EngineError::NotThatMeeting(_)), "{error}");
+}
+
+#[tokio::test]
+async fn a_message_cached_before_meetings_were_known_is_looked_at_once_more() {
+    let world = World::new(0, options(50, 50, 20)).await;
+    // As in a cache of an earlier version: the list did not say what the message is.
+    world
+        .source
+        .edit_message("demo-02", |message| message.kind = None);
+    world.engine.sync(world.account).await.unwrap();
+    let id = world.id("demo-02");
+    let store = &world.store;
+    store.set_body(id, "<p>Kept</p>", "Kept").unwrap();
+    store.set_rich_body(id, "<p>Kept</p>").unwrap();
+    store.set_sender_internal(id, false).unwrap();
+    assert_eq!(world.message("demo-02").kind, None);
+
+    world.source.set_offline(true);
+    let kept = world.engine.body(id).await.unwrap();
+    assert_eq!(kept.html, "<p>Kept</p>", "offline, it still opens");
+    world.source.set_offline(false);
+    world.engine.body(id).await.unwrap();
+    assert_eq!(world.message("demo-02").kind, Some(MessageKind::Message));
+
+    world.source.clear_calls();
+    world.engine.body(id).await.unwrap();
+    assert!(world.source.calls().is_empty(), "known from now on");
 }

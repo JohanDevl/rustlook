@@ -14,7 +14,7 @@ des fonctionnalités, comparé à Outlook, est dans [ROADMAP.md](ROADMAP.md).
 | **M3** | UI de lecture GPUI, au clavier | **Fait** (macOS vérifié ici, Windows et Linux par l'utilisateur) : dossiers, lecture, lu/non lu, suivi, archiver, supprimer, déplacer, au clavier ; chaque requête prouvée sur la vraie boîte. L'affichage du vrai courrier reste à valider par l'utilisateur |
 | **M4** | Recherche locale (FTS5) et serveur | **Fait** (macOS vérifié ici, Windows et Linux par l'utilisateur) : recherche locale avec opérateurs et surlignage, complément serveur fusionné sans doublon, vérifié sur la vraie boîte |
 | **M5** | Rédaction : nouveau message, réponses, transfert, brouillons, pièces jointes | **Fait** (macOS vérifié ici, Windows et Linux par l'utilisateur) : pièces jointes par `CreateAttachment` (une par fichier, à l'envoi, sans doublon après un échec), prouvées sur la vraie boîte le 2026-12-17 (`write-check --drafts --attachments --send-to-self --moves` : ajout, pas de doublon, envoi à soi-même reçu avec son fichier). Réponses et transferts créés à partir de l'original côté serveur (décision 37), prouvés sur la vraie boîte le 2026-12-18. Brouillon et envoi prouvés sur la vraie boîte (envoi à soi-même) |
-| M6 | Temps réel et notifications (bonus) | **En cours** : notifications, son, nombre de non lus et « Ne pas déranger » faits (décision 42), testés dans la fenêtre de test, à essayer à la main sur les trois OS. Reste le temps réel : le courrier est relevé toutes les 30 s ou 5 min |
+| M6 | Temps réel et notifications (bonus) | **En cours** : notifications, son, nombre de non lus et « Ne pas déranger » faits (décision 43), testés dans la fenêtre de test, à essayer à la main sur les trois OS. Reste le temps réel : le courrier est relevé toutes les 30 s ou 5 min |
 | M7 | Calendrier en lecture seule (bonus) | À faire |
 | M8 | Agents IA (bonus) | **Construit, à essayer sur la vraie boîte** : serveur MCP local (lecture par dossier ; brouillons, envoi, déplacement, suppression, chacun avec sa permission, tout désactivé par défaut), configuration en un clic de cinq clients, réponse rédigée par Claude Code ou Codex (`w`). Testé sur la boîte de démo en HTTP réel, et avec de faux agents (décision 39) |
 | M9 | Packaging et finitions (bonus) | **En cours** : releases automatiques à chaque push sur `main` qui porte une nouvelle version de `Cargo.toml` : tag `v<version>` créé puis release publiée (`.github/workflows/release.yml`) : `.dmg`/`.zip` de `Rustlook.app` (macOS arm64), `.exe` (Windows x64), AppImage, `.deb`, `.tar.gz` (Linux x64, Ubuntu 22.04), `rustlook-dev` pour chaque OS, sommes SHA-256, notes générées. Chaque push sur `develop` publie les mêmes fichiers en pré-release `nightly-<date>-<heure>` (UTC). **v0.1.0 et v0.2.0 publiées le 2026-12-17** (9 fichiers chacune). Paquet macOS lancé en local (signature ad hoc, icône, bundle) ; fichiers Windows et Linux contrôlés dans leur forme et leur contenu, pas encore lancés sur ces OS. Mises à jour depuis l'application, canaux stable et nightly. Reste : signature Apple et Microsoft, `.msi`, captures d'écran |
@@ -145,7 +145,7 @@ teste et vérifie les moteurs sur les trois OS à chaque commit.
   - `write-check` : essaie les écritures sur un brouillon que l'outil crée lui-même,
     adressé au propriétaire de la boîte, et relit la boîte après chaque étape ; chaque
     famille demande son option (`--drafts`, `--marks`, `--moves`, `--send-to-self`,
-    `--attachments`, `--replies`, `--settings`, `--automatic-replies`), qui vaut accord de l'utilisateur. Lancé les 2026-12-16,
+    `--attachments`, `--replies`, `--settings`, `--automatic-replies`, `--meetings`), qui vaut accord de l'utilisateur. Lancé les 2026-12-16,
     2026-12-17 et 2026-12-18 (`--replies`) ;
   - `read-check` : lit la vraie boîte comme le fait l'application (propriétaire, dossiers,
     liste de la boîte de réception, corps, sync dans un cache jetable) et dit ce qui a
@@ -246,7 +246,8 @@ travail locales, non versionnées.
 20. **Rien ne part sans confirmation.** L'envoi passe par un seul appel du moteur
     (`send_draft`), que seule la boîte de dialogue de confirmation déclenche, sauf si
     l'utilisateur a donné aux agents le droit d'envoyer (décision 39). Un envoi
-    échoué laisse le brouillon et n'est jamais rejoué tout seul.
+    échoué laisse le brouillon et n'est jamais rejoué tout seul. Une réponse à une invitation
+    se confirme dans sa carte (décision 42).
 21. **Le brouillon vit sur le serveur**, dans le dossier Brouillons, comme dans Outlook :
     enregistré 1,5 s après la dernière frappe, les appels en file pour ne jamais créer
     deux brouillons. `Échap` ferme et garde, l'abandon supprime aussi côté serveur.
@@ -392,7 +393,25 @@ travail locales, non versionnées.
     suppression ne touche jamais le message de même numéro d'une autre. Un nouveau message doit
     nommer sa boîte dès qu'il y en a plusieurs ; une réponse part de celle du message. Retirer
     une boîte retire aussi son accès, car son numéro peut resservir.
-42. **Notifications par GPUI, décidées par le moteur.** GPUI sait déjà afficher une notification
+42. **Invitations : une carte au-dessus du message, et une réponse en deux temps** (à la demande
+    de l'utilisateur, d'après Outlook sur le web). La carte dit quand, où, qui organise, ce qui
+    est en conflit, et la réponse déjà donnée ; elle montre aussi les réponses reçues, avec
+    l'heure proposée, et les annulations.
+    - Un bouton (ou `y`, `t`, `n`) prépare la réponse dans la carte : message, e-mail ou non à
+      l'organisateur, autre heure. Rien ne part avant « Envoyer la réponse » : c'est la
+      confirmation de la décision 20, sans boîte de dialogue de plus. Le formulaire est dans la
+      carte parce que la web view recouvre tout ce qui flotterait sur le message.
+    - La réponse part tout de suite et ne passe pas par l'outbox, comme un envoi : elle n'est
+      jamais rejouée. Après un échec, Rustlook demande de regarder le calendrier.
+    - Les détails sont lus à part du corps (`GetItem` avec toutes les propriétés, puis l'élément
+      du calendrier) : s'ils échouent, le message s'ouvre quand même. Le cache les garde.
+    - Écritures : `CreateItem` avec `AcceptItem`, `TentativelyAcceptItem`, `DeclineItem` ou
+      `RemoveItem`. Formes EWS standard, **non capturées**. Famille `meetings`, **pas encore**
+      dans `PROVEN` : sur une vraie boîte la carte s'affiche, sans ses boutons de réponse.
+    - Le lien pour rejoindre vient de l'expéditeur : seules les pages `https` de Teams, Zoom,
+      Google Meet et Webex ont un bouton.
+    - Les agents ne peuvent pas répondre aux invitations.
+43. **Notifications par GPUI, décidées par le moteur.** GPUI sait déjà afficher une notification
     du système sur les trois OS : aucune dépendance de plus.
     - Le moteur dit ce qui est nouveau (`take_arrivals`) : non lu, dans la boîte de réception,
       reçu après le plus récent message connu (à dix minutes près), et inconnu des autres
@@ -421,6 +440,13 @@ travail locales, non versionnées.
   --automatic-replies` et l'accord du propriétaire de la boîte. L'essai refuse de démarrer tant
   qu'elles sont activées.
   Ensuite seulement, `replies` passe à `true` dans `PROVEN`.
+- **Réponses aux invitations à essayer** avec `rustlook-dev write-check --meetings` et l'accord
+  du propriétaire de la boîte. On ne peut pas répondre à sa propre invitation : un autre compte
+  doit d'abord en envoyer, avec pour objet « Rustlook write check » suivi de `accept`,
+  `tentative`, `decline`, `propose`, `silent` ou `remove` (cette dernière ensuite annulée).
+  L'essai dit ce qui n'a pas été essayé. `write-check --clean --moves` supprime aussi ces
+  invitations : ne pas le lancer avant l'essai. Quand tout a passé, `meetings` passe à `true` dans
+  `PROVEN`. La lecture des détails n'a pas non plus été vue sur une vraie invitation.
 - **Marques et déplacements prouvés sur un brouillon de l'outil**, et la suppression sur
   des messages reçus et envoyés : les mêmes requêtes servent aux autres messages, mais
   l'usage réel dans l'application reste à observer.

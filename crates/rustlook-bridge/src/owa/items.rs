@@ -6,6 +6,7 @@ use serde_json::{Value, json};
 use crate::bridge::Bridge;
 use crate::error::BridgeError;
 use crate::owa::ews::{envelope, folder_id, parse_date, property, response_message};
+use crate::owa::meetings::{self, ItemKind};
 use crate::owa::service_request;
 use crate::request::Request;
 
@@ -127,6 +128,8 @@ pub struct MessageSummary {
     /// `Low`, `Normal` or `High`.
     pub importance: String,
     pub size: i64,
+    /// Whether it is about a meeting. `None` when the answer does not say.
+    pub kind: Option<ItemKind>,
 }
 
 impl From<RawMessage> for MessageSummary {
@@ -158,6 +161,7 @@ impl From<RawMessage> for MessageSummary {
             has_attachments: raw.has_attachments,
             importance: raw.importance.unwrap_or_else(|| "Normal".to_owned()),
             size: raw.size,
+            kind: None,
         }
     }
 }
@@ -215,7 +219,10 @@ pub fn parse_items(answer: &Value) -> Result<MessagePage, BridgeError> {
         }
         let message = serde_json::from_value::<RawMessage>(item.clone())
             .map_err(|error| BridgeError::Decode(format!("message: {error}")))?;
-        messages.push(MessageSummary::from(message));
+        messages.push(MessageSummary {
+            kind: meetings::kind_of(item),
+            ..MessageSummary::from(message)
+        });
     }
     Ok(MessagePage {
         messages,
@@ -277,6 +284,8 @@ mod tests {
         assert!(!first.is_read && first.is_flagged && !first.has_attachments);
         assert_eq!(first.importance, "High");
         assert!(first.change_key.is_some() && first.conversation_id.is_some());
+
+        assert_eq!(first.kind, Some(ItemKind::Message));
 
         assert!(!first.from_internal, "an outside address");
         assert!(page.messages[1].has_attachments);

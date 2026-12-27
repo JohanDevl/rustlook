@@ -8,7 +8,7 @@ Milestones, decisions and open problems are in [PLAN.md](PLAN.md).
 - **Partial**: works with the limit the note gives.
 - **Missing**: nothing in the app yet.
 
-**Parity: 50 %** (18 done, 21 partial, 18 missing of 57). Partial counts half.
+**Parity: 51 %** (18 done, 22 partial, 17 missing of 57). Partial counts half.
 
 | Area | Parity | Done | Partial | Missing |
 |---|---|---|---|---|
@@ -18,7 +18,7 @@ Milestones, decisions and open problems are in [PLAN.md](PLAN.md).
 | [Writing](#writing) | 46 % | 4 | 3 | 5 |
 | [Search and navigation](#search-and-navigation) | 100 % | 4 | 0 | 0 |
 | [Notifications](#notifications) | 40 % | 0 | 4 | 1 |
-| [Calendar and people](#calendar-and-people) | 13 % | 0 | 1 | 3 |
+| [Calendar and people](#calendar-and-people) | 25 % | 0 | 2 | 2 |
 | [Look and settings](#look-and-settings) | 67 % | 1 | 2 | 0 |
 
 ## Next
@@ -114,7 +114,7 @@ Milestones, decisions and open problems are in [PLAN.md](PLAN.md).
 | Feature | State | Note |
 |---|---|---|
 | See the calendar | Missing | Read-only first |
-| Answer an invitation | Missing | Opens in Outlook on the web with `o` |
+| Answer an invitation | Partial | When, where, conflicts, link to join, answers with a message or another time, cancellations. On a real mailbox the meeting shows but is not answered yet: `rustlook-dev write-check --meetings` has to try it first. Not tried on a real invitation |
 | Meeting reminders | Missing | |
 | Contacts, profile card | Partial | A click on the sender or a recipient shows what the directory knows of them. No list of contacts, and the manager is not told |
 

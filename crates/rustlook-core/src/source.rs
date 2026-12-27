@@ -7,9 +7,10 @@ use rustlook_bridge::BridgeError;
 use rustlook_bridge::engine::BoxFuture;
 pub use rustlook_bridge::owa::personas::{Detail, DetailKind};
 pub use rustlook_bridge::settings::{Area, Key, Kind, Settings, Value};
-use rustlook_store::{NewAttachment, NewFolder, NewMessage, Recipient};
+use rustlook_store::{Meeting, MessageKind, NewAttachment, NewFolder, NewMessage, Recipient};
 
 use crate::compose::{CarriedFile, OutgoingMessage};
+use crate::meetings::MeetingReply;
 
 /// Why a call to the mailbox failed, from the point of view of what to do next.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -74,6 +75,8 @@ pub struct FetchedBody {
     pub recipients: Option<Recipients>,
     /// Whether the sender is a colleague, when the server says it with the body.
     pub sender_internal: Option<bool>,
+    /// Whether the message is about a meeting: the message always says it.
+    pub kind: MessageKind,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -112,6 +115,8 @@ pub enum WriteKind {
     Settings,
     /// Changing the automatic replies: mail leaves with them, so they are a kind of their own.
     Replies,
+    /// Answering invitations, which changes the calendar and may tell the organizer.
+    Meetings,
 }
 
 impl WriteKind {
@@ -135,6 +140,7 @@ pub struct Writes {
     pub attachments: bool,
     pub settings: bool,
     pub replies: bool,
+    pub meetings: bool,
 }
 
 impl Writes {
@@ -146,6 +152,7 @@ impl Writes {
         attachments: false,
         settings: false,
         replies: false,
+        meetings: false,
     };
     pub const ALL: Writes = Writes {
         marks: true,
@@ -155,6 +162,7 @@ impl Writes {
         attachments: true,
         settings: true,
         replies: true,
+        meetings: true,
     };
 
     pub fn allows(self, kind: WriteKind) -> bool {
@@ -166,6 +174,7 @@ impl Writes {
             WriteKind::Attachments => self.attachments,
             WriteKind::Settings => self.settings,
             WriteKind::Replies => self.replies,
+            WriteKind::Meetings => self.meetings,
         }
     }
 
@@ -179,6 +188,7 @@ impl Writes {
             attachments: self.attachments && other.attachments,
             settings: self.settings && other.settings,
             replies: self.replies && other.replies,
+            meetings: self.meetings && other.meetings,
         }
     }
 
@@ -192,6 +202,7 @@ impl Writes {
             WriteKind::Attachments => self.attachments = true,
             WriteKind::Settings => self.settings = true,
             WriteKind::Replies => self.replies = true,
+            WriteKind::Meetings => self.meetings = true,
         }
         self
     }
@@ -231,6 +242,10 @@ pub trait Session: Send + Sync {
     /// Closes the connection and forgets the session: the user signs in from nothing the
     /// next time, with any account.
     fn forget(&self) -> BoxFuture<'_, ()>;
+}
+
+fn no_calendar() -> SourceError {
+    SourceError::Refused("this mailbox has no calendar".into())
 }
 
 /// A mailbox on a server.
@@ -316,8 +331,31 @@ pub trait MailSource: Send + Sync {
     }
 
     /// Sends a saved draft, as it is written in `message` (which names the draft), with its
-    /// files. This is the one call that mail leaves with.
+    /// files. With [`MailSource::answer_meeting`], this is the one call that mail leaves with.
     fn send_draft<'a>(&'a self, message: &'a OutgoingMessage) -> BoxFuture<'a, SourceResult<()>>;
+
+    /// The meeting a message is about, with what the calendar knows of it.
+    fn meeting<'a>(&'a self, remote_id: &'a str) -> BoxFuture<'a, SourceResult<Meeting>> {
+        let _ = remote_id;
+        Box::pin(async { Err(no_calendar()) })
+    }
+
+    /// Answers the invitation `remote_id`. The calendar follows, and the organizer gets the
+    /// answer when `reply` says so. The server may file the invitation away.
+    fn answer_meeting<'a>(
+        &'a self,
+        remote_id: &'a str,
+        reply: &'a MeetingReply,
+    ) -> BoxFuture<'a, SourceResult<()>> {
+        let _ = (remote_id, reply);
+        Box::pin(async { Err(no_calendar()) })
+    }
+
+    /// Takes the meeting that the message `remote_id` calls off out of the calendar.
+    fn remove_meeting<'a>(&'a self, remote_id: &'a str) -> BoxFuture<'a, SourceResult<()>> {
+        let _ = remote_id;
+        Box::pin(async { Err(no_calendar()) })
+    }
 
     /// Searches the whole mailbox on the server, newest first. This complements the search
     /// of the cache, which only knows what was synced.

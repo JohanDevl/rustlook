@@ -121,6 +121,81 @@ pub fn create_response_request(
     save_new_item(item, message)
 }
 
+/// The answer to an invitation.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MeetingAnswer {
+    Accept,
+    Tentative,
+    Decline,
+}
+
+impl MeetingAnswer {
+    fn item_type(self) -> &'static str {
+        match self {
+            MeetingAnswer::Accept => "AcceptItem:#Exchange",
+            MeetingAnswer::Tentative => "TentativelyAcceptItem:#Exchange",
+            MeetingAnswer::Decline => "DeclineItem:#Exchange",
+        }
+    }
+}
+
+/// Answers an invitation: the calendar follows, and the server files the invitation away.
+///
+/// With `notify`, the answer leaves for the organizer, with `html` as its text and the new
+/// time `proposed` (Unix milliseconds), if any. Otherwise only the calendar changes. Like a
+/// send, it is never retried. `invitation` needs its current version, as for a reply.
+pub fn answer_meeting_request(
+    invitation: &ItemRef,
+    answer: MeetingAnswer,
+    html: Option<&str>,
+    proposed: Option<(i64, i64)>,
+    notify: bool,
+) -> Result<Request, BridgeError> {
+    let mut item = json!({
+        "__type": answer.item_type(),
+        "ReferenceItemId": versioned_item_id(invitation),
+    });
+    if let Some(html) = html {
+        item["Body"] = body(html);
+    }
+    if let Some((start, end)) = proposed {
+        item["ProposedStart"] = json!(exchange_date(start)?);
+        item["ProposedEnd"] = json!(exchange_date(end)?);
+    }
+    let disposition = if notify {
+        "SendAndSaveCopy"
+    } else {
+        "SaveOnly"
+    };
+    Ok(create_calendar_answer(item, disposition))
+}
+
+/// Takes a meeting that was called off out of the calendar, from the message that says so.
+/// Tells nobody.
+pub fn remove_meeting_request(cancellation: &ItemRef) -> Request {
+    let item = json!({
+        "__type": "RemoveItem:#Exchange",
+        "ReferenceItemId": versioned_item_id(cancellation),
+    });
+    create_calendar_answer(item, "SaveOnly")
+}
+
+fn create_calendar_answer(item: Value, disposition: &str) -> Request {
+    let body = json!({
+        "Items": [item],
+        "ItemShape": id_only(),
+        "MessageDisposition": disposition,
+    });
+    service_request("CreateItem", envelope("CreateItem", body), false)
+}
+
+/// Unix milliseconds as Exchange writes a date, in UTC like the header of every call says.
+fn exchange_date(millis: i64) -> Result<String, BridgeError> {
+    jiff::Timestamp::from_second(millis.div_euclid(1000))
+        .map(|at| at.to_string())
+        .map_err(|error| BridgeError::Decode(format!("not a date: {error}")))
+}
+
 fn save_new_item(mut item: Value, message: &Outgoing) -> Request {
     for (name, value) in fields(message) {
         item[name] = value;
@@ -382,6 +457,61 @@ mod tests {
             );
             assert_eq!(item["BccRecipients"], json!([]));
         }
+    }
+
+    #[test]
+    fn an_invitation_is_answered_once_and_the_organizer_only_told_when_asked() {
+        let invitation = ItemRef {
+            id: "INVITATION".into(),
+            change_key: Some("CK-now".into()),
+        };
+        for (answer, item_type) in [
+            (MeetingAnswer::Accept, "AcceptItem:#Exchange"),
+            (MeetingAnswer::Tentative, "TentativelyAcceptItem:#Exchange"),
+            (MeetingAnswer::Decline, "DeclineItem:#Exchange"),
+        ] {
+            let told = answer_meeting_request(&invitation, answer, Some("<p>Oui</p>"), None, true);
+            let told = told.unwrap();
+            assert_eq!(told.headers["Action"], "CreateItem");
+            assert!(!told.idempotent, "an answer never leaves twice");
+            let body = body_of(&told);
+            assert_eq!(body["MessageDisposition"], "SendAndSaveCopy");
+            let item = &body["Items"][0];
+            assert_eq!(item["__type"], item_type);
+            assert_eq!(item["ReferenceItemId"]["Id"], "INVITATION");
+            assert_eq!(item["ReferenceItemId"]["ChangeKey"], "CK-now");
+            assert_eq!(item["Body"]["Value"], "<p>Oui</p>");
+            assert!(item.get("ProposedStart").is_none());
+
+            let quiet = answer_meeting_request(&invitation, answer, None, None, false).unwrap();
+            let body = body_of(&quiet);
+            assert_eq!(body["MessageDisposition"], "SaveOnly");
+            assert!(body["Items"][0].get("Body").is_none());
+        }
+    }
+
+    #[test]
+    fn another_time_is_proposed_in_utc() {
+        let request = answer_meeting_request(
+            &draft(),
+            MeetingAnswer::Tentative,
+            None,
+            Some((1_797_412_620_000, 1_797_416_220_000)),
+            true,
+        )
+        .unwrap();
+        let item = &body_of(&request)["Items"][0];
+        assert_eq!(item["ProposedStart"], "2026-12-16T09:17:00Z");
+        assert_eq!(item["ProposedEnd"], "2026-12-16T10:17:00Z");
+    }
+
+    #[test]
+    fn a_meeting_called_off_is_removed_without_telling_anybody() {
+        let request = remove_meeting_request(&draft());
+        let body = body_of(&request);
+        assert_eq!(body["Items"][0]["__type"], "RemoveItem:#Exchange");
+        assert_eq!(body["MessageDisposition"], "SaveOnly");
+        assert!(!request.idempotent);
     }
 
     #[test]

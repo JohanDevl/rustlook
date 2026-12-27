@@ -644,6 +644,7 @@ mod tests {
             change_key: None,
             has_body: true,
             sender_internal: false,
+            kind: Some(rustlook_store::MessageKind::Message),
         }
     }
 

@@ -78,7 +78,13 @@ where you left off" does in a browser. Rustlook itself reads and writes no cooki
 with WebView2 this is not possible; see the README.
 
 **Nothing is sent without you.** A message only leaves after you confirm it in a dialog, unless
-you gave AI agents the permission to send. A send that failed is never retried by itself.
+you gave AI agents the permission to send. The answer to an invitation leaves after a second
+click, on "Send the answer". A send or an answer that failed is never retried by itself. Agents
+cannot answer invitations.
+
+**The button that joins a meeting only opens known services.** The link comes from whoever wrote
+the invitation: only `https` pages of Teams, Zoom, Google Meet and Webex get the button, which
+says where it leads.
 
 **AI agents get nothing until you allow it.** The local MCP server is off by default. Turned on
 in Settings, it listens on `127.0.0.1` only. A request needs a random token of 256 bits and is

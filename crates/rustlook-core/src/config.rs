@@ -125,10 +125,12 @@ pub enum Write {
     Settings,
     /// Changing the automatic replies.
     Replies,
+    /// Answering invitations to meetings, after a confirmation each time.
+    Meetings,
 }
 
 impl Write {
-    pub const ALL: [Write; 7] = [
+    pub const ALL: [Write; 8] = [
         Write::Marks,
         Write::Moves,
         Write::Drafts,
@@ -136,6 +138,7 @@ impl Write {
         Write::Attachments,
         Write::Settings,
         Write::Replies,
+        Write::Meetings,
     ];
 
     /// What the engine calls this kind of change.
@@ -149,6 +152,7 @@ impl Write {
             Write::Attachments => WriteKind::Attachments,
             Write::Settings => WriteKind::Settings,
             Write::Replies => WriteKind::Replies,
+            Write::Meetings => WriteKind::Meetings,
         }
     }
 }
@@ -654,7 +658,7 @@ mod tests {
             }
         );
         let all = Config::parse(
-            "[mailbox]\nwrites = [\"marks\", \"moves\", \"drafts\", \"send\", \"attachments\", \"settings\", \"replies\"]",
+            "[mailbox]\nwrites = [\"marks\", \"moves\", \"drafts\", \"send\", \"attachments\", \"settings\", \"replies\", \"meetings\"]",
         );
         assert_eq!(all.unwrap().mailbox.permissions(), Writes::ALL);
         // A word that is not a kind of write is an error, not a silent permission.
