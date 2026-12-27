@@ -1,9 +1,38 @@
 <p align="center"><img src="assets/logo/rustlook-256.png" width="128" alt="The Rustlook logo: a letter sealed with a rust-coloured seal that has an eye"></p>
 
-# Rustlook
+<h1 align="center">Rustlook</h1>
 
-A native, keyboard-first client for Outlook (Microsoft 365), written in Rust with
-[GPUI](https://www.gpui.rs/). It targets Windows, Linux and macOS.
+<p align="center">
+  A native, keyboard-first client for Outlook (Microsoft 365),<br>
+  written in Rust with <a href="https://www.gpui.rs/">GPUI</a>, for Windows, Linux and macOS.
+</p>
+
+<p align="center">
+  <a href="https://github.com/JohanDevl/rustlook/releases/latest"><img src="https://img.shields.io/github/v/release/JohanDevl/rustlook?label=release&amp;color=b7410e" alt="Latest release"></a>
+  <a href="https://github.com/JohanDevl/rustlook/actions/workflows/ci.yml?query=branch%3Adevelop"><img src="https://img.shields.io/github/actions/workflow/status/JohanDevl/rustlook/ci.yml?branch=develop&amp;label=CI" alt="State of the CI on develop"></a>
+  <a href="https://github.com/JohanDevl/rustlook/actions/workflows/audit.yml"><img src="https://img.shields.io/github/actions/workflow/status/JohanDevl/rustlook/audit.yml?branch=develop&amp;label=audit" alt="State of the RustSec audit of the dependencies"></a>
+  <a href="#download"><img src="https://img.shields.io/badge/platforms-Windows%20%7C%20Linux%20%7C%20macOS-4c566a" alt="Platforms: Windows, Linux and macOS"></a>
+  <a href="#build-from-source"><img src="https://img.shields.io/badge/Rust-1.100%2B-4c566a?logo=rust" alt="Rust 1.100 or newer"></a>
+  <a href="#license"><img src="https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-4c566a" alt="License: MIT or Apache 2.0"></a>
+</p>
+
+<p align="center">
+  <a href="https://rustlook.johandev.com">Website</a> ·
+  <a href="#download">Download</a> ·
+  <a href="#using-it">Using it</a> ·
+  <a href="#settings">Settings</a> ·
+  <a href="#ai-agents">AI agents</a> ·
+  <a href="#build-from-source">Build from source</a> ·
+  <a href="ROADMAP.md">Roadmap</a> ·
+  <a href="SECURITY.md">Security</a>
+</p>
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/screenshots/dark.webp">
+    <img src="assets/screenshots/read.webp" width="900" alt="The Rustlook window: folders on the left, the inbox in the middle, and an open message about a release plan on the right">
+  </picture>
+</p>
 
 > [!WARNING]
 > Rustlook is an unofficial project. It is not affiliated with, endorsed by or supported by
@@ -17,6 +46,56 @@ A native, keyboard-first client for Outlook (Microsoft 365), written in Rust wit
 > first. The automatic replies can only be looked at, until saving them was tried too.
 > [ROADMAP.md](ROADMAP.md) says what works, what is missing and what comes next;
 > [PLAN.md](PLAN.md) tracks the milestones, the decisions and the open problems.
+
+## Highlights
+
+- **No app for an admin to approve.** You sign in to Outlook on the web as usual, and tokens
+  never leave that page ([how it works](#why)).
+- **Keyboard first.** Everything is reachable from the keyboard, and `Ctrl+K` (`Cmd+K` on
+  macOS) finds every command and folder.
+- **A local cache.** Synced mail stays readable offline, and search answers from it at once.
+- **Remote pictures under control.** By default, only those of colleagues load by themselves.
+- **Markdown for writing.** Drafts save themselves in your mailbox while you write.
+- **AI agents, if you want them.** A local MCP server, off by default, with a permission for
+  each kind of change.
+- **Updates from the app.** Stable or nightly, and nothing is installed before you click.
+
+## Screenshots
+
+These show `rustlook --demo`, an invented mailbox.
+
+<table>
+  <tr>
+    <td width="50%" valign="top">
+      <img src="assets/screenshots/palette.webp" alt="The command palette open over the inbox, listing commands with their keys"><br>
+      <b>Command palette</b><br>One shortcut leads to every command and every folder.
+    </td>
+    <td width="50%" valign="top">
+      <img src="assets/screenshots/search.webp" alt="Search results in the message list, with the matching words highlighted"><br>
+      <b>Search</b><br>Results come from the local cache, with the words found highlighted.
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <img src="assets/screenshots/write.webp" alt="A reply being written in Markdown in the pane on the right"><br>
+      <b>Write</b><br>Messages are typed in Markdown and sent as HTML.
+    </td>
+    <td width="50%" valign="top">
+      <img src="assets/screenshots/settings.webp" alt="The settings window on its Layout page, whose settings are shared with Outlook on the web"><br>
+      <b>Settings</b><br>Those of Rustlook and those of your mailbox, in one window.
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <img src="assets/screenshots/read.webp" alt="The Rustlook window in its light theme"><br>
+      <b>Light theme</b><br>Folders, messages and the open message, side by side.
+    </td>
+    <td width="50%" valign="top">
+      <img src="assets/screenshots/dark.webp" alt="The same Rustlook window in its dark theme"><br>
+      <b>Dark theme</b><br>It follows your system, or the theme you pick.
+    </td>
+  </tr>
+</table>
 
 ## Why
 
