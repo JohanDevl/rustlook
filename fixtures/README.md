@@ -21,7 +21,8 @@ value comes from a real mailbox.
 | `find-folder.json` | `POST /owa/service.svc?action=FindFolder` |
 | `find-item.json`, `find-item-error.json` | `POST /owa/service.svc?action=FindItem`, answered and refused |
 | `get-item.json` | `POST /owa/service.svc?action=GetItem` |
-| `get-meeting-request.json` | The same for an invitation. Written from the documented shape of EWS, not from an answer that was seen |
+| `get-meeting-request.json` | The same for an invitation |
+| `get-calendar-event.json` | `POST /owa/service.svc?action=GetCalendarEvent`, for the meeting of that invitation |
 | `create-item.json` | `POST /owa/service.svc?action=CreateItem` |
 | `search.json` | `POST /searchservice/api/v2/query` |
 | `settings-mail.json` | `GetMailboxMessageConfiguration` |

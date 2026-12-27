@@ -17,6 +17,7 @@ use serde_json::{Value, json};
 use crate::error::BridgeError;
 use crate::owa::ews::{envelope, folder_id, item_id, property, response_message};
 use crate::owa::items::Person;
+use crate::owa::meetings::FOLLOW;
 use crate::owa::service_request;
 use crate::request::Request;
 
@@ -127,24 +128,18 @@ pub fn create_response_request(
 pub enum MeetingAnswer {
     Accept,
     Tentative,
+    /// Not attending, but kept posted.
+    Follow,
     Decline,
 }
 
-impl MeetingAnswer {
-    fn item_type(self) -> &'static str {
-        match self {
-            MeetingAnswer::Accept => "AcceptItem:#Exchange",
-            MeetingAnswer::Tentative => "TentativelyAcceptItem:#Exchange",
-            MeetingAnswer::Decline => "DeclineItem:#Exchange",
-        }
-    }
-}
-
-/// Answers an invitation: the calendar follows, and the server files the invitation away.
+/// Answers an invitation, the way the reading pane of Outlook Web does: the calendar
+/// follows, and the server files the invitation away if the mailbox is set to.
 ///
 /// With `notify`, the answer leaves for the organizer, with `html` as its text and the new
 /// time `proposed` (Unix milliseconds), if any. Otherwise only the calendar changes. Like a
-/// send, it is never retried. `invitation` needs its current version, as for a reply.
+/// send, it is never retried. [`check_flat_answer`](crate::owa::ews::check_flat_answer)
+/// reads what comes back.
 pub fn answer_meeting_request(
     invitation: &ItemRef,
     answer: MeetingAnswer,
@@ -152,23 +147,30 @@ pub fn answer_meeting_request(
     proposed: Option<(i64, i64)>,
     notify: bool,
 ) -> Result<Request, BridgeError> {
-    let mut item = json!({
-        "__type": answer.item_type(),
-        "ReferenceItemId": versioned_item_id(invitation),
-    });
-    if let Some(html) = html {
-        item["Body"] = body(html);
-    }
-    if let Some((start, end)) = proposed {
-        item["ProposedStart"] = json!(exchange_date(start)?);
-        item["ProposedEnd"] = json!(exchange_date(end)?);
-    }
-    let disposition = if notify {
-        "SendAndSaveCopy"
-    } else {
-        "SaveOnly"
+    // Outlook Web sends empty texts for what the answer goes without.
+    let (start, end) = match proposed {
+        Some((start, end)) => (proposed_date(start)?, proposed_date(end)?),
+        None => (String::new(), String::new()),
     };
-    Ok(create_calendar_answer(item, disposition))
+    let mut fields = json!({
+        "MeetingMessageId": versioned_item_id(invitation),
+        "Response": match answer {
+            MeetingAnswer::Accept => "Accept",
+            // Following is a tentative answer that says how one attends.
+            MeetingAnswer::Tentative | MeetingAnswer::Follow => "Tentative",
+            MeetingAnswer::Decline => "Decline",
+        },
+        "SendResponse": notify,
+        "Notes": body(html.unwrap_or_default()),
+        "ProposedStartTime": start,
+        "ProposedEndTime": end,
+    });
+    if answer == MeetingAnswer::Follow {
+        fields["Attendance"] = json!(FOLLOW);
+        fields["Mode"] = json!(FOLLOW);
+    }
+    let action = "RespondToMeetingMessage";
+    Ok(service_request(action, envelope(action, fields), false))
 }
 
 /// Takes a meeting that was called off out of the calendar, from the message that says so.
@@ -178,22 +180,16 @@ pub fn remove_meeting_request(cancellation: &ItemRef) -> Request {
         "__type": "RemoveItem:#Exchange",
         "ReferenceItemId": versioned_item_id(cancellation),
     });
-    create_calendar_answer(item, "SaveOnly")
-}
-
-fn create_calendar_answer(item: Value, disposition: &str) -> Request {
-    let body = json!({
-        "Items": [item],
-        "ItemShape": id_only(),
-        "MessageDisposition": disposition,
-    });
+    // Outlook Web asks for it this way. There is nothing to send, and nobody to tell.
+    let body = json!({"Items": [item], "MessageDisposition": "SendAndSaveCopy"});
     service_request("CreateItem", envelope("CreateItem", body), false)
 }
 
-/// Unix milliseconds as Exchange writes a date, in UTC like the header of every call says.
-fn exchange_date(millis: i64) -> Result<String, BridgeError> {
-    jiff::Timestamp::from_second(millis.div_euclid(1000))
-        .map(|at| at.to_string())
+/// A proposed time as Outlook Web writes it: without a zone, in the one the header of the
+/// call names, which is UTC.
+fn proposed_date(millis: i64) -> Result<String, BridgeError> {
+    jiff::Timestamp::from_millisecond(millis)
+        .map(|at| at.strftime("%Y-%m-%dT%H:%M:%S%.3f").to_string())
         .map_err(|error| BridgeError::Decode(format!("not a date: {error}")))
 }
 
@@ -466,28 +462,33 @@ mod tests {
             id: "INVITATION".into(),
             change_key: Some("CK-now".into()),
         };
-        for (answer, item_type) in [
-            (MeetingAnswer::Accept, "AcceptItem:#Exchange"),
-            (MeetingAnswer::Tentative, "TentativelyAcceptItem:#Exchange"),
-            (MeetingAnswer::Decline, "DeclineItem:#Exchange"),
+        for (answer, response, attendance) in [
+            (MeetingAnswer::Accept, "Accept", None),
+            (MeetingAnswer::Tentative, "Tentative", None),
+            (MeetingAnswer::Follow, "Tentative", Some(3)),
+            (MeetingAnswer::Decline, "Decline", None),
         ] {
             let told = answer_meeting_request(&invitation, answer, Some("<p>Oui</p>"), None, true);
             let told = told.unwrap();
-            assert_eq!(told.headers["Action"], "CreateItem");
+            assert_eq!(told.headers["Action"], "RespondToMeetingMessage");
             assert!(!told.idempotent, "an answer never leaves twice");
             let body = body_of(&told);
-            assert_eq!(body["MessageDisposition"], "SendAndSaveCopy");
-            let item = &body["Items"][0];
-            assert_eq!(item["__type"], item_type);
-            assert_eq!(item["ReferenceItemId"]["Id"], "INVITATION");
-            assert_eq!(item["ReferenceItemId"]["ChangeKey"], "CK-now");
-            assert_eq!(item["Body"]["Value"], "<p>Oui</p>");
-            assert!(item.get("ProposedStart").is_none());
+            assert_eq!(body["__type"], "RespondToMeetingMessageRequest:#Exchange");
+            assert_eq!(body["MeetingMessageId"]["Id"], "INVITATION");
+            assert_eq!(body["MeetingMessageId"]["ChangeKey"], "CK-now");
+            assert_eq!(body["Response"], response);
+            assert_eq!(body["SendResponse"], true);
+            assert_eq!(body["Notes"]["Value"], "<p>Oui</p>");
+            assert_eq!(body["ProposedStartTime"], "");
+            for key in ["Attendance", "Mode"] {
+                let sent = body.get(key).and_then(Value::as_u64);
+                assert_eq!(sent, attendance, "{answer:?} {key}");
+            }
 
             let quiet = answer_meeting_request(&invitation, answer, None, None, false).unwrap();
             let body = body_of(&quiet);
-            assert_eq!(body["MessageDisposition"], "SaveOnly");
-            assert!(body["Items"][0].get("Body").is_none());
+            assert_eq!(body["SendResponse"], false);
+            assert_eq!(body["Notes"]["Value"], "");
         }
     }
 
@@ -501,9 +502,9 @@ mod tests {
             true,
         )
         .unwrap();
-        let item = &body_of(&request)["Items"][0];
-        assert_eq!(item["ProposedStart"], "2026-12-16T09:17:00Z");
-        assert_eq!(item["ProposedEnd"], "2026-12-16T10:17:00Z");
+        let body = &request.body.as_ref().unwrap()["Body"];
+        assert_eq!(body["ProposedStartTime"], "2026-12-16T09:17:00.000");
+        assert_eq!(body["ProposedEndTime"], "2026-12-16T10:17:00.000");
     }
 
     #[test]
@@ -511,7 +512,7 @@ mod tests {
         let request = remove_meeting_request(&draft());
         let body = body_of(&request);
         assert_eq!(body["Items"][0]["__type"], "RemoveItem:#Exchange");
-        assert_eq!(body["MessageDisposition"], "SaveOnly");
+        assert_eq!(body["MessageDisposition"], "SendAndSaveCopy");
         assert!(!request.idempotent);
     }
 

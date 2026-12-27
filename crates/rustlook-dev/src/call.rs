@@ -19,13 +19,14 @@ use serde_json::Value;
 use crate::shape::shape;
 
 /// Actions of `service.svc` that only read.
-const READ_ONLY_ACTIONS: [&str; 13] = [
+const READ_ONLY_ACTIONS: [&str; 14] = [
     "FindFolder",
     "GetFolder",
     "FindItem",
     "GetItem",
     "FindConversation",
     "GetConversationItems",
+    "GetCalendarEvent",
     "GetOwaUserConfiguration",
     "GetAccountInformation",
     "GetFolderChangeDigest",

@@ -54,6 +54,7 @@ actions!(
         AcceptMeeting,
         TentativeMeeting,
         DeclineMeeting,
+        FollowMeeting,
         ProposeTime,
         RemoveMeeting,
         JoinMeeting,
@@ -226,6 +227,7 @@ pub const COMMANDS: &[Command] = &[
         ["t"]
     ),
     command!("decline_meeting", DeclineMeeting, DeclineMeeting, ["n"]),
+    command!("follow_meeting", FollowMeeting, FollowMeeting, []),
     command!("propose_time", ProposeTime, ProposeTime, []),
     command!("remove_meeting", RemoveMeeting, RemoveMeeting, []),
     command!("join_meeting", JoinMeeting, JoinMeeting, []),

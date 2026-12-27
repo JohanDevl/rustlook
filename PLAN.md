@@ -399,15 +399,20 @@ travail locales, non versionnées.
     est en conflit, et la réponse déjà donnée ; elle montre aussi les réponses reçues, avec
     l'heure proposée, et les annulations.
     - Un bouton (ou `y`, `t`, `n`) prépare la réponse dans la carte : message, e-mail ou non à
-      l'organisateur, autre heure. Rien ne part avant « Envoyer la réponse » : c'est la
+      l'organisateur, autre heure. « Suivre » s'y ajoute quand le calendrier dit que la réunion
+      s'y prête (`IsFollowableMeeting`). Rien ne part avant « Envoyer la réponse » : c'est la
       confirmation de la décision 20, sans boîte de dialogue de plus. Le formulaire est dans la
       carte parce que la web view recouvre tout ce qui flotterait sur le message.
     - La réponse part tout de suite et ne passe pas par l'outbox, comme un envoi : elle n'est
       jamais rejouée. Après un échec, Rustlook demande de regarder le calendrier.
-    - Les détails sont lus à part du corps (`GetItem` avec toutes les propriétés, puis l'élément
-      du calendrier) : s'ils échouent, le message s'ouvre quand même. Le cache les garde.
-    - Écritures : `CreateItem` avec `AcceptItem`, `TentativelyAcceptItem`, `DeclineItem` ou
-      `RemoveItem`. Formes EWS standard, **non capturées**. Famille `meetings`, dans `PROVEN`
+    - Les détails sont lus à part du corps (`GetItem` avec toutes les propriétés, puis
+      `GetCalendarEvent` pour la réunion du calendrier) : s'ils échouent, le message s'ouvre
+      quand même. Le cache les garde. `GetItem` ne donne jamais le lieu, même demandé : seul
+      `GetCalendarEvent` le dit (vu le 2026-12-27 sur de vraies invitations).
+    - Écritures : `RespondToMeetingMessage`, la requête du volet de lecture d'Outlook sur le web,
+      lue dans ses scripts publics le 2026-12-27 (ils n'envoient jamais `AcceptItem`), et
+      `CreateItem` avec `RemoveItem`. Suivre est une réponse `Tentative` avec `Attendance` et
+      `Mode` à 3. Famille `meetings`, dans `PROVEN`
       depuis le 2026-12-27 **avant son essai**, par choix de l'utilisateur : seule exception à
       la décision 17.
     - Le lien pour rejoindre vient de l'expéditeur : seules les pages `https` de Teams, Zoom,
@@ -445,14 +450,13 @@ travail locales, non versionnées.
 - **Réponses aux invitations à essayer** avec `rustlook-dev write-check --meetings` et l'accord
   du propriétaire de la boîte. On ne peut pas répondre à sa propre invitation : un autre compte
   doit d'abord en envoyer, avec pour objet « Rustlook write check » suivi de `accept`,
-  `tentative`, `decline`, `propose`, `silent` ou `remove` (cette dernière ensuite annulée).
+  `tentative`, `follow`, `decline`, `propose`, `silent` ou `remove` (cette dernière ensuite annulée).
   L'essai dit ce qui n'a pas été essayé. `write-check --clean --moves` supprime aussi ces
   invitations : ne pas le lancer avant l'essai. Les réponses sont déjà permises dans
   l'application (décision 42) : si un cas échoue, le corriger ou remettre `meetings` à `false`
   dans `PROVEN`. Un premier lancement, le 2026-12-27, n'a trouvé aucune invitation à essayer.
-- **Lieu absent de la carte** : sur une vraie invitation, la date et les conflits s'affichent,
-  mais pas le lieu qu'Outlook sur le web montre. Il faut la réponse réelle de `GetItem`.
-- **« Suivre » manque** parmi les réponses : la requête d'Outlook sur le web reste à capturer.
+- **Une réunion suivie, relue** : aucune n'a encore été vue. Si le serveur ne rend ni
+  `Attendance` ni `ResponseMode`, la carte dira « provisoire » à la prochaine ouverture.
 - **Marques et déplacements prouvés sur un brouillon de l'outil**, et la suppression sur
   des messages reçus et envoyés : les mêmes requêtes servent aux autres messages, mais
   l'usage réel dans l'application reste à observer.
