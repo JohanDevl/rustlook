@@ -5,6 +5,7 @@
 
 use rustlook_bridge::BridgeError;
 use rustlook_bridge::engine::BoxFuture;
+pub use rustlook_bridge::owa::personas::{Detail, DetailKind};
 pub use rustlook_bridge::settings::{Area, Key, Kind, Settings, Value};
 use rustlook_store::{NewAttachment, NewFolder, NewMessage, Recipient};
 
@@ -334,6 +335,13 @@ pub trait MailSource: Send + Sync {
     fn photo<'a>(&'a self, address: &'a str) -> BoxFuture<'a, SourceResult<Option<Vec<u8>>>> {
         let _ = address;
         Box::pin(async { Ok(None) })
+    }
+
+    /// What the mailbox and the directory know of the person at `address`, in the order to
+    /// show it. Nothing for someone they do not know.
+    fn person_details<'a>(&'a self, address: &'a str) -> BoxFuture<'a, SourceResult<Vec<Detail>>> {
+        let _ = address;
+        Box::pin(async { Ok(Vec::new()) })
     }
 
     /// The settings of the mailbox kept in `area`. One the server does not have is not

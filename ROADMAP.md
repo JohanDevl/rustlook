@@ -8,7 +8,7 @@ Milestones, decisions and open problems are in [PLAN.md](PLAN.md).
 - **Partial**: works with the limit the note gives.
 - **Missing**: nothing in the app yet.
 
-**Parity: 46 %** (18 done, 16 partial, 23 missing of 57). Partial counts half.
+**Parity: 46 %** (18 done, 17 partial, 22 missing of 57). Partial counts half.
 
 | Area | Parity | Done | Partial | Missing |
 |---|---|---|---|---|
@@ -18,7 +18,7 @@ Milestones, decisions and open problems are in [PLAN.md](PLAN.md).
 | [Writing](#writing) | 46 % | 4 | 3 | 5 |
 | [Search and navigation](#search-and-navigation) | 100 % | 4 | 0 | 0 |
 | [Notifications](#notifications) | 10 % | 0 | 1 | 4 |
-| [Calendar and people](#calendar-and-people) | 0 % | 0 | 0 | 4 |
+| [Calendar and people](#calendar-and-people) | 13 % | 0 | 1 | 3 |
 | [Look and settings](#look-and-settings) | 67 % | 1 | 2 | 0 |
 
 ## Next
@@ -118,7 +118,7 @@ Milestones, decisions and open problems are in [PLAN.md](PLAN.md).
 | See the calendar | Missing | Read-only first |
 | Answer an invitation | Missing | Opens in Outlook on the web with `o` |
 | Meeting reminders | Missing | |
-| Contacts, profile card | Missing | |
+| Contacts, profile card | Partial | A click on the sender or a recipient shows what the directory knows of them. No list of contacts, and the manager is not told |
 
 ## Look and settings
 

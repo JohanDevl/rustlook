@@ -14,7 +14,9 @@ use rustlook_store::{Account, Folder, FolderKind, MessageBody, NewMessage, Store
 
 use crate::config;
 use crate::html::{Document, sanitize, sanitize_rich};
-use crate::source::{Area, BodyContent, MailSource, Settings, SourceError, WriteKind, Writes};
+use crate::source::{
+    Area, BodyContent, Detail, MailSource, Settings, SourceError, WriteKind, Writes,
+};
 
 #[derive(Debug, thiserror::Error)]
 pub enum EngineError {
@@ -448,6 +450,12 @@ impl MailEngine {
             (Err(_), Some(stale)) => Ok(stale.data),
             (Err(error), None) => Err(error.into()),
         }
+    }
+
+    /// What the mailbox and the directory know of the person at `address`, asked from the
+    /// server each time: it is only wanted when someone looks at the card of that person.
+    pub async fn person_details(&self, address: &str) -> EngineResult<Vec<Detail>> {
+        Ok(self.source.person_details(address).await?)
     }
 
     /// Asks the server to search the whole mailbox and adds what it finds to the cache, each
