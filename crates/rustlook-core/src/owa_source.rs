@@ -131,6 +131,7 @@ fn meeting(details: MeetingDetails) -> Meeting {
             meetings::Standing::Organizer => Standing::Organizer,
             meetings::Standing::Accepted => Standing::Accepted,
             meetings::Standing::Tentative => Standing::Tentative,
+            meetings::Standing::Followed => Standing::Followed,
             meetings::Standing::Declined => Standing::Declined,
         },
         out_of_date: details.out_of_date,
@@ -140,6 +141,7 @@ fn meeting(details: MeetingDetails) -> Meeting {
         join_url: details.join_url,
         can_answer: details.possible.answer,
         can_propose: details.possible.propose_time,
+        can_follow: details.possible.follow,
         can_remove: details.possible.remove,
     }
 }
@@ -685,6 +687,7 @@ impl MailSource for OwaSource {
                 match reply.answer {
                     MeetingAnswer::Accept => write::MeetingAnswer::Accept,
                     MeetingAnswer::Tentative => write::MeetingAnswer::Tentative,
+                    MeetingAnswer::Follow => write::MeetingAnswer::Follow,
                     MeetingAnswer::Decline => write::MeetingAnswer::Decline,
                 },
                 html.as_deref(),
@@ -692,7 +695,7 @@ impl MailSource for OwaSource {
                 reply.notify,
             )?;
             let answer = self.write(self.writes.meetings, request).await?;
-            owa::ews::response_messages(&answer)?;
+            owa::ews::check_flat_answer(&answer)?;
             Ok(())
         })
     }

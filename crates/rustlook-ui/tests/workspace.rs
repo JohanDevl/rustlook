@@ -3822,6 +3822,25 @@ fn an_answer_can_change_the_calendar_without_an_email(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn a_meeting_is_followed_where_outlook_allows_it(cx: &mut TestAppContext) {
+    let app = App::on_meeting(cx, "demo-series", Writes::ALL);
+    assert!(app.shows(cx, "meeting-accept") && !app.shows(cx, "meeting-follow"));
+
+    app.open(cx, "demo-invitation");
+    app.click(cx, "meeting-propose");
+    app.click(cx, "meeting-follow");
+    app.click(cx, "meeting-send");
+    assert_eq!(
+        app.source.answers(),
+        [(
+            "demo-invitation".to_owned(),
+            MeetingReply::new(MeetingAnswer::Follow)
+        )],
+        "no other time goes with it"
+    );
+}
+
+#[gpui_kit::test]
 fn another_time_is_proposed_only_once_it_is_one(cx: &mut TestAppContext) {
     let app = App::on_meeting(cx, "demo-invitation", Writes::ALL);
     app.click(cx, "meeting-propose");

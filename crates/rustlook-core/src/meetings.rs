@@ -13,6 +13,8 @@ use crate::source::WriteKind;
 pub enum MeetingAnswer {
     Accept,
     Tentative,
+    /// Not attending, but kept posted.
+    Follow,
     Decline,
 }
 
@@ -22,8 +24,15 @@ impl MeetingAnswer {
         match self {
             MeetingAnswer::Accept => Standing::Accepted,
             MeetingAnswer::Tentative => Standing::Tentative,
+            MeetingAnswer::Follow => Standing::Followed,
             MeetingAnswer::Decline => Standing::Declined,
         }
+    }
+
+    /// Whether another time can go with it: neither with accepting the one there is, nor
+    /// with a meeting one does not attend.
+    pub fn may_propose(self) -> bool {
+        matches!(self, MeetingAnswer::Tentative | MeetingAnswer::Decline)
     }
 }
 
@@ -51,11 +60,10 @@ impl MeetingReply {
     }
 
     /// Whether what goes along makes sense: a proposal ends after it starts, and needs
-    /// somebody to be told. Accepting a time and proposing another one does not.
+    /// somebody to be told and an answer that allows it.
     pub fn is_valid(&self) -> bool {
-        self.proposed.is_none_or(|(start, end)| {
-            start < end && self.notify && self.answer != MeetingAnswer::Accept
-        })
+        self.proposed
+            .is_none_or(|(start, end)| start < end && self.notify && self.answer.may_propose())
     }
 }
 
@@ -292,5 +300,6 @@ mod tests {
         assert!(!proposing(MeetingAnswer::Tentative, (2, 2), true));
         assert!(!proposing(MeetingAnswer::Tentative, (1, 2), false));
         assert!(!proposing(MeetingAnswer::Accept, (1, 2), true));
+        assert!(!proposing(MeetingAnswer::Follow, (1, 2), true));
     }
 }

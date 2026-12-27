@@ -1,0 +1,97 @@
+{
+  "Header": {
+    "ServerVersionInfo": {
+      "MajorBuildNumber": 9500,
+      "MajorVersion": 15,
+      "MinorBuildNumber": 10,
+      "MinorVersion": 20,
+      "Version": "V2018_01_08"
+    }
+  },
+  "Body": {
+    "__type": "GetCalendarEventResponse:#Exchange",
+    "ResponseMessages": {
+      "Items": [
+        {
+          "__type": "ItemInfoResponseMessage:#Exchange",
+          "ResponseClass": "Success",
+          "ResponseCode": "NoError",
+          "Items": [
+            {
+              "__type": "CalendarItem:#Exchange",
+              "ItemId": {
+                "__type": "ItemId:#Exchange",
+                "Id": "AAkALgAAAAAAHYQDEapmEc2byACqAC-EWg0AcalendarEXAMPLE0001xxxxxxxxxxA=",
+                "ChangeKey": "DwAAABYAAADkkkkkkkkkkkkkkkkkkkkkkkkkkkkk"
+              },
+              "ItemClass": "IPM.Appointment",
+              "Subject": "Revue du plan de livraison",
+              "Start": "2026-12-17T13:00:00Z",
+              "End": "2026-12-17T14:00:00Z",
+              "IsAllDayEvent": false,
+              "IsRecurring": false,
+              "CalendarItemType": "Single",
+              "IsCancelled": false,
+              "IsMeeting": true,
+              "IsOrganizer": false,
+              "IsResponseRequested": true,
+              "IsFollowableMeeting": true,
+              "AllowNewTimeProposal": true,
+              "FreeBusyType": "Tentative",
+              "ResponseType": "NoResponseReceived",
+              "RequestedAttendanceMode": "Default",
+              "Location": {
+                "Annotation": "",
+                "DisplayName": "Salle Turing",
+                "Id": "salle.turing@example.com",
+                "IdType": "Directory",
+                "LocationType": "ConferenceRoom",
+                "PostalAddress": {
+                  "Type": "Business",
+                  "Street": "",
+                  "City": "Paris",
+                  "State": "",
+                  "Country": "FR",
+                  "PostalCode": "",
+                  "PostOfficeBox": null,
+                  "LocationSource": "Resource",
+                  "LocationUri": "salle.turing@example.com"
+                }
+              },
+              "Locations": [
+                {
+                  "Annotation": "",
+                  "DisplayName": "Salle Turing",
+                  "Id": "salle.turing@example.com",
+                  "IdType": "Directory",
+                  "LocationType": "ConferenceRoom",
+                  "PostalAddress": {
+                    "Type": "Business",
+                    "Street": "",
+                    "City": "Paris",
+                    "State": "",
+                    "Country": "FR",
+                    "PostalCode": "",
+                    "PostOfficeBox": null,
+                    "LocationSource": "Resource",
+                    "LocationUri": "salle.turing@example.com"
+                  }
+                }
+              ],
+              "IsOnlineMeeting": true,
+              "OnlineMeetingProvider": "TeamsForBusiness",
+              "OnlineMeetingJoinUrl": "https://teams.microsoft.com/l/meetup-join/example",
+              "Organizer": {
+                "Mailbox": {
+                  "Name": "Grace Hopper",
+                  "EmailAddress": "grace.hopper@example.com",
+                  "RoutingType": "SMTP"
+                }
+              }
+            }
+          ]
+        }
+      ]
+    }
+  }
+}

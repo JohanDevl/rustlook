@@ -16,7 +16,7 @@ use rustlook_bridge::{LiveBridge, LiveOptions, SessionState};
 use rustlook_core::engine::{MailEngine, SyncOptions};
 use rustlook_core::owa_source::OwaSource;
 use rustlook_core::source::MailSource;
-use rustlook_core::store::{FolderKind, NewMessage, Store};
+use rustlook_core::store::{FolderKind, Meeting, MessageKind, NewMessage, Standing, Store};
 
 pub struct Options {
     pub kind: EngineKind,
@@ -181,6 +181,37 @@ async fn sender_kinds(
     ok
 }
 
+/// Reads the meeting of each invitation of `page`. Returns how many could not be.
+async fn invitations(source: &OwaSource, page: &rustlook_core::source::MessagePage) -> usize {
+    let mut meetings = Vec::new();
+    let mut failures = 0;
+    let invitations = page
+        .messages
+        .iter()
+        .filter(|message| message.kind == Some(MessageKind::Invitation));
+    for invitation in invitations {
+        match source.meeting(&invitation.remote_id).await {
+            Ok(meeting) => meetings.push(meeting),
+            Err(error) => {
+                println!("  FAIL  an invitation: {error}");
+                failures += 1;
+            }
+        }
+    }
+    let count = |test: &dyn Fn(&Meeting) -> bool| meetings.iter().filter(|it| test(it)).count();
+    println!(
+        "  ok    invitations: {} read; with a time {}, with a place {}, with a link to join {}, answered {}, that can be answered {}, that can be followed {}",
+        meetings.len(),
+        count(&|it| it.start.is_some() && it.end.is_some()),
+        count(&|it| !it.location.is_empty()),
+        count(&|it| it.join_url.is_some()),
+        count(&|it| it.standing != Standing::Unanswered),
+        count(&|it| it.can_answer),
+        count(&|it| it.can_follow),
+    );
+    failures
+}
+
 async fn checks(bridge: Arc<LiveBridge>, messages: usize) -> anyhow::Result<usize> {
     println!("read check on the signed-in mailbox (numbers only, nothing is changed)");
     let mut failures = 0;
@@ -254,6 +285,9 @@ async fn checks(bridge: Arc<LiveBridge>, messages: usize) -> anyhow::Result<usiz
         )
     });
     failures += usize::from(page.is_err());
+    if let Ok(page) = &page {
+        failures += invitations(&source, page).await;
+    }
 
     // What the server says of senders: a mailbox of the organization's directory or an
     // outside address. Pictures of colleagues' signatures load on that. Counts only.

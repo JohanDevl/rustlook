@@ -65,6 +65,7 @@ const YOU_TENTATIVE: Pair = Pair(
     "You answered: tentative.",
     "Vous avez répondu : provisoire.",
 );
+const YOU_FOLLOW: Pair = Pair("You follow this meeting.", "Vous suivez cette réunion.");
 const YOU_DECLINED: Pair = Pair("You declined.", "Vous avez refusé.");
 const THEY_ACCEPTED: Pair = Pair("accepted", "a accepté");
 const THEY_TENTATIVE: Pair = Pair("answered: tentative", "a répondu : provisoire");
@@ -107,6 +108,10 @@ const NO_NEW_TIME: Pair = Pair(
     "No other time can be proposed for this meeting.",
     "Aucune autre heure ne peut être proposée pour cette réunion.",
 );
+const NOT_FOLLOWED: Pair = Pair(
+    "This meeting cannot be followed: accept or decline it.",
+    "Cette réunion ne peut pas être suivie : acceptez-la ou refusez-la.",
+);
 const NOTHING_TO_REMOVE: Pair = Pair(
     "This message does not cancel a meeting of your calendar.",
     "Ce message n'annule aucune réunion de votre calendrier.",
@@ -117,24 +122,34 @@ const NOTHING_TO_JOIN: Pair = Pair(
 );
 
 /// The answers, in the order of Outlook.
-const ANSWERS: [(MeetingAnswer, &str, Pair, IconName); 3] = [
+const ANSWERS: [(MeetingAnswer, &str, &str, Pair, IconName); 4] = [
     (
         MeetingAnswer::Accept,
         "meeting-accept",
+        "accept_meeting",
         Pair("Accept", "Accepter"),
         IconName::Check,
     ),
     (
         MeetingAnswer::Tentative,
         "meeting-tentative",
+        "tentative_meeting",
         Pair("Tentative", "Provisoire"),
         IconName::CircleQuestionMark,
     ),
     (
         MeetingAnswer::Decline,
         "meeting-decline",
+        "decline_meeting",
         Pair("Decline", "Refuser"),
         IconName::X,
+    ),
+    (
+        MeetingAnswer::Follow,
+        "meeting-follow",
+        "follow_meeting",
+        Pair("Follow", "Suivre"),
+        IconName::Eye,
     ),
 ];
 
@@ -237,6 +252,7 @@ impl Workspace {
             "accept_meeting" => (MeetingAnswer::Accept, false),
             "tentative_meeting" => (MeetingAnswer::Tentative, false),
             "decline_meeting" => (MeetingAnswer::Decline, false),
+            "follow_meeting" => (MeetingAnswer::Follow, false),
             _ => (MeetingAnswer::Tentative, true),
         };
         self.prepare_answer(answer, propose, window, cx);
@@ -262,6 +278,10 @@ impl Workspace {
             window.push_notification(NO_NEW_TIME.t(), cx);
             return;
         }
+        if answer == MeetingAnswer::Follow && !meeting.can_follow {
+            window.push_notification(NOT_FOLLOWED.t(), cx);
+            return;
+        }
         if let Some(form) = self
             .answer
             .as_mut()
@@ -270,14 +290,14 @@ impl Workspace {
             form.problem = None;
             if propose {
                 // Declining and proposing another time go together too.
-                if form.answer == MeetingAnswer::Accept {
+                if !form.answer.may_propose() {
                     form.answer = answer;
                 }
                 form.propose = true;
                 form.notify = true;
             } else {
                 form.answer = answer;
-                form.propose &= answer != MeetingAnswer::Accept;
+                form.propose &= answer.may_propose();
             }
             cx.notify();
             return;
@@ -631,15 +651,18 @@ impl Workspace {
             Some(form) => form.answer.standing(),
             None => meeting.standing,
         };
-        let commands = ["accept_meeting", "tentative_meeting", "decline_meeting"];
         let buttons = h_flex()
             .gap_2()
             .flex_wrap()
-            .children(ANSWERS.into_iter().zip(commands).map(
-                |((answer, id, label, icon), command)| {
-                    button(id, icon, label.t(), command, cx).selected(chosen == answer.standing())
-                },
-            ))
+            .children(
+                ANSWERS
+                    .into_iter()
+                    .filter(|(answer, ..)| *answer != MeetingAnswer::Follow || meeting.can_follow)
+                    .map(|(answer, id, command, label, icon)| {
+                        button(id, icon, label.t(), command, cx)
+                            .selected(chosen == answer.standing())
+                    }),
+            )
             .when(meeting.can_propose, |row| {
                 row.child(
                     button(
@@ -679,7 +702,7 @@ impl Workspace {
                 ),
             )
         };
-        let proposes = meeting.can_propose && form.answer != MeetingAnswer::Accept;
+        let proposes = meeting.can_propose && form.answer.may_propose();
         v_flex()
             .id("meeting-answer")
             .role(Role::Form)
@@ -795,7 +818,7 @@ fn standing_text(kind: MessageKind, meeting: &Meeting, sender: &str) -> Option<S
         MessageKind::Answer => {
             let did = match meeting.standing {
                 Standing::Accepted => THEY_ACCEPTED,
-                Standing::Tentative => THEY_TENTATIVE,
+                Standing::Tentative | Standing::Followed => THEY_TENTATIVE,
                 Standing::Declined => THEY_DECLINED,
                 Standing::Unanswered | Standing::Organizer => THEY_ANSWERED,
             };
@@ -807,6 +830,7 @@ fn standing_text(kind: MessageKind, meeting: &Meeting, sender: &str) -> Option<S
             Standing::Organizer => YOURS,
             Standing::Accepted => YOU_ACCEPTED,
             Standing::Tentative => YOU_TENTATIVE,
+            Standing::Followed => YOU_FOLLOW,
             Standing::Declined => YOU_DECLINED,
         }
         .t()

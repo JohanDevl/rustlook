@@ -261,8 +261,8 @@ mailbox while you write, and `Enter` on a draft opens it again. Nothing is sent 
 confirm, unless you allow AI agents to send.
 
 An invitation shows when and where the meeting takes place, what else is in your calendar at
-that time, and a button to join it online. You can accept it, accept it tentatively or decline
-it, add a message, propose another time, or change your calendar without telling the organizer.
+that time, and a button to join it online. You can accept it, accept it tentatively, decline
+it or, where Outlook allows it, follow it without attending, add a message, propose another time, or change your calendar without telling the organizer.
 A button only prepares the answer: it leaves once you send it. A cancellation offers to remove
 the meeting from your calendar. These answers were not tried on a real mailbox yet: check the first
 ones in Outlook on the web, which `o` opens.

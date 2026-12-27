@@ -184,6 +184,8 @@ pub enum Standing {
     Organizer,
     Accepted,
     Tentative,
+    /// Not attending, but kept posted.
+    Followed,
     Declined,
 }
 
@@ -213,6 +215,8 @@ pub struct Meeting {
     pub can_answer: bool,
     /// Whether the answer can propose another time.
     pub can_propose: bool,
+    /// Whether the meeting can be followed without attending it.
+    pub can_follow: bool,
     /// Whether the meeting, called off, can be taken out of the calendar.
     pub can_remove: bool,
 }

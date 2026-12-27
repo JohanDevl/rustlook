@@ -75,6 +75,25 @@ pub fn response_message(answer: &Value) -> Result<&Value, BridgeError> {
         .ok_or_else(|| BridgeError::Decode("the answer has no response message".into()))
 }
 
+/// Checks an answer that says how it went in its body itself, without response messages.
+pub fn check_flat_answer(answer: &Value) -> Result<(), BridgeError> {
+    let text = |key: &str| {
+        answer
+            .pointer(&format!("/Body/{key}"))
+            .and_then(Value::as_str)
+    };
+    match text("ResponseClass") {
+        Some("Success") => Ok(()),
+        Some(_) => Err(BridgeError::Service {
+            code: text("ResponseCode").unwrap_or_default().to_owned(),
+            message: redact(text("MessageText").unwrap_or_default()),
+        }),
+        None => Err(BridgeError::Decode(
+            "the answer does not say how it went".into(),
+        )),
+    }
+}
+
 /// A date of Exchange (`2026-12-16T10:17:00+01:00`) as Unix milliseconds.
 pub fn parse_date(text: &str) -> Option<i64> {
     text.parse::<jiff::Timestamp>()
@@ -106,6 +125,22 @@ mod tests {
             "{error}"
         );
         assert!(!error.is_retryable());
+    }
+
+    #[test]
+    fn an_answer_without_messages_says_how_it_went_itself() {
+        let done = json!({"Body": {"ResponseClass": "Success", "ResponseCode": "NoError"}});
+        assert!(check_flat_answer(&done).is_ok());
+        let refused = json!({"Body": {
+            "ResponseClass": "Error", "ResponseCode": "ErrorCalendarIsCancelledForAccept"
+        }});
+        let error = check_flat_answer(&refused).unwrap_err();
+        assert!(
+            matches!(&error, BridgeError::Service { code, .. } if code.ends_with("ForAccept")),
+            "{error}"
+        );
+        let unknown = check_flat_answer(&json!({"Body": null}));
+        assert!(matches!(unknown, Err(BridgeError::Decode(_))));
     }
 
     #[test]
