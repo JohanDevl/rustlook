@@ -16,7 +16,7 @@ use rustlook_core::compose::{Draft, Original, QuoteLabels};
 use rustlook_core::config::{Config, RemotePictures};
 use rustlook_core::engine::{EngineError, EngineResult, MailEngine};
 use rustlook_core::html::{Document, ImageSource, PageOptions, web_page};
-use rustlook_core::source::{Session, SourceError, WriteKind, Writes};
+use rustlook_core::source::{Detail, Session, SourceError, WriteKind, Writes};
 use rustlook_core::store::{
     Account, Attachment, Folder, FolderKind, Message, OutboxEntry, Recipient, SearchHit,
     SearchQuery,
@@ -163,8 +163,18 @@ fn photo_image(bytes: Vec<u8>) -> Option<Arc<Image>> {
     Some(Arc::new(Image::from_bytes(format, bytes)))
 }
 
-/// The key of a person in [`AppState::photo`].
-fn photo_key(address: &str) -> String {
+/// What is known of a person whose card was opened.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PersonDetails {
+    Loading,
+    /// In the order to show them; empty when nobody knows this person.
+    Ready(Vec<Detail>),
+    /// Asked again when the card is opened again.
+    Failed,
+}
+
+/// The key of a person in [`AppState::photo`] and [`AppState::person_details`].
+fn person_key(address: &str) -> String {
     address.trim().to_lowercase()
 }
 
@@ -220,6 +230,8 @@ pub struct AppState {
     /// The people whose photo is still to ask for, in the order they are shown.
     photo_queue: VecDeque<String>,
     photo_task: Option<Task<()>>,
+    /// The people whose card was opened in this run, by lower-case address.
+    details: HashMap<String, PersonDetails>,
 }
 
 impl EventEmitter<StateEvent> for AppState {}
@@ -286,6 +298,7 @@ impl AppState {
             photos: HashMap::new(),
             photo_queue: VecDeque::new(),
             photo_task: None,
+            details: HashMap::new(),
         }
     }
 
@@ -553,7 +566,52 @@ impl AppState {
 
     /// The photo of the person at `address`, once it is known.
     pub fn photo(&self, address: &str) -> Option<Arc<Image>> {
-        self.photos.get(&photo_key(address)).cloned().flatten()
+        self.photos.get(&person_key(address)).cloned().flatten()
+    }
+
+    /// What is known of the person at `address`, once [`AppState::want_person_details`] asked.
+    pub fn person_details(&self, address: &str) -> Option<&PersonDetails> {
+        self.details.get(&person_key(address))
+    }
+
+    /// Asks what is known of the person at `address`, their photo included, unless it was
+    /// already told in this run.
+    pub fn want_person_details(&mut self, address: &str, cx: &mut Context<Self>) {
+        let key = person_key(address);
+        // The list only asks for the photos of the people it shows, not of every recipient.
+        if !self.photos.contains_key(&key) {
+            self.photo_queue.retain(|queued| *queued != key);
+            self.photo_queue.push_front(key.clone());
+            if self.photo_task.is_none() {
+                self.fetch_photos(cx);
+            }
+        }
+        if matches!(
+            self.details.get(&key),
+            Some(PersonDetails::Loading | PersonDetails::Ready(_))
+        ) {
+            return;
+        }
+        self.details.insert(key.clone(), PersonDetails::Loading);
+        let engine = self.engine.clone();
+        let asked = address.to_owned();
+        let work = self.engine_task(cx, async move { engine.person_details(&asked).await });
+        cx.spawn(async move |this, cx| {
+            let details = match work.await {
+                Some(Ok(details)) => PersonDetails::Ready(details),
+                Some(Err(error)) => {
+                    tracing::debug!(%error, "the details of a person could not be fetched");
+                    PersonDetails::Failed
+                }
+                None => PersonDetails::Failed,
+            };
+            _ = this.update(cx, |state, cx| {
+                state.details.insert(key, details);
+                cx.notify();
+            });
+        })
+        .detach();
+        cx.notify();
     }
 
     /// Asks for the photos of the people the list and the open message show, top first.
@@ -583,7 +641,7 @@ impl AppState {
             .chain(found)
             .chain(listed)
             .flatten()
-            .map(photo_key)
+            .map(person_key)
             .filter(|key| !self.photos.contains_key(key) && seen.insert(key.clone()))
             .take(PHOTOS_PER_LIST)
             .collect();

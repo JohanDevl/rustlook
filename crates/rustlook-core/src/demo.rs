@@ -12,8 +12,8 @@ use rustlook_store::{FolderKind, Importance, NewAttachment, NewFolder, NewMessag
 
 use crate::compose::{CarriedFile, ComposeKind, OutgoingMessage};
 use crate::source::{
-    Area, BodyContent, FetchedBody, FoundMessage, Key, Kind, MailSource, Mailbox, MessagePage,
-    SavedDraft, Session, Settings, SourceError, SourceResult, Value,
+    Area, BodyContent, Detail, DetailKind, FetchedBody, FoundMessage, Key, Kind, MailSource,
+    Mailbox, MessagePage, SavedDraft, Session, Settings, SourceError, SourceResult, Value,
 };
 
 /// What the ids of the files added to a draft start with, unlike those of a forwarded message.
@@ -803,6 +803,17 @@ impl MailSource for DemoSource {
         })
     }
 
+    fn person_details<'a>(&'a self, address: &'a str) -> BoxFuture<'a, SourceResult<Vec<Detail>>> {
+        Box::pin(async move {
+            self.lock().enter(format!("person_details {address}"))?;
+            Ok(DEMO_DETAILS
+                .iter()
+                .filter(|(name, ..)| person(name).address.eq_ignore_ascii_case(address))
+                .map(|(_, kind, value)| Detail::new(*kind, *value))
+                .collect())
+        })
+    }
+
     fn settings(&self, area: Area) -> BoxFuture<'_, SourceResult<Settings>> {
         Box::pin(async move {
             let mut state = self.lock();
@@ -858,6 +869,28 @@ const DEMO_PHOTOS: [(&str, &[u8]); 3] = [
         "Ada Lovelace",
         include_bytes!("../assets/demo/ada-lovelace.png"),
     ),
+];
+
+/// What the directory knows of some of the demo people. The numbers are of the ranges kept
+/// for fiction.
+const DEMO_DETAILS: [(&str, DetailKind, &str); 13] = [
+    ("Grace Hopper", DetailKind::JobTitle, "Head of Compilers"),
+    ("Grace Hopper", DetailKind::Department, "Engineering"),
+    ("Grace Hopper", DetailKind::Company, "Example Ltd"),
+    ("Grace Hopper", DetailKind::Office, "Harbour, floor 3"),
+    ("Grace Hopper", DetailKind::WorkPhone, "+1 202 555 0143"),
+    ("Grace Hopper", DetailKind::MobilePhone, "+1 202 555 0178"),
+    (
+        "Grace Hopper",
+        DetailKind::WorkAddress,
+        "12 Example Street, 20001 Washington, United States",
+    ),
+    ("Ada Lovelace", DetailKind::JobTitle, "Analyst"),
+    ("Ada Lovelace", DetailKind::Department, "Engines"),
+    ("Ada Lovelace", DetailKind::Office, "B-204"),
+    ("Ada Lovelace", DetailKind::WorkPhone, "+44 20 7946 0123"),
+    ("Alan Turing", DetailKind::JobTitle, "Researcher"),
+    ("Alan Turing", DetailKind::MobilePhone, "+44 7700 900123"),
 ];
 
 fn person(name: &str) -> Recipient {

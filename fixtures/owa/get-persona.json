@@ -1,0 +1,56 @@
+{
+  "Header": {"ServerVersionInfo": {"MajorVersion": 15, "MinorVersion": 20}},
+  "Body": {
+    "__type": "GetPersonaResponseMessage:#Exchange",
+    "ResponseClass": "Success",
+    "ResponseCode": "NoError",
+    "Persona": {
+      "__type": "PersonaType:#Exchange",
+      "DisplayName": "Ada Lovelace",
+      "Title": "Analyst",
+      "TitlesArray": [
+        {"Value": "Analyst", "Attributions": ["0"]},
+        {"Value": "analyst", "Attributions": ["1"]}
+      ],
+      "DepartmentsArray": [{"Value": "Engines", "Attributions": ["0"]}],
+      "CompanyNamesArray": [{"Value": "Example Ltd", "Attributions": ["0"]}],
+      "OfficeLocationsArray": [{"Value": "B-204", "Attributions": ["0"]}],
+      "BusinessPhoneNumbersArray": [
+        {"Value": {"Number": "+44 20 5550 0100", "NormalizedNumber": "+442055500100", "Type": "Business"}, "Attributions": ["0"]}
+      ],
+      "MobilePhonesArray": [
+        {"Value": {"Number": "+44 7700 900123", "NormalizedNumber": "+447700900123", "Type": "Mobile"}, "Attributions": ["0"]}
+      ],
+      "UnseenHomeNumbersArray": [
+        {"Value": {"Number": "+44 20 7946 0111", "NormalizedNumber": "+442079460111", "Type": "Home"}, "Attributions": ["1"]}
+      ],
+      "UnseenNumbersArray": [
+        {"Value": {"Number": "+44 20 7946 0222", "NormalizedNumber": "+442079460222", "Type": "Satellite"}, "Attributions": ["1"]}
+      ],
+      "Emails1Array": [
+        {"Value": {"Name": "Ada Lovelace", "EmailAddress": "Ada.Lovelace@example.com", "RoutingType": "SMTP", "MailboxType": "Mailbox"}, "Attributions": ["0"]}
+      ],
+      "Emails2Array": [
+        {"Value": {"Name": "Ada Lovelace", "EmailAddress": "ada@example.org", "RoutingType": "SMTP", "MailboxType": "OneOff"}, "Attributions": ["1"]}
+      ],
+      "ImAddressesArray": [{"Value": "sip:ada.lovelace@example.com", "Attributions": ["0"]}],
+      "BusinessAddressesArray": [
+        {
+          "Value": {
+            "Type": "Business",
+            "Street": "12 Example Street\r\nBuilding B",
+            "City": "London",
+            "State": null,
+            "Country": "United Kingdom",
+            "PostalCode": "1000",
+            "PostOfficeBox": null,
+            "LocationSource": "Contact",
+            "LocationUri": "ada.lovelace@example.com"
+          },
+          "Attributions": ["0"]
+        }
+      ],
+      "HomeAddressesArray": [{"Value": {"Type": "Home", "Street": null, "City": null}, "Attributions": ["1"]}]
+    }
+  }
+}

@@ -18,8 +18,8 @@ use rustlook_store::{FolderKind, Importance, NewAttachment, NewFolder, NewMessag
 
 use crate::compose::{CarriedFile, ComposeKind, OutgoingMessage};
 use crate::source::{
-    Area, BodyContent, FetchedBody, FoundMessage, MailSource, Mailbox, MessagePage, Recipients,
-    SavedDraft, Session, Settings, SourceError, SourceResult, WriteKind,
+    Area, BodyContent, Detail, FetchedBody, FoundMessage, MailSource, Mailbox, MessagePage,
+    Recipients, SavedDraft, Session, Settings, SourceError, SourceResult, WriteKind,
 };
 
 /// How long the user gets to sign in once the browser window is shown.
@@ -634,6 +634,10 @@ impl MailSource for OwaSource {
 
     fn photo<'a>(&'a self, address: &'a str) -> BoxFuture<'a, SourceResult<Option<Vec<u8>>>> {
         Box::pin(async move { Ok(owa::photos::photo(&*self.bridge, address).await?) })
+    }
+
+    fn person_details<'a>(&'a self, address: &'a str) -> BoxFuture<'a, SourceResult<Vec<Detail>>> {
+        Box::pin(async move { Ok(owa::personas::persona(&*self.bridge, address).await?) })
     }
 
     fn settings(&self, area: Area) -> BoxFuture<'_, SourceResult<Settings>> {

@@ -1431,6 +1431,52 @@ fn a_click_on_anyone_of_the_message_opens_their_card(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn the_card_shows_what_the_directory_knows_of_a_recipient(cx: &mut TestAppContext) {
+    let app = App::start(cx);
+    open_a_message_to_many(&app, cx);
+    let details = |app: &App| -> Vec<String> {
+        app.source
+            .calls()
+            .into_iter()
+            .filter(|call| call.starts_with("person_details "))
+            .collect()
+    };
+    let detail_is_shown = |cx: &mut TestAppContext| {
+        let mut shown = false;
+        app.in_window(cx, |window, _| {
+            shown = window.try_find(("person-detail", 0usize)).is_some();
+        });
+        shown
+    };
+    assert!(details(&app).is_empty(), "nobody is asked for before");
+
+    // Offline, the card opens without them.
+    let ada = ("cc", 0usize);
+    app.source.set_offline(true);
+    app.in_window(cx, |window, cx| window.click(ada, cx));
+    assert!(app.has_dialog(cx));
+    assert!(!detail_is_shown(cx));
+    app.press(cx, &["escape"]);
+    app.source.set_offline(false);
+    app.source.clear_calls();
+
+    // They come into the open card, and are asked for once.
+    for _ in 0..2 {
+        app.in_window(cx, |window, cx| window.click(ada, cx));
+        app.in_window(cx, |window, cx| window.click(("person-detail", 3usize), cx));
+        let copied = cx.read_from_clipboard().and_then(|item| item.text());
+        assert_eq!(copied.as_deref(), Some("+44 20 7946 0123"));
+        app.press(cx, &["escape"]);
+    }
+    assert_eq!(details(&app), ["person_details ada.lovelace@example.com"]);
+
+    // Someone nobody knows keeps the short card.
+    app.in_window(cx, |window, cx| window.click(("to", 1usize), cx));
+    assert!(app.has_dialog(cx));
+    assert!(!detail_is_shown(cx));
+}
+
+#[gpui_kit::test]
 fn a_long_line_of_recipients_shows_the_others_on_request(cx: &mut TestAppContext) {
     let app = App::start(cx);
     open_a_message_to_many(&app, cx);
