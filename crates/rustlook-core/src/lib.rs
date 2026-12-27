@@ -14,6 +14,7 @@ pub mod drafts;
 pub mod engine;
 pub mod html;
 pub mod logging;
+pub mod meetings;
 pub mod owa_source;
 pub mod paths;
 pub mod source;

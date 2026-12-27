@@ -8,9 +8,13 @@ use std::collections::HashMap;
 use std::sync::Mutex;
 
 use rustlook_bridge::engine::BoxFuture;
-use rustlook_store::{FolderKind, Importance, NewAttachment, NewFolder, NewMessage, Recipient};
+use rustlook_store::{
+    FolderKind, Importance, Meeting, MessageKind, NewAttachment, NewFolder, NewMessage, Recipient,
+    Standing,
+};
 
 use crate::compose::{CarriedFile, ComposeKind, OutgoingMessage};
+use crate::meetings::{MeetingAnswer, MeetingReply};
 use crate::source::{
     Area, BodyContent, Detail, DetailKind, FetchedBody, FoundMessage, Key, Kind, MailSource,
     Mailbox, MessagePage, SavedDraft, Session, Settings, SourceError, SourceResult, Value,
@@ -55,6 +59,10 @@ struct State {
     files: HashMap<String, Vec<u8>>,
     /// The settings of the mailbox, all areas together.
     settings: Settings,
+    /// The meetings the messages are about, by message id.
+    meetings: HashMap<String, Meeting>,
+    /// The answers given to invitations, by message id.
+    answers: Vec<(String, MeetingReply)>,
 }
 
 impl State {
@@ -95,6 +103,15 @@ impl State {
             .ok_or_else(|| {
                 SourceError::Refused(format!("the mailbox has no {} folder", kind.as_str()))
             })
+    }
+
+    /// Deletes an invitation that was answered, when the settings say so, as Outlook does.
+    fn file_answered(&mut self, index: usize) -> SourceResult<()> {
+        if self.settings.get(&Key::DeleteAnsweredInvitations) == Some(&Value::Toggle(true)) {
+            self.messages[index].folder = self.folder_of(FolderKind::Deleted)?;
+        }
+        self.touch(index);
+        Ok(())
     }
 
     fn position(&self, remote_id: &str) -> Option<usize> {
@@ -205,6 +222,7 @@ impl DemoSource {
         let mut state = self.lock();
         state.revision += 1;
         header.change_key = Some(format!("ck{}", state.revision));
+        header.kind.get_or_insert_default();
         state.messages.push(DemoMessage {
             folder: folder_remote_id.to_owned(),
             header,
@@ -220,6 +238,113 @@ impl DemoSource {
                 attachments.iter().any(|attachment| !attachment.is_inline);
             state.messages[index].attachments = attachments;
         }
+    }
+
+    /// Puts a message about a meeting on the "server".
+    pub fn add_meeting(
+        &self,
+        folder_remote_id: &str,
+        header: NewMessage,
+        body: BodyContent,
+        meeting: Meeting,
+    ) {
+        self.lock()
+            .meetings
+            .insert(header.remote_id.clone(), meeting);
+        self.add_message(folder_remote_id, header, body);
+    }
+
+    /// The answers given to invitations, oldest first, each with the id of its invitation.
+    pub fn answers(&self) -> Vec<(String, MeetingReply)> {
+        self.lock().answers.clone()
+    }
+
+    /// Adds messages about meetings to the inbox of [`DemoSource::sample`]: an invitation
+    /// that clashes with another meeting, a series, an answer and a cancellation.
+    pub fn add_sample_meetings(&self, now: i64) {
+        let me = Recipient::new("Demo User", "demo.user@example.com");
+        // On the hour, tomorrow.
+        let soon = now / HOUR * HOUR + DAY;
+        let organized = |name: &str, start: i64, length: i64| Meeting {
+            start: Some(start),
+            end: Some(start + length),
+            organizer: person(name),
+            ..Meeting::default()
+        };
+        let add = |id: &str, from: &str, subject: &str, minutes: i64, kind, text: &str, meeting| {
+            let html = format!("<p>{text}</p>");
+            let received = now - minutes * MINUTE;
+            let header = NewMessage {
+                remote_id: id.to_owned(),
+                conversation_id: Some(format!("conversation-{id}")),
+                sender: person(from),
+                to: vec![me.clone()],
+                subject: subject.to_owned(),
+                preview: crate::html::Document::from_html(&html).to_text(),
+                received_at: Some(received),
+                sent_at: Some(received),
+                size: 4096,
+                kind: Some(kind),
+                ..NewMessage::default()
+            };
+            self.add_meeting("inbox", header, BodyContent::Html(html), meeting);
+        };
+        add(
+            "demo-invitation",
+            "Grace Hopper",
+            "Release plan review",
+            5,
+            MessageKind::Invitation,
+            "Hi, let us go through the release plan together. <a href=\"https://teams.microsoft.com/l/meetup-join/demo\">Join the meeting</a>",
+            Meeting {
+                location: "Room Turing".into(),
+                conflicts: vec!["Weekly sync".into()],
+                conflict_count: 1,
+                can_answer: true,
+                can_propose: true,
+                ..organized("Grace Hopper", soon, HOUR)
+            },
+        );
+        add(
+            "demo-series",
+            "Alan Turing",
+            "Reading group",
+            26 * 60,
+            MessageKind::Invitation,
+            "One paper every week. Bring yours.",
+            Meeting {
+                recurring: true,
+                location: "Library".into(),
+                standing: Standing::Tentative,
+                can_answer: true,
+                ..organized("Alan Turing", soon + 3 * DAY, HOUR / 2)
+            },
+        );
+        add(
+            "demo-answer",
+            "Ada Lovelace",
+            "Declined: Architecture workshop",
+            27 * 60,
+            MessageKind::Answer,
+            "I am away that day. Would the day after work?",
+            Meeting {
+                standing: Standing::Declined,
+                proposed: Some((soon + 2 * DAY, soon + 2 * DAY + 2 * HOUR)),
+                ..organized("Demo User", soon + DAY, 2 * HOUR)
+            },
+        );
+        add(
+            "demo-cancelled",
+            "Katherine Johnson",
+            "Canceled: Budget review",
+            28 * 60,
+            MessageKind::Cancellation,
+            "The budget is approved: no need to meet.",
+            Meeting {
+                can_remove: true,
+                ..organized("Katherine Johnson", soon + 2 * DAY, HOUR)
+            },
+        );
     }
 
     /// Gives an attachment its content.
@@ -463,6 +588,7 @@ impl MailSource for DemoSource {
                 attachments: state.messages[index].attachments.clone(),
                 recipients: None,
                 sender_internal: Some(state.messages[index].header.sender_internal),
+                kind: state.messages[index].header.kind.unwrap_or_default(),
             })
         })
     }
@@ -734,6 +860,86 @@ impl MailSource for DemoSource {
                 state.touch(last);
             }
             Ok(())
+        })
+    }
+
+    fn meeting<'a>(&'a self, remote_id: &'a str) -> BoxFuture<'a, SourceResult<Meeting>> {
+        Box::pin(async move {
+            let mut state = self.lock();
+            state.enter(format!("meeting {remote_id}"))?;
+            state
+                .meetings
+                .get(remote_id)
+                .cloned()
+                .ok_or_else(|| SourceError::Refused(format!("{remote_id} is not about a meeting")))
+        })
+    }
+
+    fn answer_meeting<'a>(
+        &'a self,
+        remote_id: &'a str,
+        reply: &'a MeetingReply,
+    ) -> BoxFuture<'a, SourceResult<()>> {
+        Box::pin(async move {
+            let mut state = self.lock();
+            state.enter_change(format!("answer_meeting {remote_id}"))?;
+            let index = state
+                .position(remote_id)
+                .ok_or_else(|| SourceError::Refused(format!("no message {remote_id}")))?;
+            let meeting = state
+                .meetings
+                .get_mut(remote_id)
+                .filter(|meeting| meeting.can_answer)
+                .ok_or_else(|| SourceError::Refused("nothing to answer".into()))?;
+            meeting.standing = reply.answer.standing();
+            let organizer = meeting.organizer.clone();
+            state.answers.push((remote_id.to_owned(), reply.clone()));
+            if reply.notify {
+                let word = match reply.answer {
+                    MeetingAnswer::Accept => "Accepted",
+                    MeetingAnswer::Tentative => "Tentative",
+                    MeetingAnswer::Decline => "Declined",
+                };
+                let sent = state.folder_of(FolderKind::Sent)?;
+                let invitation = &state.messages[index].header;
+                let header = NewMessage {
+                    remote_id: format!("{remote_id}-answer-{}", state.answers.len()),
+                    conversation_id: invitation.conversation_id.clone(),
+                    sender: Recipient::new(&state.mailbox.display_name, &state.mailbox.address),
+                    to: vec![organizer],
+                    subject: format!("{word}: {}", invitation.subject),
+                    preview: reply.comment.clone(),
+                    received_at: Some(crate::engine::now_millis()),
+                    is_read: true,
+                    ..NewMessage::default()
+                };
+                state.messages.push(DemoMessage {
+                    folder: sent,
+                    header,
+                    body: BodyContent::Text(reply.comment.clone()),
+                    attachments: Vec::new(),
+                });
+                let last = state.messages.len() - 1;
+                state.touch(last);
+            }
+            state.file_answered(index)
+        })
+    }
+
+    fn remove_meeting<'a>(&'a self, remote_id: &'a str) -> BoxFuture<'a, SourceResult<()>> {
+        Box::pin(async move {
+            let mut state = self.lock();
+            state.enter_change(format!("remove_meeting {remote_id}"))?;
+            let index = state
+                .position(remote_id)
+                .ok_or_else(|| SourceError::Refused(format!("no message {remote_id}")))?;
+            let meeting = state
+                .meetings
+                .get_mut(remote_id)
+                .filter(|meeting| meeting.can_remove)
+                .ok_or_else(|| SourceError::Refused("nothing to remove".into()))?;
+            meeting.can_remove = false;
+            state.file_answered(index)
         })
     }
 

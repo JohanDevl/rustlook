@@ -145,7 +145,7 @@ teste et vérifie les moteurs sur les trois OS à chaque commit.
   - `write-check` : essaie les écritures sur un brouillon que l'outil crée lui-même,
     adressé au propriétaire de la boîte, et relit la boîte après chaque étape ; chaque
     famille demande son option (`--drafts`, `--marks`, `--moves`, `--send-to-self`,
-    `--attachments`, `--replies`, `--settings`, `--automatic-replies`), qui vaut accord de l'utilisateur. Lancé les 2026-12-16,
+    `--attachments`, `--replies`, `--settings`, `--automatic-replies`, `--meetings`), qui vaut accord de l'utilisateur. Lancé les 2026-12-16,
     2026-12-17 et 2026-12-18 (`--replies`) ;
   - `read-check` : lit la vraie boîte comme le fait l'application (propriétaire, dossiers,
     liste de la boîte de réception, corps, sync dans un cache jetable) et dit ce qui a
@@ -246,7 +246,8 @@ travail locales, non versionnées.
 20. **Rien ne part sans confirmation.** L'envoi passe par un seul appel du moteur
     (`send_draft`), que seule la boîte de dialogue de confirmation déclenche, sauf si
     l'utilisateur a donné aux agents le droit d'envoyer (décision 39). Un envoi
-    échoué laisse le brouillon et n'est jamais rejoué tout seul.
+    échoué laisse le brouillon et n'est jamais rejoué tout seul. Une réponse à une invitation
+    se confirme dans sa carte (décision 42).
 21. **Le brouillon vit sur le serveur**, dans le dossier Brouillons, comme dans Outlook :
     enregistré 1,5 s après la dernière frappe, les appels en file pour ne jamais créer
     deux brouillons. `Échap` ferme et garde, l'abandon supprime aussi côté serveur.
@@ -392,6 +393,24 @@ travail locales, non versionnées.
     suppression ne touche jamais le message de même numéro d'une autre. Un nouveau message doit
     nommer sa boîte dès qu'il y en a plusieurs ; une réponse part de celle du message. Retirer
     une boîte retire aussi son accès, car son numéro peut resservir.
+42. **Invitations : une carte au-dessus du message, et une réponse en deux temps** (à la demande
+    de l'utilisateur, d'après Outlook sur le web). La carte dit quand, où, qui organise, ce qui
+    est en conflit, et la réponse déjà donnée ; elle montre aussi les réponses reçues, avec
+    l'heure proposée, et les annulations.
+    - Un bouton (ou `y`, `t`, `n`) prépare la réponse dans la carte : message, e-mail ou non à
+      l'organisateur, autre heure. Rien ne part avant « Envoyer la réponse » : c'est la
+      confirmation de la décision 20, sans boîte de dialogue de plus. Le formulaire est dans la
+      carte parce que la web view recouvre tout ce qui flotterait sur le message.
+    - La réponse part tout de suite et ne passe pas par l'outbox, comme un envoi : elle n'est
+      jamais rejouée. Après un échec, Rustlook demande de regarder le calendrier.
+    - Les détails sont lus à part du corps (`GetItem` avec toutes les propriétés, puis l'élément
+      du calendrier) : s'ils échouent, le message s'ouvre quand même. Le cache les garde.
+    - Écritures : `CreateItem` avec `AcceptItem`, `TentativelyAcceptItem`, `DeclineItem` ou
+      `RemoveItem`. Formes EWS standard, **non capturées**. Famille `meetings`, **pas encore**
+      dans `PROVEN` : sur une vraie boîte la carte s'affiche, sans ses boutons de réponse.
+    - Le lien pour rejoindre vient de l'expéditeur : seules les pages `https` de Teams, Zoom,
+      Google Meet et Webex ont un bouton.
+    - Les agents ne peuvent pas répondre aux invitations.
 
 ## Problèmes ouverts
 
@@ -404,6 +423,13 @@ travail locales, non versionnées.
   --automatic-replies` et l'accord du propriétaire de la boîte. L'essai refuse de démarrer tant
   qu'elles sont activées.
   Ensuite seulement, `replies` passe à `true` dans `PROVEN`.
+- **Réponses aux invitations à essayer** avec `rustlook-dev write-check --meetings` et l'accord
+  du propriétaire de la boîte. On ne peut pas répondre à sa propre invitation : un autre compte
+  doit d'abord en envoyer, avec pour objet « Rustlook write check » suivi de `accept`,
+  `tentative`, `decline`, `propose`, `silent` ou `remove` (cette dernière ensuite annulée).
+  L'essai dit ce qui n'a pas été essayé. `write-check --clean --moves` supprime aussi ces
+  invitations : ne pas le lancer avant l'essai. Quand tout a passé, `meetings` passe à `true` dans
+  `PROVEN`. La lecture des détails n'a pas non plus été vue sur une vraie invitation.
 - **Marques et déplacements prouvés sur un brouillon de l'outil**, et la suppression sur
   des messages reçus et envoyés : les mêmes requêtes servent aux autres messages, mais
   l'usage réel dans l'application reste à observer.

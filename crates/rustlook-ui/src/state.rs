@@ -25,10 +25,12 @@ use rustlook_core::store::{
 use crate::updates::Updates;
 
 mod agents;
+mod meetings;
 mod outlook;
 mod preferences;
 
 pub use agents::{AgentReply, Ask, ServerStatus, quote};
+pub use meetings::{MeetingDone, MeetingView};
 pub use outlook::{Density, ListLook, MailboxSettings, Saved};
 
 /// How many messages of a folder are listed at once.
@@ -99,6 +101,8 @@ pub struct Opened {
     pub message: Message,
     pub body: Body,
     pub attachments: Vec<Attachment>,
+    /// The meeting the message is about, when it is about one.
+    pub meeting: Option<MeetingView>,
     /// The pictures the text shows from its own attachments, as `data:` URLs by content id.
     pub inline_images: HashMap<String, String>,
     /// The message as its sender styled it, for the web view.
@@ -141,6 +145,10 @@ pub enum StateEvent {
     AgentWrote(i64),
     /// An agent could not write the reply it was asked for.
     AgentFailed(String),
+    /// The invitation or the cancellation in this message was dealt with.
+    MeetingDone(i64, MeetingDone),
+    /// It was not, or the server did not say so.
+    MeetingFailed(i64, String),
     /// The mailbox that was being added is one Rustlook has already, at this address.
     AlreadyHere(String),
 }
@@ -234,6 +242,8 @@ pub struct AppState {
     open_generation: u64,
     sync_task: Option<Task<()>>,
     body_task: Option<Task<()>>,
+    meeting_task: Option<Task<()>>,
+    meetings: meetings::Meetings,
     poll_task: Option<Task<()>>,
     /// Stops the connection or the sign-in under way.
     connecting: Option<tokio::task::AbortHandle>,
@@ -313,6 +323,8 @@ impl AppState {
             open_generation: 0,
             sync_task: None,
             body_task: None,
+            meeting_task: None,
+            meetings: meetings::Meetings::default(),
             poll_task: None,
             connecting: None,
             others: Vec::new(),
@@ -846,6 +858,7 @@ impl AppState {
         } else {
             self.reload(cx);
         }
+        self.follow_meeting(cx);
         if self.connected {
             self.drop_old_bodies();
             self.read_settings_once(cx);
@@ -1118,6 +1131,8 @@ impl AppState {
         self.opened = None;
         self.open_generation += 1;
         self.body_task = None;
+        self.meeting_task = None;
+        self.meetings.dealt_with = None;
         self.inline_task = None;
         self.pictures_task = None;
     }
@@ -1164,9 +1179,13 @@ impl AppState {
             return;
         };
         self.open_generation += 1;
+        self.meeting_task = None;
+        self.meetings.dealt_with = None;
         let generation = self.open_generation;
+        let meeting = self.meeting_view(&message);
         self.opened = Some(Opened {
             message,
+            meeting,
             body: Body::Loading,
             attachments: Vec::new(),
             inline_images: HashMap::new(),
@@ -1282,6 +1301,7 @@ impl AppState {
             })
             .collect();
         self.redraw_body(cx);
+        self.load_meeting(cx);
         if !inline.is_empty() {
             self.load_inline_images(id, inline, cx);
         }
@@ -1584,22 +1604,27 @@ impl AppState {
         let removed = matches!(outcome, Ok(count) if count > 0);
         self.after_action(outcome, cx);
         if removed && self.position(id).is_none() {
-            let next = {
-                let listed = self.listed();
-                self.place_after_removal(position)
-                    .and_then(|place| listed.get(place).or(listed.last()))
-                    .map(|message| message.id)
-            };
-            match next {
-                Some(next) => {
-                    self.selected = None;
-                    self.select(Some(next), cx);
-                }
-                None => {
-                    self.close_message(cx);
-                    cx.emit(StateEvent::SelectionChanged);
-                    cx.notify();
-                }
+            self.select_place(position, cx);
+        }
+    }
+
+    /// Selects the line that takes the place of the one that was at `position`.
+    fn select_place(&mut self, position: usize, cx: &mut Context<Self>) {
+        let next = {
+            let listed = self.listed();
+            self.place_after_removal(position)
+                .and_then(|place| listed.get(place).or(listed.last()))
+                .map(|message| message.id)
+        };
+        match next {
+            Some(next) => {
+                self.selected = None;
+                self.select(Some(next), cx);
+            }
+            None => {
+                self.close_message(cx);
+                cx.emit(StateEvent::SelectionChanged);
+                cx.notify();
             }
         }
     }

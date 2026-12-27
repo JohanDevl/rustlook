@@ -35,7 +35,7 @@ use rustlook_core::attachments::opens_safely;
 use rustlook_core::compose::Draft;
 use rustlook_core::html::find_matches;
 use rustlook_core::source::WriteKind;
-use rustlook_core::store::{Folder, FolderKind, Message, Recipient};
+use rustlook_core::store::{Folder, FolderKind, Message, MessageKind, Recipient};
 use rustlook_core::store::{HIGHLIGHT_END, HIGHLIGHT_START};
 use rustlook_mcp::Quote;
 
@@ -81,6 +81,8 @@ struct Row {
     flagged: bool,
     has_attachments: bool,
     draft: bool,
+    /// Whether the message is about a meeting.
+    meeting: bool,
     /// How many messages the line stands for, when it stands for a conversation.
     count: usize,
     /// The face of who the line is about, when they have a photo.
@@ -149,6 +151,7 @@ impl Row {
             flagged: message.is_flagged,
             has_attachments: message.has_attachments,
             draft: message.is_draft,
+            meeting: message.kind.is_some_and(MessageKind::is_meeting),
             count: conversation.map_or(1, |(count, _)| count),
         }
     }
@@ -327,6 +330,13 @@ impl ListDelegate for MessageListDelegate {
                         .text_xs()
                         .text_color(muted)
                         .child(row.count.to_string()),
+                )
+            })
+            .when(row.meeting, |line| {
+                line.child(
+                    Icon::new(gpui_kit::assets::IconName::Calendar)
+                        .xsmall()
+                        .text_color(accent),
                 )
             })
             .when(row.has_attachments, |line| {
@@ -510,6 +520,8 @@ pub struct Workspace {
     search_open: bool,
     /// The message being written, shown in place of the reading pane.
     compose: Option<Entity<ComposeView>>,
+    /// The answer to the open invitation, while it is prepared.
+    pub(crate) answer: Option<crate::meeting::AnswerForm>,
     _compose_subscription: Option<Subscription>,
     /// What waits for the message being written to be saved.
     after_compose: Option<AfterCompose>,
@@ -610,6 +622,7 @@ impl Workspace {
             search_input,
             search_open: searched.is_some(),
             compose: None,
+            answer: None,
             _compose_subscription: None,
             after_compose: None,
             last_attachment: None,
@@ -750,6 +763,7 @@ impl Workspace {
         self.state = state;
         self.last_attachment = None;
         self.all_people_of = None;
+        self.answer = None;
         let searched = self
             .state
             .read(cx)
@@ -788,6 +802,12 @@ impl Workspace {
             }
             MailboxesEvent::Elsewhere(_, StateEvent::AgentFailed(reason)) => {
                 Self::tell_agent_failed(reason, window, cx);
+            }
+            MailboxesEvent::Elsewhere(
+                _,
+                event @ (StateEvent::MeetingDone(..) | StateEvent::MeetingFailed(..)),
+            ) => {
+                Self::tell_meeting(event, window, cx);
             }
             MailboxesEvent::Elsewhere(..) => {}
             MailboxesEvent::AlreadyHere(address) => {
@@ -888,6 +908,10 @@ impl Workspace {
                 });
                 // A new message starts at its top.
                 self.reader_scroll.set_offset(point(px(0.), px(0.)));
+                self.drop_stale_answer(window, cx);
+            }
+            StateEvent::MeetingDone(..) | StateEvent::MeetingFailed(..) => {
+                self.on_meeting_event(event, window, cx);
             }
             StateEvent::AgentActed => agent::tell(&self.state.clone(), window, cx),
             StateEvent::AgentWrote(message_id) => {
@@ -1135,6 +1159,14 @@ impl Workspace {
             "quit" => cx.quit(),
             "compose" | "reply" | "reply_all" | "forward" => self.write(command, window, cx),
             "reply_with_agent" => agent::open(self, window, cx),
+            "accept_meeting" | "tentative_meeting" | "decline_meeting" | "propose_time"
+            | "remove_meeting" | "join_meeting" => {
+                // The message being written has the pane, and the meeting is not in sight.
+                if self.compose.is_none() {
+                    self.meeting_command(command, window, cx);
+                }
+            }
+            "send" if self.compose.is_none() => self.send_answer(window, cx),
             "send" | "attach" | "remove_attachment" | "discard_draft" => {
                 if let Some(compose) = self.compose.clone() {
                     compose.update(cx, |compose, cx| match command {
@@ -2339,6 +2371,7 @@ impl Workspace {
                                 })),
                         )
                     })
+                    .children(self.render_meeting(&opened, cx))
                     .when(blocked > 0, |card| {
                         card.child(
                             h_flex()
@@ -2773,6 +2806,12 @@ impl Render for Workspace {
             NewerInConversation => "newer_in_conversation",
             OpenAttachment => "open_attachment",
             OpenInOutlook => "open_in_outlook",
+            AcceptMeeting => "accept_meeting",
+            TentativeMeeting => "tentative_meeting",
+            DeclineMeeting => "decline_meeting",
+            ProposeTime => "propose_time",
+            RemoveMeeting => "remove_meeting",
+            JoinMeeting => "join_meeting",
             ToggleTheme => "toggle_theme",
             UpdateRustlook => "update",
             OpenSettings => "settings",
@@ -2782,6 +2821,8 @@ impl Render for Workspace {
             .on_action(cx.listener(|this, _: &Escape, window, cx| {
                 if let Some(compose) = this.compose.clone() {
                     compose.update(cx, |compose, cx| compose.close(cx));
+                } else if this.answer.is_some() {
+                    this.close_answer(window, cx);
                 } else if this.search_open || this.state.read(cx).search.is_some() {
                     this.close_search(window, cx);
                 } else {

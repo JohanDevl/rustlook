@@ -43,7 +43,8 @@
 > [!NOTE]
 > Early development. Rustlook reads, searches, files and writes mail on a Microsoft 365
 > mailbox, on Windows, Linux and macOS; every kind of change it makes was tried on a real one
-> first. The automatic replies can only be looked at, until saving them was tried too.
+> first. The automatic replies and the invitations to meetings can only be looked at, until
+> changing them was tried too.
 > [ROADMAP.md](ROADMAP.md) says what works, what is missing and what comes next;
 > [PLAN.md](PLAN.md) tracks the milestones, the decisions and the open problems.
 
@@ -237,6 +238,7 @@ Everything is reachable from the keyboard. `Ctrl` is `Cmd` on macOS.
 | `Ctrl+R` | Check for new mail now |
 | `e`, `#`, `u`, `s`, `v` | Archive, delete (to Deleted Items), read/unread, flag, move to a folder |
 | `c`, `r`, `a`, `f` | New message, reply, reply all, forward |
+| `y`, `t`, `n` | Accept, tentatively accept or decline the open invitation: opens the answer, which `Ctrl+Enter` sends |
 | `w` | Have an agent installed on this computer write a reply (see [AI agents](#ai-agents)) |
 | `Ctrl+Q` | Quit |
 
@@ -255,6 +257,14 @@ The text of a message is typed in Markdown (`**bold**`, `*italic*`, `- list`,
 `[link](https://…)`) and sent as HTML. The draft saves itself in the Drafts folder of the
 mailbox while you write, and `Enter` on a draft opens it again. Nothing is sent before you
 confirm, unless you allow AI agents to send.
+
+An invitation shows when and where the meeting takes place, what else is in your calendar at
+that time, and a button to join it online. You can accept it, accept it tentatively or decline
+it, add a message, propose another time, or change your calendar without telling the organizer.
+A button only prepares the answer: it leaves once you send it. A cancellation offers to remove
+the meeting from your calendar. For now this works in `rustlook --demo` only. On a real mailbox
+the meeting shows, and `o` opens Outlook on the web to answer: Rustlook refuses to until
+`rustlook-dev write-check --meetings` has tried it there.
 
 Closing the window leaves Rustlook running: its icon in the menu bar (macOS) or in the
 notification area (Windows, Linux) brings the window back, and so does starting Rustlook
@@ -291,7 +301,7 @@ Rustlook can be kept from changing the mailbox, entirely or in part:
 [mailbox]
 writes = []                    # only read: no mark, no move, no draft, nothing sent
 # writes = ["marks", "moves"]  # read and file, but never write or send
-# kinds: "marks", "moves", "drafts", "send", "attachments", "settings", "replies"
+# kinds: "marks", "moves", "drafts", "send", "attachments", "settings", "replies", "meetings"
 ```
 
 Left out, the default, Rustlook does what a mail client does. Sending from the window always
@@ -362,7 +372,8 @@ run. The text goes to the provider of the agent, with your own account there.
   another client opens as plain text.
 - **Files are added to the draft when it is sent**, not while it is written (up to 25 MB in
   all). A draft saved by Rustlook shows its files in Outlook only once it was sent.
-- **Mail only.** No calendar, no contacts, no shared mailboxes, no rules.
+- **Mail only.** No calendar, no contacts, no shared mailboxes, no rules. Invitations are shown
+  with the mail they came in.
 - **Several mailboxes are new.** They were tested on invented mailboxes, not yet on two real
   accounts. Only Microsoft 365 work accounts are supported, there is no common inbox, and the first
   mailbox cannot be removed. Each mailbox runs a browser of its own, which takes memory.

@@ -20,6 +20,7 @@ pub mod body;
 pub mod ews;
 pub mod folders;
 pub mod items;
+pub mod meetings;
 pub mod people;
 pub mod personas;
 pub mod photos;

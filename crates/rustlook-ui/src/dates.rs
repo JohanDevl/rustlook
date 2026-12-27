@@ -1,7 +1,7 @@
 //! Dates as the message list shows them: grouped by how recent they are, and written short.
 
 use jiff::Timestamp;
-use jiff::civil::Date;
+use jiff::civil::{Date, Time};
 use jiff::tz::TimeZone;
 
 use crate::i18n::{Lang, Text};
@@ -88,6 +88,68 @@ fn month(date: Date, lang: Lang) -> &'static str {
     }
 }
 
+fn time(time: Time, lang: Lang) -> String {
+    match lang {
+        Lang::Fr => format!("{:02}:{:02}", time.hour(), time.minute()),
+        Lang::En => {
+            let (hour, suffix) = match time.hour() {
+                0 => (12, "AM"),
+                hour @ 1..=11 => (hour, "AM"),
+                12 => (12, "PM"),
+                hour => (hour - 12, "PM"),
+            };
+            format!("{hour}:{:02} {suffix}", time.minute())
+        }
+    }
+}
+
+/// A day in full: `Thu, Dec 17, 2026`, `jeu. 17 déc. 2026`.
+fn day(date: Date, lang: Lang) -> String {
+    let index = date.weekday().to_monday_zero_offset() as usize;
+    let (month, day, year) = (month(date, lang), date.day(), date.year());
+    match lang {
+        Lang::En => format!("{}, {month} {day}, {year}", DAYS_EN[index]),
+        Lang::Fr => format!("{} {day} {month} {year}", DAYS_FR[index]),
+    }
+}
+
+/// When a meeting takes place: `Thu, Dec 17, 2026, 2:00 PM – 3:00 PM`. A meeting that lasts
+/// whole days has no times, and its last day is the one before it ends.
+pub fn span(start: i64, end: i64, all_day: bool, zone: &TimeZone, lang: Lang) -> String {
+    // The server gives whole days from midnight to midnight, in UTC or where the user is.
+    let utc_days = [start, end].iter().all(|at| at % 86_400_000 == 0);
+    let zone = if all_day && utc_days {
+        &TimeZone::UTC
+    } else {
+        zone
+    };
+    let local = |millis| {
+        let timestamp = Timestamp::from_millisecond(millis).ok()?;
+        Some(timestamp.to_zoned_datetime(zone.clone()).datetime())
+    };
+    let (Some(from), Some(to)) = (local(start), local(end)) else {
+        return String::new();
+    };
+    if all_day {
+        let last = to.date().yesterday().unwrap_or(to.date());
+        return if last <= from.date() {
+            day(from.date(), lang)
+        } else {
+            format!("{} – {}", day(from.date(), lang), day(last, lang))
+        };
+    }
+    let begins = format!("{}, {}", day(from.date(), lang), time(from.time(), lang));
+    if from.date() == to.date() {
+        format!("{begins} – {}", time(to.time(), lang))
+    } else {
+        format!(
+            "{begins} – {}, {}",
+            day(to.date(), lang),
+            time(to.time(), lang)
+        )
+    }
+}
+
 /// The date in the list: the time today, the weekday this week, then the day and month, and
 /// the year too once it is not this year.
 pub fn short(received: Option<i64>, now: i64, zone: &TimeZone, lang: Lang) -> String {
@@ -102,18 +164,7 @@ pub fn short(received: Option<i64>, now: i64, zone: &TimeZone, lang: Lang) -> St
     let local = timestamp.to_zoned_datetime(zone.clone());
     let date = local.date();
     if date == today {
-        return match lang {
-            Lang::Fr => format!("{:02}:{:02}", local.hour(), local.minute()),
-            Lang::En => {
-                let (hour, suffix) = match local.hour() {
-                    0 => (12, "AM"),
-                    hour @ 1..=11 => (hour, "AM"),
-                    12 => (12, "PM"),
-                    hour => (hour - 12, "PM"),
-                };
-                format!("{hour}:{:02} {suffix}", local.minute())
-            }
-        };
+        return time(local.time(), lang);
     }
     if date < today && date >= week_start(today) {
         let index = date.weekday().to_monday_zero_offset() as usize;
@@ -249,6 +300,41 @@ mod tests {
         assert_eq!(short_fr(at(2025, 3, 1, 9, 5)), "1 mars 2025");
         assert_eq!(short_en(at(2025, 3, 1, 9, 5)), "Mar 1 2025");
         assert_eq!(short(None, now(), &zone, Lang::En), "");
+    }
+
+    #[test]
+    fn a_meeting_says_when_it_starts_and_ends() {
+        let paris = TimeZone::get("Europe/Paris").unwrap();
+        let (start, end) = (at(2026, 12, 17, 13, 0), at(2026, 12, 17, 14, 30));
+        assert_eq!(
+            span(start, end, false, &paris, Lang::Fr),
+            "jeu. 17 déc. 2026, 14:00 – 15:30"
+        );
+        assert_eq!(
+            span(start, end, false, &TimeZone::UTC, Lang::En),
+            "Thu, Dec 17, 2026, 1:00 PM – 2:30 PM"
+        );
+        assert_eq!(
+            span(start, at(2026, 12, 18, 9, 0), false, &paris, Lang::Fr),
+            "jeu. 17 déc. 2026, 14:00 – ven. 18 déc. 2026, 10:00"
+        );
+    }
+
+    #[test]
+    fn whole_days_are_the_same_days_wherever_midnight_was_counted() {
+        let new_york = TimeZone::get("America/New_York").unwrap();
+        let utc = (at(2026, 12, 17, 0, 0), at(2026, 12, 18, 0, 0));
+        let local = (at(2026, 12, 17, 5, 0), at(2026, 12, 18, 5, 0));
+        for (start, end) in [utc, local] {
+            assert_eq!(
+                span(start, end, true, &new_york, Lang::En),
+                "Thu, Dec 17, 2026"
+            );
+        }
+        assert_eq!(
+            span(utc.0, at(2026, 12, 19, 0, 0), true, &new_york, Lang::Fr),
+            "jeu. 17 déc. 2026 – ven. 18 déc. 2026"
+        );
     }
 
     #[test]

@@ -741,11 +741,12 @@ fn the_app_only_writes_what_was_proven_on_a_real_mailbox() {
     assert_eq!(proven(Writes::ALL), PROVEN);
     assert_eq!(proven(Writes::NONE), Writes::NONE);
     // Every kind was tried on a real mailbox with its owner (see PLAN.md), except changing
-    // the automatic replies.
+    // the automatic replies and answering an invitation.
     assert_eq!(
         PROVEN,
         Writes {
             replies: false,
+            meetings: false,
             ..Writes::ALL
         }
     );
@@ -818,4 +819,69 @@ async fn deleting_what_is_already_deleted_changes_nothing_on_outlook_web() {
     );
     assert_eq!(store.pending_outbox_count(account).unwrap(), 0);
     engine.flush_outbox(account).await.unwrap();
+}
+
+/// Outlook Web with the invitation of the fixture, which records what it is asked.
+fn calendar() -> Arc<MockBridge> {
+    Arc::new(MockBridge::new(|request: &Request| {
+        Ok(Response::ok(match request.headers["Action"].as_str() {
+            "GetItem" => fixture("get-meeting-request.json"),
+            "CreateItem" => json!({"Body": {"ResponseMessages": {"Items": [
+                {"ResponseClass": "Success", "ResponseCode": "NoError", "Items": []}
+            ]}}}),
+            other => panic!("unexpected call to {other}"),
+        }))
+    }))
+}
+
+#[tokio::test]
+async fn an_invitation_is_read_into_the_cache_shape() {
+    let source = OwaSource::new(calendar());
+    let meeting = source.meeting("INVITATION").await.unwrap();
+    assert_eq!(meeting.location, "Salle Turing");
+    assert_eq!(meeting.organizer.address, "grace.hopper@example.com");
+    assert_eq!(meeting.standing, rustlook_store::Standing::Unanswered);
+    assert_eq!(meeting.conflicts, ["Point hebdomadaire"]);
+    assert!(meeting.can_answer && meeting.can_propose && !meeting.can_remove);
+}
+
+#[tokio::test]
+async fn an_invitation_is_answered_in_its_current_version_and_only_when_allowed() {
+    use rustlook_core::meetings::{MeetingAnswer, MeetingReply};
+    let bridge = calendar();
+    let reply = MeetingReply {
+        comment: "  <b>Plutôt jeudi</b> ? ".into(),
+        ..MeetingReply::new(MeetingAnswer::Tentative)
+    };
+    let source = OwaSource::new(bridge.clone()).allowing(Writes {
+        meetings: false,
+        ..Writes::ALL
+    });
+    let error = source
+        .answer_meeting("INVITATION", &reply)
+        .await
+        .unwrap_err();
+    assert!(matches!(error, SourceError::Refused(_)), "{error}");
+    let error = source.remove_meeting("CANCELLED").await.unwrap_err();
+    assert!(matches!(error, SourceError::Refused(_)), "{error}");
+    assert!(bridge.requests().is_empty(), "nothing was sent");
+
+    let source = source.allowing(Writes {
+        meetings: true,
+        ..Writes::NONE
+    });
+    source.answer_meeting("INVITATION", &reply).await.unwrap();
+    assert_eq!(actions(&bridge), ["GetItem", "CreateItem SendAndSaveCopy"]);
+    let requests = bridge.requests();
+    let item = &requests[1].body.as_ref().unwrap()["Body"]["Items"][0];
+    assert_eq!(item["__type"], "TentativelyAcceptItem:#Exchange");
+    assert_eq!(
+        item["ReferenceItemId"]["ChangeKey"],
+        "CwAAABYAAADkkkkkkkkkkkkkkkkkkkkkkkkkkkkk"
+    );
+    let html = item["Body"]["Value"].as_str().unwrap();
+    assert!(
+        html.contains("&lt;b&gt;Plutôt jeudi&lt;/b&gt; ?"),
+        "what was typed is text: {html}"
+    );
 }

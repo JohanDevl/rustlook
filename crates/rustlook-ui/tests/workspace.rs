@@ -17,8 +17,9 @@ use rustlook_core::config::Config;
 use rustlook_core::config::{Engine, EngineKind, RemotePictures, UpdateChannel, Write};
 use rustlook_core::demo::DemoSource;
 use rustlook_core::engine::{MailEngine, SyncOptions};
+use rustlook_core::meetings::{MeetingAnswer, MeetingReply};
 use rustlook_core::source::{BodyContent, Key, Value, Writes};
-use rustlook_core::store::{FolderKind, NewMessage, Store};
+use rustlook_core::store::{FolderKind, NewMessage, Standing, Store};
 use rustlook_core::update::{Asset, Build, Package, Release};
 use rustlook_mcp::Machine;
 use rustlook_ui::compose::{ComposeView, Status};
@@ -26,7 +27,8 @@ use rustlook_ui::i18n::{self, Lang};
 use rustlook_ui::keymap;
 use rustlook_ui::mailboxes::{Host, Mailboxes};
 use rustlook_ui::state::{
-    Activity, AppState, Body, Density, EngineRuntime, Saved, ServerSearch, ServerStatus,
+    Activity, AppState, Body, Density, EngineRuntime, MeetingView, Saved, ServerSearch,
+    ServerStatus,
 };
 use rustlook_ui::updates::{Source, Status as UpdateStatus, Updates};
 use rustlook_ui::workspace::Workspace;
@@ -49,6 +51,8 @@ struct Mailbox {
     writes: Option<Writes>,
     /// Where the settings changed from the window are saved.
     config_path: Option<std::path::PathBuf>,
+    /// The inbox also has messages about meetings.
+    meetings: bool,
     /// How many short messages the inbox has on top of the demo ones, to need scrolling.
     filler: usize,
     /// How Rustlook is installed and where its updates come from, when it has any.
@@ -113,6 +117,9 @@ impl App {
             cx.executor().allow_parking();
         }
         let source = Arc::new(DemoSource::sample(NOW, mailbox.filler));
+        if mailbox.meetings {
+            source.add_sample_meetings(NOW);
+        }
         let store = Arc::new(Store::open_in_memory().unwrap());
         let files = tempfile::tempdir().unwrap();
         let mut engine = MailEngine::new(store, source.clone(), SyncOptions::default())
@@ -3415,4 +3422,221 @@ impl App {
         }
         panic!("{below} is not in the settings");
     }
+}
+
+// ---------------------------------------------------------------------------------------
+// Meetings
+// ---------------------------------------------------------------------------------------
+
+impl App {
+    /// The demo mailbox with its messages about meetings, with one of them open.
+    fn on_meeting(cx: &mut TestAppContext, remote_id: &str, writes: Writes) -> App {
+        let mailbox = Mailbox {
+            meetings: true,
+            writes: Some(writes),
+            ..Mailbox::default()
+        };
+        let app = App::start_on(cx, Config::default(), mailbox);
+        app.open(cx, remote_id);
+        app
+    }
+
+    fn open(&self, cx: &mut TestAppContext, remote_id: &str) {
+        self.state.update(cx, |state, cx| {
+            let id = state
+                .listed()
+                .into_iter()
+                .find(|message| message.remote_id == remote_id)
+                .map(|message| message.id);
+            assert!(id.is_some(), "{remote_id} is not in the list");
+            state.select(id, cx);
+        });
+        cx.run_until_parked();
+    }
+
+    fn answering(&self, cx: &mut TestAppContext) -> bool {
+        cx.update(|cx| self.workspace.read(cx).is_answering())
+    }
+
+    fn standing(&self, cx: &mut TestAppContext) -> Option<Standing> {
+        self.read(cx, |state| match &state.opened.as_ref()?.meeting {
+            Some(MeetingView::Ready(meeting)) => Some(meeting.standing),
+            _ => None,
+        })
+    }
+
+    fn shows(&self, cx: &mut TestAppContext, id: &'static str) -> bool {
+        let mut shown = false;
+        self.in_window(cx, |window, _| shown = window.try_find(id).is_some());
+        shown
+    }
+}
+
+#[gpui_kit::test]
+fn an_invitation_is_answered_from_the_keyboard_after_a_confirmation(cx: &mut TestAppContext) {
+    let app = App::on_meeting(cx, "demo-invitation", Writes::ALL);
+    assert_eq!(app.standing(cx), Some(Standing::Unanswered));
+    assert!(app.shows(cx, "meeting-accept") && app.shows(cx, "join-meeting"));
+    assert!(!app.shows(cx, "meeting-answer"));
+
+    app.press(cx, &["y"]);
+    assert!(app.answering(cx) && app.shows(cx, "meeting-answer"));
+    app.type_text(cx, "See you there");
+    assert!(app.source.answers().is_empty(), "nothing left yet");
+
+    app.press(cx, &["secondary-enter"]);
+    assert_eq!(
+        app.source.answers(),
+        [(
+            "demo-invitation".to_owned(),
+            MeetingReply {
+                comment: "See you there".into(),
+                ..MeetingReply::new(MeetingAnswer::Accept)
+            }
+        )]
+    );
+    assert!(!app.answering(cx));
+
+    // Sent once: the same keys again only find nothing being prepared.
+    app.press(cx, &["secondary-enter"]);
+    assert_eq!(app.source.answers().len(), 1);
+}
+
+#[gpui_kit::test]
+fn an_answered_invitation_that_is_filed_away_gives_its_place_to_the_next(cx: &mut TestAppContext) {
+    for filed in [true, false] {
+        let app = App::on_meeting(cx, "demo-invitation", Writes::ALL);
+        app.source
+            .set_settings([(Key::DeleteAnsweredInvitations, Value::Toggle(filed))]);
+        let listed = app.listed(cx);
+        let position = listed
+            .iter()
+            .position(|id| id == "demo-invitation")
+            .unwrap();
+        app.press(cx, &["n", "secondary-enter"]);
+        let (folder, _) = app.source.server_message("demo-invitation").unwrap();
+        if filed {
+            assert_eq!(folder, "deleted");
+            assert_eq!(app.selected(cx).as_ref(), listed.get(position + 1));
+        } else {
+            assert_eq!(folder, "inbox");
+            assert_eq!(app.selected(cx).as_deref(), Some("demo-invitation"));
+            assert_eq!(app.standing(cx), Some(Standing::Declined));
+        }
+    }
+}
+
+#[gpui_kit::test]
+fn an_answer_given_up_never_leaves(cx: &mut TestAppContext) {
+    let app = App::on_meeting(cx, "demo-invitation", Writes::ALL);
+    app.press(cx, &["t"]);
+    assert!(app.answering(cx));
+    app.press(cx, &["escape"]);
+    assert!(!app.answering(cx));
+
+    // Nor does it follow the user to another message.
+    app.press(cx, &["n"]);
+    assert!(app.answering(cx));
+    app.open(cx, "demo-02");
+    assert!(!app.answering(cx));
+    app.press(cx, &["secondary-enter"]);
+    app.press(cx, &["y"]);
+    assert!(!app.answering(cx), "there is nothing to answer here");
+    assert!(app.source.answers().is_empty());
+}
+
+#[gpui_kit::test]
+fn an_answer_can_change_the_calendar_without_an_email(cx: &mut TestAppContext) {
+    let app = App::on_meeting(cx, "demo-invitation", Writes::ALL);
+    let sent = app.source.server_folder("sent").len();
+    app.click(cx, "meeting-accept");
+    app.type_text(cx, "Nobody will read this");
+    app.click(cx, "meeting-notify");
+    app.click(cx, "meeting-send");
+    assert_eq!(
+        app.source.answers(),
+        [(
+            "demo-invitation".to_owned(),
+            MeetingReply {
+                notify: false,
+                ..MeetingReply::new(MeetingAnswer::Accept)
+            }
+        )]
+    );
+    assert_eq!(app.source.server_folder("sent").len(), sent);
+}
+
+#[gpui_kit::test]
+fn another_time_is_proposed_only_once_it_is_one(cx: &mut TestAppContext) {
+    let app = App::on_meeting(cx, "demo-invitation", Writes::ALL);
+    app.click(cx, "meeting-propose");
+    // The time the meeting has already is no proposal.
+    app.press(cx, &["secondary-enter"]);
+    assert!(app.answering(cx) && app.source.answers().is_empty());
+
+    app.press(cx, &["secondary-a"]);
+    app.type_text(cx, "2027-01-20 14:00");
+    app.press(cx, &["secondary-enter"]);
+    assert!(
+        app.answering(cx) && app.source.answers().is_empty(),
+        "it would end before it starts"
+    );
+
+    app.press(cx, &["tab", "secondary-a"]);
+    app.type_text(cx, "2027-01-20 15:30");
+    app.press(cx, &["secondary-enter"]);
+    let answers = app.source.answers();
+    let reply = &answers.first().expect("the answer left").1;
+    assert_eq!(reply.answer, MeetingAnswer::Tentative);
+    let (start, end) = reply.proposed.expect("with another time");
+    assert_eq!(end - start, 90 * 60_000);
+}
+
+#[gpui_kit::test]
+fn an_answer_the_server_does_not_confirm_stays_on_screen(cx: &mut TestAppContext) {
+    let app = App::on_meeting(cx, "demo-invitation", Writes::ALL);
+    app.press(cx, &["y"]);
+    app.type_text(cx, "See you there");
+    app.source.set_offline(true);
+    app.press(cx, &["secondary-enter"]);
+    assert!(app.answering(cx), "what was typed is kept");
+    assert_eq!(app.standing(cx), Some(Standing::Unanswered));
+    app.source.set_offline(false);
+    assert!(app.source.answers().is_empty(), "it is not sent by itself");
+}
+
+#[gpui_kit::test]
+fn a_meeting_shows_but_is_not_answered_where_that_is_not_allowed(cx: &mut TestAppContext) {
+    let writes = Writes {
+        meetings: false,
+        ..Writes::ALL
+    };
+    let app = App::on_meeting(cx, "demo-invitation", writes);
+    assert!(app.shows(cx, "meeting") && app.shows(cx, "meeting-in-outlook"));
+    assert!(!app.shows(cx, "meeting-accept"));
+    app.press(cx, &["y"]);
+    assert!(!app.answering(cx));
+    app.open(cx, "demo-cancelled");
+    assert!(!app.shows(cx, "meeting-remove"));
+}
+
+#[gpui_kit::test]
+fn a_cancelled_meeting_is_taken_out_of_the_calendar(cx: &mut TestAppContext) {
+    let app = App::on_meeting(cx, "demo-cancelled", Writes::ALL);
+    assert!(!app.shows(cx, "meeting-accept"));
+    app.click(cx, "meeting-remove");
+    assert!(
+        app.source
+            .calls()
+            .contains(&"remove_meeting demo-cancelled".to_owned())
+    );
+}
+
+#[gpui_kit::test]
+fn only_a_message_about_a_meeting_has_its_card(cx: &mut TestAppContext) {
+    let app = App::on_meeting(cx, "demo-answer", Writes::ALL);
+    assert!(app.shows(cx, "meeting"));
+    assert!(!app.shows(cx, "meeting-accept"), "it is an answer already");
+    app.open(cx, "demo-02");
+    assert!(!app.shows(cx, "meeting"));
 }

@@ -32,6 +32,7 @@ pub mod keymap;
 pub mod logo;
 pub mod mail_view;
 pub mod mailboxes;
+mod meeting;
 pub mod palette;
 pub mod person;
 pub mod pictures;
@@ -338,7 +339,9 @@ pub fn run() {
 
     let backend = if arguments.demo {
         let now = jiff::Timestamp::now().as_millisecond();
-        demo_backend(&config, DemoSource::sample(now, arguments.demo_messages))
+        let source = DemoSource::sample(now, arguments.demo_messages);
+        source.add_sample_meetings(now);
+        demo_backend(&config, source)
     } else {
         let opened = AppPaths::detect()
             .ok_or_else(|| "the OS gives no home folder".to_owned())

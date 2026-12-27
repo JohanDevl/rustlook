@@ -14,6 +14,7 @@ mod call;
 mod discover;
 mod engine_check;
 mod eval;
+mod meeting_trial;
 mod read_check;
 mod settings_check;
 mod settings_trial;
@@ -141,6 +142,11 @@ enum Command {
         /// The same for the automatic replies, which have to be off and stay so.
         #[arg(long)]
         automatic_replies: bool,
+        /// Answers invitations another account sent you for this, called "Rustlook write
+        /// check" and what to try: accept, tentative, decline, propose, silent, remove. The
+        /// answers go to that account, and the calendar changes.
+        #[arg(long)]
+        meetings: bool,
         /// Only counts what earlier checks left in the mailbox. Changes nothing.
         #[arg(long)]
         leftovers: bool,
@@ -287,6 +293,7 @@ fn main() -> anyhow::Result<()> {
             settings,
             replies,
             automatic_replies,
+            meetings,
             leftovers,
             clean,
             no_sign_in,
@@ -307,6 +314,7 @@ fn main() -> anyhow::Result<()> {
                 attachments,
                 settings,
                 replies: automatic_replies,
+                meetings,
             },
         })),
         Command::RenderPage {
