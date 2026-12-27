@@ -1256,6 +1256,48 @@ impl Workspace {
         })
     }
 
+    /// The text of the notification of an update: what happened, then the build or the reason on
+    /// a line of its own. The notification is narrow and shares its width with the button.
+    fn update_notice(status: &Status) -> Notification {
+        let (title, message) = match status {
+            Status::Available(offer) => (Text::UpdateNoticeAvailable, offer.name().to_owned()),
+            Status::Installed(offer) => (Text::UpdateNoticeInstalled, offer.name().to_owned()),
+            Status::Failed {
+                reason,
+                offer: Some(_),
+            } => (Text::UpdateFailed, reason.to_string()),
+            Status::Failed {
+                reason,
+                offer: None,
+            } => (Text::UpdateCheckFailed, reason.to_string()),
+            Status::Unknown
+            | Status::Checking
+            | Status::UpToDate
+            | Status::Downloading { .. }
+            | Status::Installing(_) => {
+                return Notification::info(crate::settings::update_status(status));
+            }
+        };
+        Notification::info(message).title(t(title))
+    }
+
+    /// The button of that notification: only the verb, the text next to it names the build.
+    fn update_notice_button(status: &Status) -> Option<&'static str> {
+        match status {
+            Status::Available(offer) if offer.file.is_some() => Some(t(Text::UpdateNoticeInstall)),
+            Status::Available(_) | Status::Failed { offer: Some(_), .. } => {
+                Some(t(Text::UpdateDownload))
+            }
+            Status::Installed(_) => Some(t(Text::UpdateNoticeRestart)),
+            Status::Unknown
+            | Status::Checking
+            | Status::UpToDate
+            | Status::Downloading { .. }
+            | Status::Installing(_)
+            | Status::Failed { offer: None, .. } => None,
+        }
+    }
+
     /// Tells where the update stands, with the button of its next step.
     fn tell_update(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         /// One notification at a time: the next step replaces the one before.
@@ -1267,18 +1309,18 @@ impl Workspace {
             return;
         };
         // Over the folders: the web view of the reading pane would cover it on the right.
-        let notice = Notification::info(crate::settings::update_status(&status))
+        let notice = Self::update_notice(&status)
             .id::<UpdateNotice>()
             .placement(Anchor::BottomLeft);
-        let notice = match Self::update_label(&status) {
-            Some((label, true)) => {
+        let notice = match Self::update_notice_button(&status) {
+            Some(label) => {
                 let workspace = cx.entity().downgrade();
                 notice.action(move |_, _, cx| {
                     let workspace = workspace.clone();
                     Button::new("update-notice")
                         .primary()
                         .xsmall()
-                        .label(label.clone())
+                        .label(label)
                         .on_click(cx.listener(move |notice, _, window, cx| {
                             notice.dismiss(window, cx);
                             _ = workspace.update(cx, |workspace, cx| {

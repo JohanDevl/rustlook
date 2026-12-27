@@ -345,6 +345,10 @@ texts! {
     UpdateRestart: "Restart to update", "Redémarrer pour mettre à jour";
     UpdateCheckFailed: "Could not look for an update", "Recherche de mise à jour impossible";
     UpdateFailed: "The update could not be installed", "La mise à jour n'a pas pu être installée";
+    UpdateNoticeAvailable: "Update available", "Mise à jour disponible";
+    UpdateNoticeInstall: "Update", "Mettre à jour";
+    UpdateNoticeInstalled: "Update ready", "Mise à jour prête";
+    UpdateNoticeRestart: "Restart", "Redémarrer";
     UpdateCloseMessage: "Send or close the message you are writing first.", "Envoyez ou fermez d'abord le message en cours d'écriture.";
     Quit: "Quit Rustlook", "Quitter Rustlook";
     NotYet: "Not available yet", "Pas encore disponible";
