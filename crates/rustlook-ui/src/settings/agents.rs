@@ -1,4 +1,4 @@
-//! What AI agents may do with the mailbox, and the setup of those of this computer.
+//! What AI agents may do with the mailboxes, and the setup of those of this computer.
 
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
@@ -8,11 +8,13 @@ use gpui_kit::component::{ActiveTheme as _, Sizable as _, h_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{App, Entity, ParentElement as _, Styled as _, div};
 use rustlook_core::config::Mcp;
+use rustlook_core::paths::FIRST_MAILBOX;
 use rustlook_core::source::WriteKind;
 use rustlook_mcp::install::{Client, Setup, snippet};
 
 use super::preferences::{number, on_page, page};
 use crate::i18n::{Pair, Text};
+use crate::mailboxes::Mailboxes;
 use crate::state::{AppState, ServerStatus};
 use crate::workspace::folder_name;
 
@@ -21,8 +23,8 @@ const NOT_HERE: Pair = Pair(
     "La démo ne travaille pas avec les agents.",
 );
 const ENABLED: Pair = Pair(
-    "Let AI agents reach this mailbox",
-    "Laisser les agents IA accéder à cette boîte",
+    "Let AI agents reach your mailboxes",
+    "Laisser les agents IA accéder à vos boîtes",
 );
 const ENABLED_HELP: Pair = Pair(
     "Rustlook runs an MCP server for the programs of this computer that have its token.",
@@ -35,6 +37,19 @@ const PORT_IN_USE: Pair = Pair(
     "Un autre programme utilise ce port : choisissez-en un autre.",
 );
 const NOT_STARTED: Pair = Pair("The server did not start", "Le serveur n'a pas démarré");
+const MAILBOXES_TITLE: Pair = Pair(
+    "Which mailboxes agents reach",
+    "Les boîtes accessibles aux agents",
+);
+const MAILBOXES_HELP: Pair = Pair(
+    "The others do not exist for them. What agents may read and change below holds for each of these.",
+    "Les autres n'existent pas pour eux. Ce que les agents peuvent lire et changer, plus bas, vaut pour chacune de celles-ci.",
+);
+const ALL_MAILBOXES: Pair = Pair(
+    "All mailboxes, later ones included",
+    "Toutes les boîtes, même futures",
+);
+const FOLDERS_OF: Pair = Pair("Folders of", "Dossiers de");
 const READ_TITLE: Pair = Pair("What agents may read", "Ce que les agents peuvent lire");
 const READ_HELP: Pair = Pair(
     "An agent sends what it reads to its provider. The other folders do not exist for it.",
@@ -74,8 +89,8 @@ const UPDATE: Pair = Pair("Update", "Mettre à jour");
 const REMOVE: Pair = Pair("Remove", "Retirer");
 const OTHERS: Pair = Pair("Other agents", "Autres agents");
 const OTHERS_HELP: Pair = Pair(
-    "The configuration holds the token: whoever has it on this computer reaches the mailbox.",
-    "La configuration contient le jeton : qui l'a sur cet ordinateur accède à la boîte.",
+    "The configuration holds the token: whoever has it on this computer reaches the mailboxes.",
+    "La configuration contient le jeton : qui l'a sur cet ordinateur accède aux boîtes.",
 );
 const COPY: Pair = Pair("Copy the configuration", "Copier la configuration");
 const TOKEN: Pair = Pair("Token", "Jeton");
@@ -154,7 +169,10 @@ fn switch(
     )
 }
 
-pub fn agents(state: &Entity<AppState>, cx: &App) -> SettingPage {
+pub fn agents(mailboxes: &Entity<Mailboxes>, cx: &App) -> SettingPage {
+    let mailboxes = mailboxes.read(cx);
+    // It runs the server. The settings are the same in all of them.
+    let state = mailboxes.first();
     let base = page(Text::AgentsTitle, Text::AgentsHelp, IconName::Bot);
     if !state.read(cx).has_agents() {
         let nothing = SettingItem::render(|_, _, cx| {
@@ -165,15 +183,49 @@ pub fn agents(state: &Entity<AppState>, cx: &App) -> SettingPage {
         });
         return base.group(SettingGroup::new().items(on_page(Text::AgentsTitle, [nothing])));
     }
+    let access = &state.read(cx).config().mcp;
     let group = |title: Pair, help: Pair, items: Vec<SettingItem>| {
         SettingGroup::new()
             .title(title.t())
             .description(help.t())
             .items(on_page(Text::AgentsTitle, items))
     };
-    base.group(SettingGroup::new().items(on_page(Text::AgentsTitle, server(state, cx))))
-        .group(group(READ_TITLE, READ_HELP, folders(state, cx)))
-        .group(group(CHANGE_TITLE, CHANGE_HELP, rights(state, cx)))
+    let base = base.group(SettingGroup::new().items(on_page(Text::AgentsTitle, server(state, cx))));
+    // With a single mailbox that agents reach, there is nothing to choose.
+    let base = if mailboxes.several() || !reaches(access, FIRST_MAILBOX) {
+        base.group(group(
+            MAILBOXES_TITLE,
+            MAILBOXES_HELP,
+            reached(mailboxes, state, cx),
+        ))
+    } else {
+        base
+    };
+    let everything = switch(
+        ALL_FOLDERS.t(),
+        state,
+        |mcp| mcp.all_folders,
+        |mcp, on| mcp.all_folders = on,
+    );
+    let mut base = if access.all_folders || mailboxes.several() {
+        base.group(group(READ_TITLE, READ_HELP, vec![everything]))
+    } else {
+        let mut items = vec![everything];
+        items.extend(folders(state, state, cx));
+        base.group(group(READ_TITLE, READ_HELP, items))
+    };
+    if !access.all_folders && mailboxes.several() {
+        for (number, mailbox) in mailboxes.numbered() {
+            if let Some(address) = address(mailbox, cx).filter(|_| reaches(access, number)) {
+                base = base.group(
+                    SettingGroup::new()
+                        .title(format!("{} {address}", FOLDERS_OF.t()))
+                        .items(on_page(Text::AgentsTitle, folders(mailbox, state, cx))),
+                );
+            }
+        }
+    }
+    base.group(group(CHANGE_TITLE, CHANGE_HELP, rights(state, cx)))
         .group(group(CLIENTS_TITLE, CLIENTS_HELP, clients(state, cx)))
         .group(group(OTHERS, OTHERS_HELP, others(state, cx)))
 }
@@ -209,16 +261,44 @@ fn server(state: &Entity<AppState>, cx: &App) -> Vec<SettingItem> {
     ]
 }
 
-fn folders(state: &Entity<AppState>, cx: &App) -> Vec<SettingItem> {
+/// Whether the user picked this mailbox for agents, the server running or not.
+fn reaches(access: &Mcp, number: u32) -> bool {
+    access.all_mailboxes || access.mailboxes.contains(&number)
+}
+
+/// The address of a mailbox somebody has signed in to.
+fn address(mailbox: &Entity<AppState>, cx: &App) -> Option<String> {
+    let account = mailbox.read(cx).account.as_ref();
+    account.map(|account| account.address.clone())
+}
+
+/// The mailboxes agents may reach: all of them, or those picked one by one.
+fn reached(mailboxes: &Mailboxes, state: &Entity<AppState>, cx: &App) -> Vec<SettingItem> {
     let mut items = vec![switch(
-        ALL_FOLDERS.t(),
+        ALL_MAILBOXES.t(),
         state,
-        |mcp| mcp.all_folders,
-        |mcp, on| mcp.all_folders = on,
+        |mcp| mcp.all_mailboxes,
+        |mcp, on| mcp.all_mailboxes = on,
     )];
-    let app = state.read(cx);
-    if !app.config().mcp.all_folders {
-        items.extend(app.folders.iter().map(|folder| {
+    if !state.read(cx).config().mcp.all_mailboxes {
+        items.extend(mailboxes.numbered().filter_map(|(number, mailbox)| {
+            Some(switch(
+                address(mailbox, cx)?,
+                state,
+                move |mcp| mcp.mailboxes.contains(&number),
+                move |mcp, on| mcp.allow_mailbox(number, on),
+            ))
+        }));
+    }
+    items
+}
+
+/// The folders of `mailbox`, each with its switch in the settings `state` keeps.
+fn folders(mailbox: &Entity<AppState>, state: &Entity<AppState>, cx: &App) -> Vec<SettingItem> {
+    let folders = &mailbox.read(cx).folders;
+    folders
+        .iter()
+        .map(|folder| {
             let (read, written) = (folder.remote_id.clone(), folder.remote_id.clone());
             switch(
                 folder_name(folder),
@@ -226,9 +306,8 @@ fn folders(state: &Entity<AppState>, cx: &App) -> Vec<SettingItem> {
                 move |mcp| mcp.folders.contains(&read),
                 move |mcp, on| mcp.allow_folder(&written, on),
             )
-        }));
-    }
-    items
+        })
+        .collect()
 }
 
 fn rights(state: &Entity<AppState>, cx: &App) -> Vec<SettingItem> {

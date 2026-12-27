@@ -16,6 +16,7 @@ use rustlook_core::compose::format_size;
 
 use crate::i18n::{Text, t};
 use crate::keymap::{self, Command as KeyCommand};
+use crate::mailboxes::Summary;
 use crate::workspace::{Workspace, folder_icon, folder_name};
 
 /// What an entry of the palette does.
@@ -26,6 +27,8 @@ pub enum Entry {
     MoveTo(i64),
     OpenMessage(i64),
     OpenAttachment(i64),
+    /// The mailbox at this place in the list.
+    ShowMailbox(usize),
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -114,10 +117,14 @@ fn groups(workspace: &Workspace, mode: Mode, cx: &Context<Workspace>) -> Vec<Gro
             entry: Entry::OpenMessage(message.id),
         })
         .collect();
-    vec![
+    let everything = [
         Group {
             heading: t(Text::CommandPalette).into(),
             items: commands,
+        },
+        Group {
+            heading: t(Text::Mailboxes).into(),
+            items: mailboxes(workspace, cx),
         },
         Group {
             heading: t(Text::GoToFolder).into(),
@@ -127,7 +134,35 @@ fn groups(workspace: &Workspace, mode: Mode, cx: &Context<Workspace>) -> Vec<Gro
             heading: t(Text::Messages).into(),
             items: messages,
         },
-    ]
+    ];
+    everything
+        .into_iter()
+        .filter(|group| !group.items.is_empty())
+        .collect()
+}
+
+/// The mailboxes to show, when there are several.
+fn mailboxes(workspace: &Workspace, cx: &Context<Workspace>) -> Vec<Item> {
+    let mailboxes = workspace.mailboxes().read(cx);
+    if !mailboxes.several() {
+        return Vec::new();
+    }
+    mailboxes
+        .states()
+        .enumerate()
+        .map(|(index, state)| {
+            let summary = Summary::of(state.read(cx));
+            Item {
+                label: summary
+                    .name
+                    .unwrap_or_else(|| t(Text::SignInRequired).to_owned())
+                    .into(),
+                hint: summary.address.into(),
+                icon: Some(gpui_kit::assets::IconName::Inbox),
+                entry: Entry::ShowMailbox(index),
+            }
+        })
+        .collect()
 }
 
 /// Opens the palette as a dialog over the window.

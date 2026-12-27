@@ -12,7 +12,7 @@ use rustlook_core::config::Mcp;
 use rustlook_core::demo::DemoSource;
 use rustlook_core::engine::{MailEngine, SyncOptions};
 use rustlook_core::source::{WriteKind, Writes};
-use rustlook_core::store::Store;
+use rustlook_core::store::{FolderKind, Store};
 use rustlook_mcp::{Endpoint, Event, Hub, Quote, Server, ServerError, start};
 use serde_json::{Value, json};
 use tokio::sync::mpsc::{UnboundedReceiver, unbounded_channel};
@@ -85,7 +85,8 @@ impl World {
             date: "a day in January".into(),
             ..Quote::default()
         });
-        let hub = Hub::new(engine.clone(), access, quoting, sender);
+        let hub = Hub::new(access, quoting);
+        hub.join(1, engine.clone(), sender);
         let server = start(hub.clone(), 0, TOKEN.into()).await.unwrap();
         let client = connect(server.port(), TOKEN).await.unwrap();
         World {
@@ -147,7 +148,8 @@ async fn only_the_token_opens_the_server() {
 #[tokio::test]
 async fn an_agent_sees_the_allowed_folders_and_nothing_else() {
     let world = World::new(access(&["archive"])).await;
-    let folders = world.call("list_folders", json!({})).await.unwrap();
+    let listed = world.call("list_folders", json!({})).await.unwrap();
+    let folders = &listed["mailboxes"][0];
     assert_eq!(folders["folders"].as_array().unwrap().len(), 1);
     assert_eq!(folders["folders"][0]["name"], "Archive");
     assert!(
@@ -188,16 +190,18 @@ async fn a_right_taken_away_is_gone_at_once() {
     let message = json!({ "message_id": world.message("demo-01") });
     world.call("get_message", message.clone()).await.unwrap();
 
-    world.hub.update(world.engine.clone(), access(&["archive"]));
+    world
+        .hub
+        .update(1, world.engine.clone(), access(&["archive"]));
     assert!(world.call("get_message", message).await.is_err());
 
-    world.hub.update(world.engine.clone(), Mcp::default());
+    world.hub.update(1, world.engine.clone(), Mcp::default());
     assert!(world.call("list_folders", json!({})).await.is_err());
 
     // The app itself lost the right to save drafts.
     let engine = world.engine.clone().allowing(Writes::NONE);
     assert!(!engine.may(WriteKind::Drafts));
-    world.hub.update(engine, everything());
+    world.hub.update(1, engine, everything());
     let draft = world.call("create_draft", json!({ "body": "Hi" })).await;
     assert!(draft.unwrap_err().contains("did not allow"));
 }
@@ -233,7 +237,7 @@ async fn each_change_needs_its_own_permission() {
     for (tool, arguments, forbid) in cases {
         let mut access = everything();
         forbid(&mut access);
-        world.hub.update(world.engine.clone(), access);
+        world.hub.update(1, world.engine.clone(), access);
         let refusal = world.call(tool, arguments).await.unwrap_err();
         assert!(
             refusal.contains("did not allow agents"),
@@ -260,7 +264,7 @@ async fn an_agent_sends_its_own_drafts_once_and_no_others() {
     let mail = json!({ "body": "Hi", "to": ["ada@example.com"], "subject": "Hello" });
     let opened = world.call("create_draft", mail.clone()).await.unwrap();
     let id = opened["draft_id"].clone();
-    world.hub.take_over(id.as_i64().unwrap());
+    world.hub.take_over(1, id.as_i64().unwrap());
     assert!(world.call("send_draft", send(&id)).await.is_err());
 
     let made = world.call("create_draft", mail).await.unwrap();
@@ -327,13 +331,13 @@ async fn messages_move_between_allowed_folders_only() {
     let mut limited = everything();
     limited.all_folders = false;
     limited.folders = vec!["inbox".into()];
-    world.hub.update(world.engine.clone(), limited);
+    world.hub.update(1, world.engine.clone(), limited);
     assert!(world.call("move_messages", to("archive")).await.is_err());
     let hidden = json!({ "message_ids": [id, world.message("demo-10")] });
     assert!(world.call("delete_messages", hidden).await.is_err());
     assert_eq!(folder_of(&world), inbox, "all or nothing");
 
-    world.hub.update(world.engine.clone(), everything());
+    world.hub.update(1, world.engine.clone(), everything());
     let moved = world.call("move_messages", to("archive")).await.unwrap();
     assert_eq!(moved["moved"], 1);
     assert_eq!(folder_of(&world), archive);
@@ -416,7 +420,9 @@ async fn a_conversation_leaves_out_the_folders_that_are_not_allowed() {
         subjects(&thread),
         ["Release plan for 0.2", "Re: Release plan for 0.2"]
     );
-    world.hub.update(world.engine.clone(), access(&["inbox"]));
+    world
+        .hub
+        .update(1, world.engine.clone(), access(&["inbox"]));
     let thread = world.call("get_thread", message).await.unwrap();
     assert_eq!(subjects(&thread), ["Release plan for 0.2"]);
 }
@@ -485,4 +491,237 @@ async fn a_server_that_stops_gives_its_port_back() {
     world.server.shut_down().await;
     let again = start(world.hub.clone(), port, TOKEN.into()).await.unwrap();
     again.shut_down().await;
+}
+
+// ---------------------------------------------------------------------------------------
+// Several mailboxes
+// ---------------------------------------------------------------------------------------
+
+const FIRST: &str = "demo.user@example.com";
+const SECOND: &str = "demo.user@example.org";
+
+/// The mailbox number 2 of the app.
+struct Beside {
+    source: Arc<DemoSource>,
+    engine: MailEngine,
+    account: i64,
+    events: UnboundedReceiver<Event>,
+}
+
+impl World {
+    async fn join_second(&self) -> Beside {
+        let source = Arc::new(DemoSource::second(NOW));
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        let engine = MailEngine::new(store, source.clone(), SyncOptions::default());
+        let account = engine.identify().await.unwrap().id;
+        engine.sync(account).await.unwrap();
+        source.clear_calls();
+        let (sender, events) = unbounded_channel();
+        self.hub.join(2, engine.clone(), sender);
+        Beside {
+            source,
+            engine,
+            account,
+            events,
+        }
+    }
+
+    /// The addresses of the mailboxes an agent sees.
+    async fn mailboxes(&self) -> Vec<String> {
+        let Ok(listed) = self.call("list_folders", json!({})).await else {
+            return Vec::new();
+        };
+        let mailboxes = listed["mailboxes"].as_array().unwrap();
+        mailboxes
+            .iter()
+            .map(|mailbox| mailbox["mailbox"].as_str().unwrap().to_owned())
+            .collect()
+    }
+
+    /// The id an agent has for a folder of the second mailbox, by its kind.
+    async fn id_in_second(&self, folder: &str) -> i64 {
+        let listed = self.call("list_folders", json!({})).await.unwrap();
+        let mailboxes = listed["mailboxes"].as_array().unwrap();
+        let second = mailboxes.iter().find(|it| it["mailbox"] == SECOND).unwrap();
+        let folders = second["folders"].as_array().unwrap();
+        let folder = folders.iter().find(|it| it["kind"] == folder).unwrap();
+        folder["folder_id"].as_i64().unwrap()
+    }
+}
+
+fn everywhere() -> Mcp {
+    Mcp {
+        all_mailboxes: true,
+        ..everything()
+    }
+}
+
+#[tokio::test]
+async fn agents_reach_the_mailboxes_the_user_picked_and_no_other() {
+    let world = World::new(everything()).await;
+    let second = world.join_second().await;
+    assert_eq!(world.mailboxes().await, [FIRST], "a new one stays closed");
+
+    let mut access = everything();
+    access.mailboxes = vec![2];
+    world.hub.update(1, world.engine.clone(), access.clone());
+    assert_eq!(world.mailboxes().await, [SECOND]);
+    let hidden = json!({ "message_id": world.message("demo-01") });
+    let refusal = world.call("get_message", hidden).await.unwrap_err();
+    assert!(refusal.contains("did not allow"), "{refusal}");
+    let inbox = json!({ "folder_id": world.id_in_second("inbox").await });
+    let listed = world.call("list_messages", inbox.clone()).await.unwrap();
+    let message = json!({ "message_id": listed["messages"][0]["message_id"] });
+    world.call("get_message", message.clone()).await.unwrap();
+
+    access.mailboxes = vec![1];
+    world.hub.update(1, world.engine.clone(), access.clone());
+    assert!(world.call("get_message", message.clone()).await.is_err());
+    assert!(world.call("list_messages", inbox).await.is_err());
+    let named = json!({ "query": "is:unread", "mailbox": SECOND });
+    assert!(world.call("search", named).await.is_err());
+
+    access.mailboxes = Vec::new();
+    world.hub.update(1, world.engine.clone(), access);
+    let refusal = world.call("list_folders", json!({})).await.unwrap_err();
+    assert!(refusal.contains("did not let agents"), "{refusal}");
+
+    world.hub.update(1, world.engine.clone(), everywhere());
+    assert_eq!(world.mailboxes().await, [FIRST, SECOND]);
+    world.hub.leave(2);
+    assert_eq!(world.mailboxes().await, [FIRST]);
+    assert!(world.call("get_message", message).await.is_err());
+    assert!(
+        second
+            .source
+            .calls()
+            .iter()
+            .all(|call| !call.contains("send"))
+    );
+}
+
+/// Both caches have a message with the same number.
+#[tokio::test]
+async fn a_change_only_touches_the_mailbox_of_its_ids() {
+    let world = World::new(everywhere()).await;
+    let mut second = world.join_second().await;
+    let inbox = json!({ "folder_id": world.id_in_second("inbox").await });
+    let listed = world.call("list_messages", inbox).await.unwrap();
+    let theirs = listed["messages"][0]["message_id"].as_i64().unwrap();
+    let row = theirs % 1_000_000_000;
+    let store = world.engine.store();
+    let twin = store.message(row).unwrap().expect("the same number here");
+
+    let mixed = json!({ "message_ids": [theirs, world.message("demo-01")] });
+    let refusal = world.call("delete_messages", mixed).await.unwrap_err();
+    assert!(refusal.contains("one mailbox"), "{refusal}");
+    let across = json!({ "message_ids": [theirs], "folder_id": world.folder("archive") });
+    let refusal = world.call("move_messages", across).await.unwrap_err();
+    assert!(refusal.contains("within their mailbox"), "{refusal}");
+
+    let ids = json!({ "message_ids": [theirs] });
+    let deleted = world.call("delete_messages", ids).await.unwrap();
+    assert_eq!(deleted["deleted"], 1);
+    let store = second.engine.store();
+    let bin = store
+        .folder_by_kind(second.account, FolderKind::Deleted)
+        .unwrap()
+        .unwrap();
+    assert_eq!(store.message(row).unwrap().unwrap().folder_id, bin.id);
+    let untouched = world.engine.store().message(row).unwrap().unwrap();
+    assert_eq!(untouched.folder_id, twin.folder_id);
+    let told = second.events.try_recv().unwrap();
+    assert_eq!(told, Event::Deleted { count: 1 }, "in its own mailbox");
+}
+
+#[tokio::test]
+async fn a_new_message_says_which_mailbox_writes_and_leaves_from_there() {
+    let mut world = World::new(everywhere()).await;
+    let second = world.join_second().await;
+    let mail = |mailbox: Option<&str>| {
+        let mut mail = json!({ "body": "Hi", "to": ["ada@example.com"] });
+        if let Some(mailbox) = mailbox {
+            mail["mailbox"] = mailbox.into();
+        }
+        mail
+    };
+    let refusal = world.call("create_draft", mail(None)).await.unwrap_err();
+    assert!(refusal.contains(FIRST) && refusal.contains(SECOND));
+    let unknown = mail(Some("someone@example.net"));
+    assert!(world.call("create_draft", unknown).await.is_err());
+
+    let made = world
+        .call("create_draft", mail(Some(SECOND)))
+        .await
+        .unwrap();
+    assert_eq!(made["mailbox"], SECOND);
+    let draft = json!({ "draft_id": made["draft_id"] });
+    let sent = world.call("send_draft", draft).await.unwrap();
+    assert_eq!(sent["from"], SECOND);
+    let sends = |source: &DemoSource| {
+        let calls = source.calls();
+        calls.iter().filter(|call| call.starts_with("send")).count()
+    };
+    assert_eq!((sends(&world.source), sends(&second.source)), (0, 1));
+    assert!(world.events.try_recv().is_err(), "nothing happened there");
+
+    // A draft the user opened in the second mailbox is theirs.
+    let made = world
+        .call("create_draft", mail(Some(SECOND)))
+        .await
+        .unwrap();
+    let id = made["draft_id"].as_i64().unwrap();
+    world.hub.take_over(2, id % 1_000_000_000);
+    let refused = world.call("send_draft", json!({ "draft_id": id })).await;
+    assert!(refused.is_err());
+
+    // An answer leaves from the mailbox of its message.
+    let inbox = json!({ "folder_id": world.id_in_second("inbox").await });
+    let listed = world.call("list_messages", inbox).await.unwrap();
+    let mut reply = json!({
+        "reply_to_message_id": listed["messages"][0]["message_id"],
+        "body": "Yes",
+    });
+    let made = world.call("create_draft", reply.clone()).await.unwrap();
+    assert_eq!(made["mailbox"], SECOND);
+    reply["mailbox"] = FIRST.into();
+    let refusal = world.call("create_draft", reply).await.unwrap_err();
+    assert!(refusal.contains("leave out mailbox"), "{refusal}");
+}
+
+#[tokio::test]
+async fn a_search_goes_through_every_mailbox_or_the_one_that_is_named() {
+    let world = World::new(everywhere()).await;
+    let second = world.join_second().await;
+    let query = |more: Value| {
+        let mut query = json!({ "query": "is:unread" });
+        for (key, value) in more.as_object().unwrap() {
+            query[key] = value.clone();
+        }
+        query
+    };
+    let from = |answer: &Value| {
+        let messages = answer["messages"].as_array().unwrap();
+        let mut from: Vec<String> = messages
+            .iter()
+            .map(|message| message["mailbox"].as_str().unwrap().to_owned())
+            .collect();
+        from.sort();
+        from.dedup();
+        from
+    };
+    let all = world.call("search", query(json!({}))).await.unwrap();
+    assert_eq!(from(&all), [FIRST, SECOND]);
+    let one = query(json!({ "mailbox": SECOND.to_uppercase() }));
+    let one = world.call("search", one).await.unwrap();
+    assert_eq!(from(&one), [SECOND]);
+
+    // A server that does not answer does not hide the rest.
+    second.source.set_offline(true);
+    let asked = query(json!({ "on_server": true }));
+    let all = world.call("search", asked.clone()).await.unwrap();
+    assert_eq!(from(&all), [FIRST, SECOND]);
+    assert_eq!(all["servers_that_did_not_answer"], json!([SECOND]));
+    world.source.set_offline(true);
+    assert!(world.call("search", asked).await.is_err());
 }

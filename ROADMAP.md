@@ -8,11 +8,11 @@ Milestones, decisions and open problems are in [PLAN.md](PLAN.md).
 - **Partial**: works with the limit the note gives.
 - **Missing**: nothing in the app yet.
 
-**Parity: 46 %** (18 done, 17 partial, 22 missing of 57). Partial counts half.
+**Parity: 47 %** (18 done, 18 partial, 21 missing of 57). Partial counts half.
 
 | Area | Parity | Done | Partial | Missing |
 |---|---|---|---|---|
-| [Sign-in and app](#sign-in-and-app) | 50 % | 3 | 5 | 3 |
+| [Sign-in and app](#sign-in-and-app) | 55 % | 3 | 6 | 2 |
 | [Reading](#reading) | 61 % | 4 | 3 | 2 |
 | [Filing](#filing) | 33 % | 2 | 2 | 5 |
 | [Writing](#writing) | 46 % | 4 | 3 | 5 |
@@ -43,7 +43,7 @@ Milestones, decisions and open problems are in [PLAN.md](PLAN.md).
 | Single instance, second start brings the window to front | Partial | The hand-over is tested; the window coming to the front was not tried by hand yet |
 | Start at login | Missing | |
 | Updates from the app, stable or nightly | Partial | After a click. Not tried yet from one published version to the next |
-| Several accounts | Missing | rusty-teams runs one instance per account (`--account`) |
+| Several accounts | Partial | One window, one mailbox shown at a time. Not tried yet with two real accounts. No common inbox; the first one cannot be removed |
 | Shared mailboxes | Missing | |
 
 ## Reading

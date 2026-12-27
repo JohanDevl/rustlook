@@ -42,6 +42,12 @@ pub enum EngineError {
     AttachmentFile(String),
     #[error("account {0} is not in the cache")]
     UnknownAccount(i64),
+    /// Somebody else signed in: the cache is not theirs.
+    #[error("the session is the one of {0}, not of this mailbox")]
+    OtherMailbox(String),
+    /// Rustlook has this mailbox beside the one that was being added.
+    #[error("the mailbox of {0} is already there")]
+    AlreadyHere(String),
     #[error("draft {0} is not in the cache")]
     UnknownDraft(String),
     #[error("message {0} is not a draft")]
@@ -126,6 +132,13 @@ const SENT_DRAFT_LINGER: std::time::Duration = std::time::Duration::from_secs(18
 
 /// How long a photo, or knowing that someone has none, is trusted before asking again.
 const PHOTO_FRESHNESS_SECONDS: i64 = 7 * 24 * 3600;
+
+/// Whether two addresses are the same one, which the case does not change. Two unknown ones
+/// are not.
+fn same_address(one: &str, other: &str) -> bool {
+    let (one, other) = (one.trim(), other.trim());
+    !one.is_empty() && one.to_lowercase() == other.to_lowercase()
+}
 
 pub(crate) fn now_millis() -> i64 {
     std::time::SystemTime::now()
@@ -239,7 +252,19 @@ impl MailEngine {
 
     /// Asks the mailbox who it belongs to and records the account as signed in.
     pub async fn identify(&self) -> EngineResult<Account> {
+        self.identify_beside(&[]).await
+    }
+
+    /// The same for a mailbox added beside `others`, by address: one of these is refused
+    /// before anything is recorded.
+    pub async fn identify_beside(&self, others: &[String]) -> EngineResult<Account> {
         let mailbox = self.source.mailbox().await?;
+        if others
+            .iter()
+            .any(|other| same_address(other, &mailbox.address))
+        {
+            return Err(EngineError::AlreadyHere(mailbox.address));
+        }
         let account = self
             .store
             .upsert_account(&mailbox.address, &mailbox.display_name)?;
@@ -248,6 +273,46 @@ impl MailEngine {
             session_state: "signed_in".to_owned(),
             ..account
         })
+    }
+
+    /// Makes sure the mailbox that answers is the one the cache was filled from. To be called
+    /// after each connection: the user may have signed in as somebody else.
+    ///
+    /// A mailbox whose address changed still has the folders the cache knows: it keeps its
+    /// cache under the new address.
+    pub async fn check_owner(&self, account_id: i64) -> EngineResult<()> {
+        let mailbox = match self.source.mailbox().await {
+            Ok(mailbox) => mailbox,
+            Err(error @ (SourceError::SignInRequired | SourceError::Unavailable(_))) => {
+                return Err(error.into());
+            }
+            // Outlook does not say: that alone must not keep the user from their mail.
+            Err(error) => {
+                tracing::warn!(%error, "the owner of the mailbox could not be checked");
+                return Ok(());
+            }
+        };
+        let account = self
+            .store
+            .account(account_id)?
+            .ok_or(EngineError::UnknownAccount(account_id))?;
+        if mailbox.address.trim().is_empty() || same_address(&account.address, &mailbox.address) {
+            return Ok(());
+        }
+        let cached = self.store.folders(account_id)?;
+        let served = self.source.folders().await?;
+        let same_mailbox = served.iter().any(|folder| {
+            cached
+                .iter()
+                .any(|known| known.remote_id == folder.remote_id)
+        });
+        if !same_mailbox {
+            return Err(EngineError::OtherMailbox(mailbox.address));
+        }
+        tracing::info!("the address of the mailbox changed");
+        Ok(self
+            .store
+            .rename_account(account_id, &mailbox.address, &mailbox.display_name)?)
     }
 
     /// Makes the cached folders match the mailbox.

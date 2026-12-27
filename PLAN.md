@@ -110,6 +110,7 @@ teste et vérifie les moteurs sur les trois OS à chaque commit.
     de confiance, MCP, raccourcis) ;
   - dossiers de l'application par OS, journalisation avec redaction.
 - `rustlook-ui` (binaire `rustlook`) :
+  - `mailboxes` : les boîtes de la fenêtre, celle qui est affichée, ajout et retrait (décision 40) ;
   - trois panneaux redimensionnables (dossiers, liste virtualisée groupée par date,
     lecture), barre d'état, thème clair ou sombre, anglais et français ;
   - tout au clavier : `j`/`k`, `Entrée`, `g i`, `/`, palette `Ctrl+K`, raccourcis
@@ -368,6 +369,29 @@ travail locales, non versionnées.
     (retenu par son bac à sable en lecture seule) et des sous-agents. Les autres agents ne
     sont pas proposés, faute d'avoir pu vérifier la même chose. Une partie du code vient de
     rusty-teams (MIT, `crates/rustlook-mcp/LICENSE-rusty-teams`).
+40. **Plusieurs boîtes dans une fenêtre, une seule affichée à la fois** (choix de
+    l'utilisateur, plutôt qu'une boîte commune ou une instance par compte ; comptes
+    Microsoft 365 professionnels seulement). Un `AppState` reste une boîte ; `Mailboxes` en
+    tient plusieurs, et la fenêtre suit celle qui est affichée. La première boîte garde ses
+    fichiers dans le dossier de données : ni migration, ni nouvelle connexion. Les autres sont
+    dans `<données>/mailboxes/<n>/` (cache, profil de navigateur, pièces jointes) et ces
+    dossiers sont la liste, sans copie dans `config.toml`. Retirer une boîte pose d'abord une
+    marque `removed`, puis efface ; ce qui reste part au démarrage suivant. La première ne se
+    retire pas : c'est elle qui fait tourner le serveur MCP. **Ne jamais mélanger deux boîtes** : après chaque
+    connexion, le propriétaire est comparé à celui du cache. Si c'est quelqu'un d'autre, la
+    session est effacée avant toute synchronisation ; une boîte déjà présente n'est pas ajoutée
+    deux fois. Sous Windows, la connexion silencieuse par le compte du système ne sert qu'à la
+    première. Les réglages sont communs. Les boîtes non affichées sont relevées au rythme de
+    l'arrière-plan. Un message en cours est enregistré dans sa boîte avant d'en changer.
+41. **Les agents atteignent toutes les boîtes, ou celles que l'utilisateur choisit** (à sa
+    demande ; complète la décision 39). Un seul serveur, un seul jeton ; `[mcp] mailboxes` ou
+    `all_mailboxes` dit quelles boîtes existent pour les agents. Au départ, la première seule :
+    une boîte ajoutée ne s'ouvre pas d'elle-même. Les droits sont communs aux boîtes ouvertes,
+    les dossiers se choisissent dans chacune. Chaque cache numérote ses messages à partir de 1 :
+    les identifiants donnés aux agents contiennent donc le numéro de la boîte, pour qu'une
+    suppression ne touche jamais le message de même numéro d'une autre. Un nouveau message doit
+    nommer sa boîte dès qu'il y en a plusieurs ; une réponse part de celle du message. Retirer
+    une boîte retire aussi son accès, car son numéro peut resservir.
 
 ## Problèmes ouverts
 
@@ -400,6 +424,10 @@ travail locales, non versionnées.
   contiennent. Le remplacement est testé sur des fichiers temporaires (avec `ditto` et
   `codesign` sur macOS). Restent à essayer à la main sur chaque OS : une vraie mise à jour, le
   redémarrage, et le `.deb` par `pkexec`, qui n'a été lancé nulle part.
+- **Plusieurs boîtes à essayer avec deux vrais comptes** : ajout, passage de l'une à l'autre,
+  redémarrage, retrait, et sous Windows la connexion du second compte. Les tests n'utilisent que
+  des boîtes inventées. Chaque boîte a son navigateur (environ 230 Mo mesurés pour une sur macOS).
+  `o` ouvre Outlook dans le navigateur de l'utilisateur, sans choisir le compte.
 - **Toolchains anciennes sur macOS récent.** Sur la machine de développement, Rust 1.96 et
   antérieur ne chargent plus les proc-macros (éditeur de liens du système trop récent).
   D'où la toolchain épinglée.

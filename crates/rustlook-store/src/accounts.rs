@@ -54,6 +54,15 @@ impl Store {
             .optional()?)
     }
 
+    /// Gives the account the address its mailbox has now.
+    pub fn rename_account(&self, id: i64, address: &str, display_name: &str) -> Result<()> {
+        self.lock()?.execute(
+            "UPDATE accounts SET address = ?2, display_name = ?3 WHERE id = ?1",
+            params![id, address.trim().to_lowercase(), display_name],
+        )?;
+        Ok(())
+    }
+
     /// Remembers the session state, so the UI can show it before the engine starts.
     pub fn set_session_state(&self, account_id: i64, state: &str) -> Result<()> {
         self.lock()?.execute(

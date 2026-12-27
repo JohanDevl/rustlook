@@ -369,6 +369,14 @@ impl Session for DemoSource {
             self.lock().calls.push("disconnect".into());
         })
     }
+
+    fn forget(&self) -> BoxFuture<'_, ()> {
+        Box::pin(async move {
+            let mut state = self.lock();
+            state.calls.push("forget".into());
+            state.signed_out = true;
+        })
+    }
 }
 
 impl MailSource for DemoSource {
@@ -1036,6 +1044,67 @@ const SAMPLES: [Sample; 12] = [
 const PLAIN_BODY: &str = "Hi,\n\nNot every mail is HTML. This one is plain text, with a link:\nhttps://example.com/plain-text\n\n> Do we keep line breaks?\n> And quotes?\n\nYes to both.\n\nAlan";
 
 impl DemoSource {
+    /// A second, small mailbox, of somebody else: its folders and messages share nothing with
+    /// those of [`DemoSource::sample`].
+    pub fn second(now: i64) -> Self {
+        let source = DemoSource::empty("demo.user@example.org", "Demo User (Studio)");
+        for (remote_id, name, kind) in [
+            ("studio-inbox", "Inbox", FolderKind::Inbox),
+            ("studio-drafts", "Drafts", FolderKind::Drafts),
+            ("studio-sent", "Sent Items", FolderKind::Sent),
+            ("studio-deleted", "Deleted Items", FolderKind::Deleted),
+            ("studio-archive", "Archive", FolderKind::Archive),
+        ] {
+            source.add_folder(remote_id, name, kind, None);
+        }
+        let me = Recipient::new("Demo User (Studio)", "demo.user@example.org");
+        for (index, (from, subject, text)) in [
+            (
+                "Hedy Lamarr",
+                "Welcome to the studio",
+                "Hi,\n\nThis mailbox is a second one, beside the first. Each has its own cache and its own session.\n\nHedy",
+            ),
+            (
+                "Annie Easley",
+                "Invoice for January",
+                "Hello,\n\nCould you confirm the amount before Friday?\n\nAnnie",
+            ),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let received = now - (index as i64 + 1) * HOUR;
+            let header = NewMessage {
+                remote_id: format!("studio-{:02}", index + 1),
+                conversation_id: Some(format!("studio-conversation-{index}")),
+                sender: person(from),
+                to: vec![me.clone()],
+                subject: subject.to_owned(),
+                preview: text.split_whitespace().collect::<Vec<_>>().join(" "),
+                received_at: Some(received),
+                sent_at: Some(received),
+                size: text.len() as i64,
+                ..NewMessage::default()
+            };
+            source.add_message("studio-inbox", header, BodyContent::Text(text.to_owned()));
+        }
+        source
+    }
+
+    /// Another mailbox answers from now on, as when somebody else signs in.
+    pub fn turn_into(&self, other: DemoSource) {
+        let other = other.state.into_inner().expect("demo mailbox");
+        *self.lock() = other;
+    }
+
+    /// The owner of the mailbox gets another name or address.
+    pub fn set_owner(&self, address: &str, display_name: &str) {
+        self.lock().mailbox = Mailbox {
+            address: address.to_owned(),
+            display_name: display_name.to_owned(),
+        };
+    }
+
     /// A mailbox with a few folders and invented messages. `now` is the current time in Unix
     /// milliseconds; `filler` adds that many short messages to the inbox, to try long lists.
     pub fn sample(now: i64, filler: usize) -> Self {

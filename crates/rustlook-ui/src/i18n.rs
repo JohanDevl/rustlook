@@ -217,7 +217,7 @@ texts! {
     ReplyWithAgent: "Have an agent write a reply", "Faire écrire une réponse par un agent";
     AgentsTitle: "AI agents", "Agents IA";
     AgentsPort: "Port of the server", "Port du serveur";
-    AgentsHelp: "What the AI agents of this computer may do with this mailbox. Nothing until you allow it, and a right taken away is gone at once.", "Ce que les agents IA de cet ordinateur peuvent faire de cette boîte. Rien sans votre accord, et un droit retiré l'est tout de suite.";
+    AgentsHelp: "What the AI agents of this computer may do with your mailboxes. Nothing until you allow it, and a right taken away is gone at once.", "Ce que les agents IA de cet ordinateur peuvent faire de vos boîtes. Rien sans votre accord, et un droit retiré l'est tout de suite.";
     Forward: "Forward", "Transférer";
     Compose: "New message", "Nouveau message";
     Search: "Search", "Rechercher";
@@ -226,6 +226,10 @@ texts! {
     GoToSent: "Go to Sent Items", "Aller aux éléments envoyés";
     GoToDrafts: "Go to Drafts", "Aller aux brouillons";
     GoToFolder: "Go to folder", "Aller au dossier";
+    Mailboxes: "Mailboxes", "Boîtes aux lettres";
+    NextMailbox: "Show the next mailbox", "Afficher la boîte suivante";
+    AddMailbox: "Add a mailbox", "Ajouter une boîte";
+    RemoveMailbox: "Remove this mailbox", "Retirer cette boîte";
     Refresh: "Sync now", "Synchroniser maintenant";
     FocusFolders: "Focus the folders", "Aller aux dossiers";
     FocusMessages: "Focus the message list", "Aller à la liste des messages";

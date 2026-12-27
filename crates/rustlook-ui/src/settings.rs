@@ -230,18 +230,18 @@ fn may_close(state: &Entity<AppState>, window: &mut Window, cx: &mut App) -> boo
 /// Opens the settings over the window.
 pub fn open(workspace: &mut Workspace, window: &mut Window, cx: &mut Context<Workspace>) {
     let state = workspace.state().clone();
+    let mailboxes = workspace.mailboxes().clone();
     let owner = cx.entity().downgrade();
     // What another device changed since shows as soon as it is read.
-    state.update(cx, |state, cx| {
-        state.read_settings(cx);
-        state.look_at_clients(cx);
-    });
+    state.update(cx, |state, cx| state.read_settings(cx));
+    let first = mailboxes.read(cx).first().clone();
+    first.update(cx, |state, cx| state.look_at_clients(cx));
     let place = cx.new(|cx| SettingsState::new(window, cx));
     let search = place.clone();
     let browsers = cx.new(|_| browser::Browsers::find());
     window.open_dialog(cx, move |dialog, window, _| {
         let (state, owner, place) = (state.clone(), owner.clone(), place.clone());
-        let browsers = browsers.clone();
+        let (browsers, mailboxes) = (browsers.clone(), mailboxes.clone());
         let closing = state.clone();
         let height = (window.viewport_size().height - px(150.)).clamp(px(320.), px(720.));
         dialog
@@ -254,7 +254,9 @@ pub fn open(workspace: &mut Workspace, window: &mut Window, cx: &mut Context<Wor
                     .state(&place)
                     .sidebar_width(px(270.))
                     .with_group_variant(GroupBoxVariant::Outline)
-                    .section(preferences::section(&state, &owner, &browsers, cx));
+                    .section(preferences::section(
+                        &state, &mailboxes, &owner, &browsers, cx,
+                    ));
                 let settings = outlook::sections(&state, cx)
                     .into_iter()
                     .fold(settings, Settings::section);

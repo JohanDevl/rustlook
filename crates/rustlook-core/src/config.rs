@@ -8,6 +8,8 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
+use crate::paths::FIRST_MAILBOX;
+
 #[derive(Debug, thiserror::Error)]
 pub enum ConfigError {
     #[error("cannot read {path}: {source}")]
@@ -265,7 +267,7 @@ pub struct Images {
     pub remote: RemotePictures,
 }
 
-/// The local MCP server: what the AI agents of this computer may do with the mailbox. Each
+/// The local MCP server: what the AI agents of this computer may do with the mailboxes. Each
 /// kind of change has a permission of its own, off unless the user turns it on, and none goes
 /// beyond what `[mailbox]` lets Rustlook itself do.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -275,7 +277,12 @@ pub struct Mcp {
     pub enabled: bool,
     /// The port of 127.0.0.1 it listens on.
     pub port: u16,
-    /// Whether agents may read every folder, those made later included.
+    /// Whether agents may reach every mailbox, those added later included.
+    pub all_mailboxes: bool,
+    /// The mailboxes agents may reach otherwise, by number: 1 is the first one, and the others
+    /// have the name of their folder. Only the first one unless the user adds others.
+    pub mailboxes: Vec<u32>,
+    /// Whether agents may read every folder of those mailboxes, those made later included.
     pub all_folders: bool,
     /// The folders agents may read otherwise, by the id the server gives them.
     pub folders: Vec<String>,
@@ -292,7 +299,21 @@ pub struct Mcp {
 impl Mcp {
     pub const DEFAULT_PORT: u16 = 40725;
 
-    /// Whether agents may read the folder with this server id.
+    /// Whether agents may reach the mailbox with this number.
+    pub fn may_reach(&self, mailbox: u32) -> bool {
+        self.enabled && (self.all_mailboxes || self.mailboxes.contains(&mailbox))
+    }
+
+    /// Lets agents reach a mailbox, or not.
+    pub fn allow_mailbox(&mut self, mailbox: u32, allowed: bool) {
+        self.mailboxes.retain(|number| *number != mailbox);
+        if allowed {
+            self.mailboxes.push(mailbox);
+            self.mailboxes.sort_unstable();
+        }
+    }
+
+    /// Whether agents may read the folder with this server id, in a mailbox they may reach.
     pub fn may_read(&self, folder: &str) -> bool {
         self.enabled && (self.all_folders || self.folders.iter().any(|id| id == folder))
     }
@@ -311,6 +332,8 @@ impl Default for Mcp {
         Mcp {
             enabled: false,
             port: Mcp::DEFAULT_PORT,
+            all_mailboxes: false,
+            mailboxes: vec![FIRST_MAILBOX],
             all_folders: false,
             folders: Vec::new(),
             drafts: false,
@@ -550,6 +573,8 @@ mod tests {
             Mcp {
                 enabled: true,
                 port: Mcp::DEFAULT_PORT,
+                all_mailboxes: false,
+                mailboxes: vec![FIRST_MAILBOX],
                 all_folders: false,
                 folders: vec!["inbox-id".into()],
                 drafts: true,
@@ -560,6 +585,7 @@ mod tests {
             "what is not written is not allowed, and an impossible port is replaced"
         );
         assert!(config.mcp.may_read("inbox-id") && !config.mcp.may_read("other-id"));
+        assert!(config.mcp.may_reach(FIRST_MAILBOX) && !config.mcp.may_reach(2));
         assert_eq!(
             config.images.remote,
             RemotePictures::Organization,

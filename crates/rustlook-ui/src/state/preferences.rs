@@ -20,6 +20,28 @@ impl AppState {
         }
     }
 
+    /// Takes over the settings the user changed from another mailbox: `config.toml` is one
+    /// for all. The file has them already.
+    pub(crate) fn adopt_config(&mut self, config: &config::Config, cx: &mut Context<Self>) {
+        if self.config == *config {
+            return;
+        }
+        let before = std::mem::replace(&mut self.config, config.clone());
+        if before.mailbox != self.config.mailbox {
+            self.apply_writes();
+        }
+        self.share_rights();
+        if before.sync != self.config.sync && self.poll_task.is_some() {
+            self.start_polling(cx);
+        }
+        if before.general.conversations != self.config.general.conversations {
+            self.by_conversation = self.config.general.conversations;
+            self.reload_messages(cx);
+        }
+        self.redraw_body(cx);
+        cx.notify();
+    }
+
     /// Which messages load their pictures from the web without asking. The open message is
     /// drawn again at once.
     pub fn set_remote_pictures(&mut self, policy: RemotePictures, cx: &mut Context<Self>) {
@@ -151,10 +173,14 @@ impl AppState {
     /// next start otherwise.
     pub fn allow_write(&mut self, write: Write, allowed: bool, cx: &mut Context<Self>) {
         self.change_config(|config| config.mailbox.allow(write, allowed), cx);
-        let writes = self.config.mailbox.permissions().and(self.granted);
-        self.engine = self.engine.clone().allowing(writes);
+        self.apply_writes();
         self.share_rights();
         cx.notify();
+    }
+
+    fn apply_writes(&mut self) {
+        let writes = self.config.mailbox.permissions().and(self.granted);
+        self.engine = self.engine.clone().allowing(writes);
     }
 
     /// The keys of a command, from the next start. `None` goes back to its own.

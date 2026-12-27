@@ -102,6 +102,63 @@ async fn the_account_is_recorded_as_signed_in() {
 }
 
 #[tokio::test]
+async fn a_mailbox_that_is_already_there_is_not_added_again() {
+    let source = Arc::new(DemoSource::sample(NOW, 0));
+    let store = Arc::new(Store::open_in_memory().unwrap());
+    let engine = MailEngine::new(store.clone(), source, SyncOptions::default());
+    let others = ["Demo.User@Example.com ".to_owned()];
+    let error = engine.identify_beside(&others).await.unwrap_err();
+    assert!(matches!(error, EngineError::AlreadyHere(_)), "{error}");
+    assert!(store.accounts().unwrap().is_empty(), "nothing is recorded");
+    let others = ["somebody.else@example.com".to_owned()];
+    engine.identify_beside(&others).await.unwrap();
+}
+
+#[tokio::test]
+async fn the_cache_of_a_mailbox_is_kept_from_whoever_else_signs_in() {
+    let world = World::synced().await;
+    world.engine.check_owner(world.account).await.unwrap();
+    assert_eq!(
+        world.source.calls(),
+        ["mailbox"],
+        "one call when all is well"
+    );
+
+    // Another mailbox answers now, with folders the cache does not know.
+    let other = MailEngine::new(
+        world.store.clone(),
+        Arc::new(DemoSource::second(NOW)),
+        SyncOptions::default(),
+    );
+    let error = other.check_owner(world.account).await.unwrap_err();
+    assert!(
+        matches!(&error, EngineError::OtherMailbox(address) if address == "demo.user@example.org"),
+        "{error}"
+    );
+    assert!(world.cached("demo-01"));
+}
+
+#[tokio::test]
+async fn a_mailbox_whose_address_changed_keeps_its_cache() {
+    let world = World::synced().await;
+    world
+        .source
+        .set_owner("Demo.Married@example.com", "Demo Married");
+    world.engine.check_owner(world.account).await.unwrap();
+    let account = world.store.account(world.account).unwrap().unwrap();
+    assert_eq!(account.address, "demo.married@example.com");
+    assert_eq!(account.display_name, "Demo Married");
+    assert!(world.cached("demo-01"));
+    assert_eq!(world.store.accounts().unwrap().len(), 1);
+
+    // An address Outlook does not give says nothing: the mailbox stays as it is.
+    world.source.set_owner("", "Demo Married");
+    world.engine.check_owner(world.account).await.unwrap();
+    let account = world.store.account(world.account).unwrap().unwrap();
+    assert_eq!(account.address, "demo.married@example.com");
+}
+
+#[tokio::test]
 async fn the_first_sync_takes_the_folders_then_the_inbox_then_the_rest() {
     let world = World::new(30, options(20, 5, 10)).await;
     let report = world.engine.sync(world.account).await.unwrap();

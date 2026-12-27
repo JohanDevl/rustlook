@@ -291,6 +291,14 @@ impl LiveBridge {
         self.queue.fetcher().forget().await;
         self.engine.stop().await
     }
+
+    /// Stops the engine and deletes the session: the next sign-in starts from nothing, with
+    /// any account. No call goes out until then.
+    pub async fn forget_session(&self) -> Result<(), BridgeError> {
+        self.set_state(SessionState::SignedOut);
+        self.queue.fetcher().forget().await;
+        self.engine.forget().await
+    }
 }
 
 impl Bridge for LiveBridge {
@@ -423,6 +431,11 @@ mod tests {
             self.stopped.store(true, Ordering::SeqCst);
             Box::pin(async { Ok(()) })
         }
+
+        fn forget(&self) -> BoxFuture<'_, Result<(), BridgeError>> {
+            self.navigate("about:blank");
+            self.stop()
+        }
     }
 
     const OWA: &str = "https://outlook.office.com/mail/";
@@ -533,6 +546,16 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
+    async fn the_sign_in_can_be_the_first_thing_asked() {
+        let engine = FakeEngine::at("about:blank");
+        let bridge = bridge(&engine, LiveOptions::default());
+        bridge.sign_in(Duration::from_secs(60)).await.unwrap();
+        assert!(engine.shown.load(Ordering::SeqCst));
+        assert_eq!(*engine.navigated_to.lock().unwrap(), [OWA]);
+        assert_eq!(bridge.session_state(), SessionState::SignedIn);
+    }
+
+    #[tokio::test(start_paused = true)]
     async fn a_sign_in_nobody_finishes_times_out_as_signed_out() {
         let engine = FakeEngine::at(LOGIN);
         let bridge = bridge(&engine, LiveOptions::default());
@@ -629,5 +652,17 @@ mod tests {
         bridge.start().await.unwrap();
         bridge.shutdown().await.unwrap();
         assert!(engine.stopped.load(Ordering::SeqCst));
+    }
+
+    #[tokio::test]
+    async fn a_session_that_was_forgotten_answers_no_call() {
+        let engine = FakeEngine::at(OWA);
+        let bridge = bridge(&engine, LiveOptions::default());
+        bridge.start().await.unwrap();
+        bridge.forget_session().await.unwrap();
+        assert!(engine.stopped.load(Ordering::SeqCst));
+        assert_eq!(bridge.session_state(), SessionState::SignedOut);
+        let error = bridge.send(Request::get("/owa/x")).await.unwrap_err();
+        assert!(matches!(error, BridgeError::SignInRequired), "{error}");
     }
 }
