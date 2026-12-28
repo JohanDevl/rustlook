@@ -31,3 +31,5 @@ pub use session::SessionState;
 /// Where the signed-in page lives. Rustlook only ever loads this origin and Microsoft's
 /// sign-in pages in its engine.
 pub const OWA_START_URL: &str = "https://outlook.office.com/mail/";
+/// The calendar of the same page, for the browser of the user.
+pub const OWA_CALENDAR_URL: &str = "https://outlook.office.com/calendar/";

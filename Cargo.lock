@@ -7282,6 +7282,7 @@ version = "0.5.0"
 dependencies = [
  "anyhow",
  "clap",
+ "jiff 1.1.1",
  "rustlook-bridge",
  "rustlook-core",
  "serde",

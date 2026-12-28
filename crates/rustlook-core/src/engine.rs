@@ -679,14 +679,18 @@ impl MailEngine {
         fetched
     }
 
-    /// Drops the cached bodies older than the retention of the settings.
+    /// Drops the cached bodies older than the retention of the settings, and the events of the
+    /// calendar as old as them. Returns how many bodies went.
     pub fn purge_old_bodies(&self, sync: &config::Sync, now: i64) -> EngineResult<usize> {
         let retention = config::Config {
             sync: sync.clone(),
             ..config::Config::default()
         };
         match retention.body_retention_cutoff(now) {
-            Some(cutoff) => Ok(self.store.purge_bodies_before(cutoff)?),
+            Some(cutoff) => {
+                self.store.purge_events_before(cutoff)?;
+                Ok(self.store.purge_bodies_before(cutoff)?)
+            }
             None => Ok(0),
         }
     }

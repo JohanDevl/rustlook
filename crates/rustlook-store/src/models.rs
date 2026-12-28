@@ -221,6 +221,67 @@ pub struct Meeting {
     pub can_remove: bool,
 }
 
+/// How the time of an event shows to others.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Busy {
+    Free,
+    Tentative,
+    /// Busy, or not known.
+    #[default]
+    Busy,
+    Away,
+    /// Working, but not at the usual place.
+    Elsewhere,
+}
+
+/// An event of the calendar, or one occurrence of a recurring one. Times are Unix
+/// milliseconds.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Event {
+    pub remote_id: String,
+    pub subject: String,
+    pub start: i64,
+    pub end: i64,
+    pub all_day: bool,
+    pub recurring: bool,
+    /// Called off by its organizer, and still in the calendar.
+    pub cancelled: bool,
+    /// Whether others take part, as opposed to a note to oneself.
+    pub meeting: bool,
+    pub busy: Busy,
+    /// The answer of the owner of the mailbox.
+    pub standing: Standing,
+    pub location: String,
+    pub organizer: Recipient,
+    /// The page to join the meeting on, of a service Rustlook knows.
+    pub join_url: Option<String>,
+}
+
+/// Somebody invited to an event, with their answer.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Attendee {
+    pub person: Recipient,
+    pub optional: bool,
+    pub standing: Standing,
+}
+
+/// What is only known of an event once it was opened.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct EventDetails {
+    pub attendees: Vec<Attendee>,
+    /// The text the organizer wrote in the event, without its layout.
+    pub notes: String,
+    /// The place and the organizer, for when the calendar did not list them.
+    pub location: String,
+    pub organizer: Recipient,
+    /// The page to join the meeting on, when only the event itself says it.
+    pub join_url: Option<String>,
+}
+
 /// The header of a message as the server lists it. The body comes separately, on demand.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct NewMessage {

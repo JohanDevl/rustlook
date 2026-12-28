@@ -85,7 +85,7 @@ pub enum Standing {
     Declined,
 }
 
-fn standing(word: &str) -> Standing {
+pub(super) fn standing(word: &str) -> Standing {
     match word {
         "Organizer" => Standing::Organizer,
         "Accept" => Standing::Accepted,
@@ -159,20 +159,20 @@ pub fn get_calendar_event_request(id: &str) -> Request {
     service_request("GetCalendarEvent", envelope("GetCalendarEvent", body), true)
 }
 
-fn text<'a>(item: &'a Value, key: &str) -> &'a str {
+pub(super) fn text<'a>(item: &'a Value, key: &str) -> &'a str {
     item.get(key).and_then(Value::as_str).unwrap_or_default()
 }
 
-fn flag(item: &Value, key: &str) -> Option<bool> {
+pub(super) fn flag(item: &Value, key: &str) -> Option<bool> {
     item.get(key).and_then(Value::as_bool)
 }
 
-fn date(item: &Value, key: &str) -> Option<i64> {
+pub(super) fn date(item: &Value, key: &str) -> Option<i64> {
     parse_date(text(item, key))
 }
 
 /// The places of a meeting, by name. A link is no place: it is where to join online.
-fn location(item: &Value) -> String {
+pub(super) fn location(item: &Value) -> String {
     let name = |place: &Value| {
         let name = place
             .as_str()
@@ -190,14 +190,19 @@ fn location(item: &Value) -> String {
     }
 }
 
-fn organizer(item: &Value) -> Person {
-    item.pointer("/Organizer/Mailbox")
+pub(super) fn organizer(item: &Value) -> Person {
+    item.get("Organizer").map(person).unwrap_or_default()
+}
+
+/// Who a `{"Mailbox": {...}}` stands for.
+pub(super) fn person(item: &Value) -> Person {
+    item.get("Mailbox")
         .and_then(|mailbox| serde_json::from_value::<RawMailbox>(mailbox.clone()).ok())
         .map(Person::from)
         .unwrap_or_default()
 }
 
-fn recurring(item: &Value) -> bool {
+pub(super) fn recurring(item: &Value) -> bool {
     flag(item, "IsRecurring") == Some(true)
         || item.get("Recurrence").is_some_and(Value::is_object)
         || matches!(
@@ -294,13 +299,13 @@ pub fn parse_meeting(answer: &Value) -> Result<MeetingDetails, BridgeError> {
     Ok(details)
 }
 
-fn first_item(answer: &Value) -> Result<&Value, BridgeError> {
+pub(super) fn first_item(answer: &Value) -> Result<&Value, BridgeError> {
     response_message(answer)?
         .pointer("/Items/0")
         .ok_or_else(|| BridgeError::Decode("the answer has no item".into()))
 }
 
-fn own_standing(item: &Value) -> Standing {
+pub(super) fn own_standing(item: &Value) -> Standing {
     let known = match standing(text(item, "MyResponseType")) {
         Standing::Unanswered => standing(text(item, "ResponseType")),
         known => known,
@@ -340,7 +345,7 @@ fn sent_standing(item: &Value) -> Standing {
     }
 }
 
-fn join_url(item: &Value) -> Option<String> {
+pub(super) fn join_url(item: &Value) -> Option<String> {
     ["OnlineMeetingJoinUrl", "JoinOnlineMeetingUrl"]
         .iter()
         .map(|key| text(item, key))

@@ -35,8 +35,8 @@ use crate::workspace::Workspace;
 const MEETING: Pair = Pair("Meeting", "Réunion");
 const YOUR_ANSWER: Pair = Pair("Your answer", "Votre réponse");
 const WHEN_UNKNOWN: Pair = Pair("No date", "Sans date");
-const SERIES: Pair = Pair("Part of a series", "Fait partie d'une série");
-const ORGANIZED_BY: Pair = Pair("Organized by", "Organisée par");
+pub(crate) const SERIES: Pair = Pair("Part of a series", "Fait partie d'une série");
+pub(crate) const ORGANIZED_BY: Pair = Pair("Organized by", "Organisée par");
 const CONFLICT: Pair = Pair("Conflicts with", "En conflit avec");
 const CONFLICTS: Pair = Pair(
     "other meetings at that time",
@@ -48,11 +48,11 @@ const OUT_OF_DATE: Pair = Pair(
     "This invitation is out of date: the meeting has changed since.",
     "Cette invitation n'est plus à jour : la réunion a changé depuis.",
 );
-const YOURS: Pair = Pair(
+pub(crate) const YOURS: Pair = Pair(
     "You organize this meeting.",
     "Vous organisez cette réunion.",
 );
-const CANCELLED: Pair = Pair(
+pub(crate) const CANCELLED: Pair = Pair(
     "This meeting was cancelled.",
     "Cette réunion a été annulée.",
 );
@@ -60,13 +60,13 @@ const UNAVAILABLE: Pair = Pair(
     "The details of the meeting could not be read",
     "Les détails de la réunion n'ont pas pu être lus",
 );
-const YOU_ACCEPTED: Pair = Pair("You accepted.", "Vous avez accepté.");
-const YOU_TENTATIVE: Pair = Pair(
+pub(crate) const YOU_ACCEPTED: Pair = Pair("You accepted.", "Vous avez accepté.");
+pub(crate) const YOU_TENTATIVE: Pair = Pair(
     "You answered: tentative.",
     "Vous avez répondu : provisoire.",
 );
-const YOU_FOLLOW: Pair = Pair("You follow this meeting.", "Vous suivez cette réunion.");
-const YOU_DECLINED: Pair = Pair("You declined.", "Vous avez refusé.");
+pub(crate) const YOU_FOLLOW: Pair = Pair("You follow this meeting.", "Vous suivez cette réunion.");
+pub(crate) const YOU_DECLINED: Pair = Pair("You declined.", "Vous avez refusé.");
 const THEY_ACCEPTED: Pair = Pair("accepted", "a accepté");
 const THEY_TENTATIVE: Pair = Pair("answered: tentative", "a répondu : provisoire");
 const THEY_DECLINED: Pair = Pair("declined", "a refusé");
@@ -116,7 +116,7 @@ const NOTHING_TO_REMOVE: Pair = Pair(
     "This message does not cancel a meeting of your calendar.",
     "Ce message n'annule aucune réunion de votre calendrier.",
 );
-const NOTHING_TO_JOIN: Pair = Pair(
+pub(crate) const NOTHING_TO_JOIN: Pair = Pair(
     "This meeting has no online link.",
     "Cette réunion n'a pas de lien en ligne.",
 );
@@ -857,7 +857,7 @@ fn conflict_text(meeting: &Meeting) -> String {
 }
 
 /// The site a link leads to.
-fn host_of(url: &str) -> String {
+pub(crate) fn host_of(url: &str) -> String {
     let rest = url.strip_prefix("https://").unwrap_or(url);
     rest.split(['/', '?', '#'])
         .next()

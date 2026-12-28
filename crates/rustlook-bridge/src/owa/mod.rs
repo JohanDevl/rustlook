@@ -17,6 +17,7 @@ use serde_json::{Value, json};
 
 pub mod attachments;
 pub mod body;
+pub mod calendar;
 pub mod ews;
 pub mod folders;
 pub mod items;

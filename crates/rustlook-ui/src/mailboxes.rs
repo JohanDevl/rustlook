@@ -235,7 +235,7 @@ impl Mailboxes {
             None => {
                 let (number, state) = host.open(&self.config, cx)?;
                 self.push(number, state.clone(), cx);
-                self.shut_agents_out(number, cx);
+                self.forget_number(number, cx);
                 self.tell_others(cx);
                 state
             }
@@ -275,18 +275,21 @@ impl Mailboxes {
         }
         let session = removed.state.update(cx, |state, _| state.retire());
         host.delete(removed.number, session);
-        self.shut_agents_out(removed.number, cx);
+        self.forget_number(removed.number, cx);
         self.tell_others(cx);
         cx.notify();
         Ok(())
     }
 
-    /// Agents may not reach the mailbox `number` because they could reach an earlier one that
-    /// had the same number.
-    fn shut_agents_out(&self, number: u32, cx: &mut Context<Self>) {
+    /// What the settings say of an earlier mailbox that had the same number is not about this
+    /// one: agents may not reach it, and the calendar shows it.
+    fn forget_number(&self, number: u32, cx: &mut Context<Self>) {
         self.first().clone().update(cx, |state, cx| {
             if state.config().mcp.mailboxes.contains(&number) {
                 state.change_agent_access(|mcp| mcp.allow_mailbox(number, false), cx);
+            }
+            if state.config().calendar.hidden_mailboxes.contains(&number) {
+                state.change_calendar(|calendar| calendar.show_mailbox(number, true), cx);
             }
         });
     }

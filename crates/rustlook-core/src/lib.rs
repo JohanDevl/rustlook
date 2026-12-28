@@ -7,6 +7,7 @@
 
 pub mod actions;
 pub mod attachments;
+pub mod calendar;
 pub mod compose;
 pub mod config;
 pub mod demo;

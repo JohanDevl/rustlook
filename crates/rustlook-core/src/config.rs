@@ -261,6 +261,38 @@ impl Default for Notifications {
     }
 }
 
+/// How many days the calendar shows at once.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CalendarView {
+    Day,
+    /// The days the user works, as the settings of the mailbox say.
+    #[default]
+    WorkWeek,
+    Week,
+}
+
+/// The calendar, which shows every mailbox together.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Calendar {
+    pub view: CalendarView,
+    /// The mailboxes whose events are left out, by number: 1 is the first one, and the others
+    /// have the name of their folder.
+    pub hidden_mailboxes: Vec<u32>,
+}
+
+impl Calendar {
+    /// Shows the events of a mailbox, or leaves them out.
+    pub fn show_mailbox(&mut self, mailbox: u32, shown: bool) {
+        self.hidden_mailboxes.retain(|number| *number != mailbox);
+        if !shown {
+            self.hidden_mailboxes.push(mailbox);
+            self.hidden_mailboxes.sort_unstable();
+        }
+    }
+}
+
 /// Which messages load their pictures from the web without asking. Loading one tells its
 /// server that the mail was opened, and from where. Pictures the message carries itself
 /// always show, and mail in the junk folder never loads any without asking.
@@ -400,6 +432,7 @@ pub struct Config {
     pub mailbox: Mailbox,
     pub sync: Sync,
     pub notifications: Notifications,
+    pub calendar: Calendar,
     pub images: Images,
     pub updates: Updates,
     pub mcp: Mcp,
@@ -631,6 +664,22 @@ mod tests {
         assert!(Config::parse("[images]\nremote = \"sometimes\"").is_err());
         assert_eq!(config.keys["archive"], "y");
         assert_eq!(config.body_retention_cutoff(1_000_000), None);
+    }
+
+    #[test]
+    fn the_calendar_remembers_its_view_and_the_mailboxes_left_out() {
+        let mut config = Config::default();
+        assert_eq!(config.calendar.view, CalendarView::WorkWeek);
+        config.calendar.view = CalendarView::Day;
+        config.calendar.show_mailbox(3, false);
+        config.calendar.show_mailbox(2, false);
+        config.calendar.show_mailbox(2, false);
+        let text = toml::to_string(&config).unwrap();
+        assert!(text.contains("view = \"day\""), "{text}");
+        let mut read = Config::parse(&text).unwrap();
+        assert_eq!(read.calendar.hidden_mailboxes, [2, 3]);
+        read.calendar.show_mailbox(3, true);
+        assert_eq!(read.calendar.hidden_mailboxes, [2]);
     }
 
     #[test]

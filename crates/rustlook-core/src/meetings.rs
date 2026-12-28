@@ -162,7 +162,7 @@ impl MailEngine {
 }
 
 /// The page to join a meeting on, out of the links of an invitation.
-fn join_link(html: &str) -> Option<String> {
+pub(crate) fn join_link(html: &str) -> Option<String> {
     html.match_indices("https://").find_map(|(start, _)| {
         let rest = &html[start..];
         let end = rest
@@ -174,7 +174,7 @@ fn join_link(html: &str) -> Option<String> {
 
 /// `url` when it leads into a meeting of a service Rustlook knows, out of the wrapping
 /// Outlook puts around links. The options and help pages of the same services do not count.
-fn join_page(url: &str) -> Option<String> {
+pub(crate) fn join_page(url: &str) -> Option<String> {
     let unwrapped = unwrap_safe_link(url);
     let url = unwrapped.as_deref().unwrap_or(url);
     let rest = url.strip_prefix("https://")?;

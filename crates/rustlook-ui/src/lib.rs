@@ -24,6 +24,7 @@ use rustlook_core::update::{Build, Package};
 use rustlook_mcp::{Hub, Machine};
 
 pub mod agent;
+mod calendar;
 pub mod chime;
 pub mod compose;
 pub mod dates;
@@ -285,7 +286,9 @@ struct DemoHost {
 impl Host for DemoHost {
     fn open(&self, config: &Config, cx: &mut App) -> Result<(u32, Entity<AppState>), String> {
         self.added.set(self.added.get() + 1);
-        let source = DemoSource::second(jiff::Timestamp::now().as_millisecond());
+        let now = jiff::Timestamp::now().as_millisecond();
+        let source = DemoSource::second(now);
+        source.add_second_events(now, &jiff::tz::TimeZone::system());
         let backend = demo_backend(config, source);
         let config = config.clone();
         let state = cx.new(|cx| mailbox_state(backend, config, None, cx));
@@ -343,6 +346,7 @@ pub fn run() {
         let now = jiff::Timestamp::now().as_millisecond();
         let source = DemoSource::sample(now, arguments.demo_messages);
         source.add_sample_meetings(now);
+        source.add_sample_events(now, &jiff::tz::TimeZone::system());
         demo_backend(&config, source)
     } else {
         let opened = AppPaths::detect()

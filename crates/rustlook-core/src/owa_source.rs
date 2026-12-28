@@ -11,22 +11,23 @@ use std::time::Duration;
 
 use rustlook_bridge::engine::BoxFuture;
 use rustlook_bridge::owa::body::{BodyText, MessageDetails};
+use rustlook_bridge::owa::calendar;
 use rustlook_bridge::owa::folders::Folder as OwaFolder;
 use rustlook_bridge::owa::items::{MessageSummary, Person};
 use rustlook_bridge::owa::meetings::{self, ItemKind, MeetingDetails};
 use rustlook_bridge::owa::write::{self, ItemRef, ResponseKind};
 use rustlook_bridge::{Bridge, BridgeError, LiveBridge, Request, SessionState, owa};
 use rustlook_store::{
-    FolderKind, Importance, Meeting, MessageKind, NewAttachment, NewFolder, NewMessage, Recipient,
-    Standing,
+    Attendee, Busy, Event, FolderKind, Importance, Meeting, MessageKind, NewAttachment, NewFolder,
+    NewMessage, Recipient, Standing,
 };
 
 use crate::compose::{CarriedFile, ComposeKind, OutgoingMessage};
 use crate::html::Document;
 use crate::meetings::{MeetingAnswer, MeetingReply};
 use crate::source::{
-    Area, BodyContent, Detail, FetchedBody, FoundMessage, MailSource, Mailbox, MessagePage,
-    Recipients, SavedDraft, Session, Settings, SourceError, SourceResult, WriteKind,
+    Area, BodyContent, Detail, FetchedBody, FetchedEvent, FoundMessage, MailSource, Mailbox,
+    MessagePage, Recipients, SavedDraft, Session, Settings, SourceError, SourceResult, WriteKind,
 };
 
 /// How long the user gets to sign in once the browser window is shown.
@@ -117,6 +118,42 @@ fn message_kind(kind: ItemKind) -> MessageKind {
     }
 }
 
+fn standing(standing: meetings::Standing) -> Standing {
+    match standing {
+        meetings::Standing::Unanswered => Standing::Unanswered,
+        meetings::Standing::Organizer => Standing::Organizer,
+        meetings::Standing::Accepted => Standing::Accepted,
+        meetings::Standing::Tentative => Standing::Tentative,
+        meetings::Standing::Followed => Standing::Followed,
+        meetings::Standing::Declined => Standing::Declined,
+    }
+}
+
+/// The event as the cache stores it.
+fn event(event: calendar::Event) -> Event {
+    Event {
+        remote_id: event.id,
+        subject: event.subject,
+        start: event.start,
+        end: event.end,
+        all_day: event.all_day,
+        recurring: event.recurring,
+        cancelled: event.cancelled,
+        meeting: event.meeting,
+        busy: match event.busy {
+            calendar::Busy::Free => Busy::Free,
+            calendar::Busy::Tentative => Busy::Tentative,
+            calendar::Busy::Busy => Busy::Busy,
+            calendar::Busy::Away => Busy::Away,
+            calendar::Busy::Elsewhere => Busy::Elsewhere,
+        },
+        standing: standing(event.standing),
+        location: event.location,
+        organizer: recipient(event.organizer),
+        join_url: event.join_url,
+    }
+}
+
 /// The meeting as the cache stores it.
 fn meeting(details: MeetingDetails) -> Meeting {
     Meeting {
@@ -126,14 +163,7 @@ fn meeting(details: MeetingDetails) -> Meeting {
         recurring: details.recurring,
         location: details.location,
         organizer: recipient(details.organizer),
-        standing: match details.standing {
-            meetings::Standing::Unanswered => Standing::Unanswered,
-            meetings::Standing::Organizer => Standing::Organizer,
-            meetings::Standing::Accepted => Standing::Accepted,
-            meetings::Standing::Tentative => Standing::Tentative,
-            meetings::Standing::Followed => Standing::Followed,
-            meetings::Standing::Declined => Standing::Declined,
-        },
+        standing: standing(details.standing),
         out_of_date: details.out_of_date,
         conflicts: details.conflicts,
         conflict_count: details.conflict_count,
@@ -670,6 +700,38 @@ impl MailSource for OwaSource {
 
     fn meeting<'a>(&'a self, remote_id: &'a str) -> BoxFuture<'a, SourceResult<Meeting>> {
         Box::pin(async move { Ok(meeting(meetings::meeting(&*self.bridge, remote_id).await?)) })
+    }
+
+    fn events<'a>(&'a self, from: i64, to: i64) -> BoxFuture<'a, SourceResult<Vec<Event>>> {
+        Box::pin(async move {
+            let events = calendar::view(&*self.bridge, from, to).await?;
+            Ok(events.into_iter().map(event).collect())
+        })
+    }
+
+    fn event<'a>(&'a self, remote_id: &'a str) -> BoxFuture<'a, SourceResult<FetchedEvent>> {
+        Box::pin(async move {
+            let details = calendar::details(&*self.bridge, remote_id).await?;
+            Ok(FetchedEvent {
+                attendees: details
+                    .attendees
+                    .into_iter()
+                    .map(|attendee| Attendee {
+                        person: recipient(attendee.person),
+                        optional: attendee.optional,
+                        standing: standing(attendee.standing),
+                    })
+                    .collect(),
+                location: details.location,
+                organizer: recipient(details.organizer),
+                join_url: details.join_url,
+                notes: match details.notes {
+                    Some(calendar::Notes::Html(html)) => BodyContent::Html(html),
+                    Some(calendar::Notes::Text(text)) => BodyContent::Text(text),
+                    None => BodyContent::default(),
+                },
+            })
+        })
     }
 
     fn answer_meeting<'a>(

@@ -6,6 +6,7 @@
 
 mod accounts;
 mod error;
+mod events;
 mod folders;
 mod messages;
 mod migrations;
@@ -17,11 +18,12 @@ mod search;
 mod store;
 
 pub use error::{Result, StoreError};
+pub use events::CachedEvents;
 pub use migrations::latest_version;
 pub use models::{
-    Account, Attachment, Folder, FolderKind, Importance, Meeting, Message, MessageBody,
-    MessageKind, NewAttachment, NewFolder, NewMessage, OutboxEntry, OutboxState, Recipient,
-    Standing, UpsertStats,
+    Account, Attachment, Attendee, Busy, Event, EventDetails, Folder, FolderKind, Importance,
+    Meeting, Message, MessageBody, MessageKind, NewAttachment, NewFolder, NewMessage, OutboxEntry,
+    OutboxState, Recipient, Standing, UpsertStats,
 };
 pub use people::{fold, fold_char};
 pub use photos::CachedPhoto;

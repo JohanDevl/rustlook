@@ -15,8 +15,8 @@ use rustlook_bridge::engine::{self, EngineConfig, EngineKind};
 use rustlook_bridge::{LiveBridge, LiveOptions, SessionState};
 use rustlook_core::engine::{MailEngine, SyncOptions};
 use rustlook_core::owa_source::OwaSource;
-use rustlook_core::source::MailSource;
-use rustlook_core::store::{FolderKind, Meeting, MessageKind, NewMessage, Standing, Store};
+use rustlook_core::source::{BodyContent, MailSource};
+use rustlook_core::store::{Event, FolderKind, Meeting, MessageKind, NewMessage, Standing, Store};
 
 pub struct Options {
     pub kind: EngineKind,
@@ -212,6 +212,54 @@ async fn invitations(source: &OwaSource, page: &rustlook_core::source::MessagePa
     failures
 }
 
+/// Reads the calendar of the last and next two weeks, and opens one event of it. Returns how
+/// many of the two could not be done.
+async fn calendar(source: &OwaSource) -> usize {
+    const TWO_WEEKS: i64 = 14 * 24 * 60 * 60 * 1000;
+    let now = jiff::Timestamp::now().as_millisecond();
+    let events = source.events(now - TWO_WEEKS, now + TWO_WEEKS).await;
+    report("calendar of four weeks", &events, |events| {
+        let count = |test: &dyn Fn(&Event) -> bool| events.iter().filter(|it| test(it)).count();
+        format!(
+            "{} events; all day {}, repeated {}, cancelled {}, with a place {}, with an organizer {}, that end before they start {}, outside the weeks asked for {}",
+            events.len(),
+            count(&|it| it.all_day),
+            count(&|it| it.recurring),
+            count(&|it| it.cancelled),
+            count(&|it| !it.location.is_empty()),
+            count(&|it| !it.organizer.address.is_empty()),
+            count(&|it| it.end < it.start),
+            count(&|it| it.end < now - TWO_WEEKS || it.start > now + TWO_WEEKS),
+        )
+    });
+    let Ok(events) = events else {
+        return 1;
+    };
+    // A meeting says more than an appointment: take one if there is one.
+    let Some(event) = events.iter().find(|event| event.meeting).or(events.first()) else {
+        println!("  --    an event: none in these weeks");
+        return 0;
+    };
+    let details = source.event(&event.remote_id).await;
+    report("an event", &details, |details| {
+        let (kind, length) = match &details.notes {
+            BodyContent::Html(html) => ("HTML", html.len()),
+            BodyContent::Text(text) => ("text", text.len()),
+        };
+        format!(
+            "{} people invited; {kind} notes, {}; a link to join: {}",
+            details.attendees.len(),
+            roughly(length),
+            if details.join_url.is_some() {
+                "yes"
+            } else {
+                "no"
+            }
+        )
+    });
+    usize::from(details.is_err())
+}
+
 async fn checks(bridge: Arc<LiveBridge>, messages: usize) -> anyhow::Result<usize> {
     println!("read check on the signed-in mailbox (numbers only, nothing is changed)");
     let mut failures = 0;
@@ -288,6 +336,7 @@ async fn checks(bridge: Arc<LiveBridge>, messages: usize) -> anyhow::Result<usiz
     if let Ok(page) = &page {
         failures += invitations(&source, page).await;
     }
+    failures += calendar(&source).await;
 
     // What the server says of senders: a mailbox of the organization's directory or an
     // outside address. Pictures of colleagues' signatures load on that. Counts only.

@@ -15,10 +15,11 @@ use gpui_kit::{
     AppContext as _, Entity, SystemNotification, SystemNotificationResponse, TestAppContext,
     VisualTestContext, Window, WindowHandle, px, size,
 };
+use jiff::tz::TimeZone;
 use rustlook_core::compose::Draft;
 use rustlook_core::config::Config;
 use rustlook_core::config::{
-    Engine, EngineKind, Notifications, RemotePictures, UpdateChannel, Write,
+    CalendarView, Engine, EngineKind, Notifications, RemotePictures, UpdateChannel, Write,
 };
 use rustlook_core::demo::DemoSource;
 use rustlook_core::engine::{MailEngine, SyncOptions};
@@ -28,6 +29,7 @@ use rustlook_core::store::{FolderKind, NewMessage, Recipient, Standing, Store};
 use rustlook_core::update::{Asset, Build, Package, Release};
 use rustlook_mcp::Machine;
 use rustlook_ui::compose::{ComposeView, Status};
+use rustlook_ui::dates::Clock;
 use rustlook_ui::i18n::{self, Lang};
 use rustlook_ui::keymap;
 use rustlook_ui::mailboxes::{Host, Mailboxes};
@@ -41,6 +43,11 @@ use rustlook_ui::workspace::Workspace;
 
 /// 2027-01-15T12:00:00Z
 const NOW: i64 = 1_800_014_400_000;
+
+/// It is always noon on Friday 15 January 2027, whatever the computer says.
+fn clock() -> Clock {
+    Clock::Stopped(NOW, TimeZone::UTC)
+}
 
 /// How the mailbox of a test differs from the plain demo mailbox.
 #[derive(Default)]
@@ -59,6 +66,8 @@ struct Mailbox {
     config_path: Option<std::path::PathBuf>,
     /// The inbox also has messages about meetings.
     meetings: bool,
+    /// The calendar has the events of the demo.
+    events: bool,
     /// How many short messages the inbox has on top of the demo ones, to need scrolling.
     filler: usize,
     /// How Rustlook is installed and where its updates come from, when it has any.
@@ -126,6 +135,9 @@ impl App {
         if mailbox.meetings {
             source.add_sample_meetings(NOW);
         }
+        if mailbox.events {
+            source.add_sample_events(NOW, &TimeZone::UTC);
+        }
         let store = Arc::new(Store::open_in_memory().unwrap());
         let files = tempfile::tempdir().unwrap();
         let mut engine = MailEngine::new(store, source.clone(), SyncOptions::default())
@@ -150,7 +162,7 @@ impl App {
             })
         });
         let state = cx.new(|cx| {
-            let mut state = AppState::new(engine, config, true);
+            let mut state = AppState::new(engine, config, true).with_clock(clock());
             if let Some(updates) = updates {
                 state = state.with_updates(updates);
             }
@@ -987,7 +999,7 @@ fn a_read_only_mailbox_is_read_and_never_changed(cx: &mut TestAppContext) {
         let name = call.split(' ').next().unwrap_or_default();
         assert!(
             [
-                "mailbox", "folders", "messages", "body", "photo", "settings"
+                "mailbox", "folders", "messages", "body", "photo", "settings", "events"
             ]
             .contains(&name),
             "{call} is not a read"
@@ -2981,7 +2993,9 @@ impl Host for MoreMailboxes {
         let number = 1 + self.opened.get();
         let agents = self.agents.borrow().clone();
         let state = cx.new(|cx| {
-            let state = AppState::new(engine, config, true).with_session(source);
+            let state = AppState::new(engine, config, true)
+                .with_session(source)
+                .with_clock(clock());
             match agents {
                 Some((home, hub)) => {
                     let folder = home.join("rustlook");
@@ -3913,4 +3927,332 @@ fn only_a_message_about_a_meeting_has_its_card(cx: &mut TestAppContext) {
     assert!(!app.shows(cx, "meeting-accept"), "it is an answer already");
     app.open(cx, "demo-02");
     assert!(!app.shows(cx, "meeting"));
+}
+
+// ---------------------------------------------------------------------------------------
+// Calendar
+// ---------------------------------------------------------------------------------------
+
+const REVIEW: &str = "Release plan review, Fri, Jan 15, 2027, 2:00 PM – 3:00 PM";
+const CALL: &str = "Call about the invoice, Fri, Jan 15, 2027, 2:00 PM – 2:30 PM";
+
+impl App {
+    /// The app on its calendar, with the events of the demo.
+    fn start_on_calendar(cx: &mut TestAppContext) -> App {
+        App::start_calendar_with(cx, Mailbox::default())
+    }
+
+    fn start_calendar_with(cx: &mut TestAppContext, mailbox: Mailbox) -> App {
+        let mailbox = Mailbox {
+            events: true,
+            ..mailbox
+        };
+        let app = App::start_on(cx, Config::default(), mailbox);
+        app.press(cx, &["g", "c"]);
+        app
+    }
+
+    fn on_calendar(&self, cx: &mut TestAppContext) -> bool {
+        cx.update(|cx| self.workspace.read(cx).calendar_shown())
+    }
+
+    /// Whether something with this label is in the window.
+    fn says(&self, cx: &mut TestAppContext, label: &str) -> bool {
+        let mut found = false;
+        self.in_window(cx, |window, _| {
+            found = !window.find_all_by_label(label).is_empty()
+        });
+        found
+    }
+
+    fn days(&self, cx: &mut TestAppContext) -> Vec<String> {
+        cx.update(|cx| {
+            let days = self.workspace.read(cx).calendar_days(cx);
+            days.iter().map(ToString::to_string).collect()
+        })
+    }
+}
+
+#[gpui_kit::test]
+fn the_calendar_opens_on_the_work_week_and_gives_the_mail_back_as_it_was(cx: &mut TestAppContext) {
+    let mailbox = Mailbox {
+        events: true,
+        ..Mailbox::default()
+    };
+    let app = App::start_on(cx, Config::default(), mailbox);
+    app.press(cx, &["j", "j"]);
+    let selected = app.selected(cx);
+    app.click(cx, "tab-calendar");
+    assert!(app.on_calendar(cx));
+    assert_eq!(app.days(cx).len(), 5);
+    assert!(app.says(cx, "Jan 11 – 15, 2027"));
+    assert!(app.says(cx, REVIEW));
+    assert!(app.says(cx, "Team offsite, Wed, Jan 13, 2027 – Thu, Jan 14, 2027"));
+    assert!(!app.is_shown(cx, "cmd-delete"), "the mail is not in sight");
+    app.click(cx, "tab-mail");
+    assert!(!app.on_calendar(cx));
+    assert_eq!(app.selected(cx), selected);
+    app.press(cx, &["j"]);
+    assert_ne!(app.selected(cx), selected, "the keys are back on the list");
+}
+
+#[gpui_kit::test]
+fn the_keys_of_the_mail_do_nothing_to_it_from_the_calendar(cx: &mut TestAppContext) {
+    let mailbox = Mailbox {
+        events: true,
+        ..Mailbox::default()
+    };
+    let app = App::start_on(cx, Config::default(), mailbox);
+    app.press(cx, &["j"]);
+    app.press(cx, &["g", "c"]);
+    let before = (app.selected(cx), app.listed(cx));
+    app.source.clear_calls();
+    app.press(
+        cx,
+        &[
+            "e",
+            "#",
+            "delete",
+            "u",
+            "s",
+            "v",
+            "r",
+            "a",
+            "f",
+            "i",
+            "shift-i",
+            "y",
+            "n",
+            "p",
+            "shift-g",
+            "]",
+            "secondary-enter",
+        ],
+    );
+    assert!(app.on_calendar(cx) && !app.composing(cx) && !app.has_dialog(cx));
+    assert_eq!((app.selected(cx), app.listed(cx)), before);
+    assert_eq!(app.source.calls(), Vec::<String>::new());
+    assert!(!app.read(cx, |state| state.by_conversation));
+}
+
+#[gpui_kit::test]
+fn the_view_and_the_days_follow_the_keys(cx: &mut TestAppContext) {
+    let app = App::start_on_calendar(cx);
+    app.press(cx, &["right"]);
+    assert_eq!(app.days(cx)[0], "2027-01-18");
+    app.press(cx, &["w"]);
+    assert_eq!(app.days(cx).len(), 7);
+    app.press(cx, &["t", "d"]);
+    assert_eq!(app.days(cx), ["2027-01-15"]);
+    app.press(cx, &["left"]);
+    assert_eq!(app.days(cx), ["2027-01-14"]);
+    app.press(cx, &["x"]);
+    assert_eq!(app.days(cx)[0], "2027-01-11");
+    let view = app.read(cx, |state| state.config().calendar.view);
+    assert_eq!(view, CalendarView::WorkWeek);
+    app.click(cx, "calendar_next");
+    app.click(cx, "calendar_today");
+    assert_eq!(app.days(cx)[0], "2027-01-11");
+}
+
+#[gpui_kit::test]
+fn the_keys_of_the_calendar_stay_out_of_what_is_typed(cx: &mut TestAppContext) {
+    let app = App::start_on_calendar(cx);
+    let days = app.days(cx);
+    app.press(cx, &["secondary-k"]);
+    assert!(app.has_dialog(cx));
+    app.press(cx, &["w", "d", "t", "x", "left", "right"]);
+    assert!(app.has_dialog(cx));
+    assert_eq!(app.days(cx), days);
+}
+
+#[gpui_kit::test]
+fn the_keys_of_the_calendar_still_work_after_a_click(cx: &mut TestAppContext) {
+    let app = App::start_on_calendar(cx);
+    app.click(cx, "calendar_next");
+    app.press(cx, &["w"]);
+    assert_eq!(app.days(cx).len(), 7, "after a button of the bar");
+    app.press(cx, &["t"]);
+    app.click_label(cx, REVIEW);
+    app.press(cx, &["d"]);
+    assert_eq!(app.days(cx).len(), 1, "after an event");
+    app.click(cx, "tab-calendar");
+    app.press(cx, &["x"]);
+    assert_eq!(app.days(cx).len(), 5, "after the tab");
+}
+
+#[gpui_kit::test]
+fn an_event_opens_with_what_it_is_about_and_closes(cx: &mut TestAppContext) {
+    let app = App::start_on_calendar(cx);
+    app.press(cx, &["j"]);
+    assert!(app.is_shown(cx, "event-details"));
+    assert!(
+        app.says(cx, "Release plan review"),
+        "what comes next is first"
+    );
+    assert!(app.is_shown(cx, "join-event"));
+    assert!(
+        app.source
+            .calls()
+            .contains(&"event event-review".to_owned())
+    );
+    app.press(cx, &["secondary-r"]);
+    assert!(app.says(cx, "Release plan review"), "it stays open");
+    app.press(cx, &["j"]);
+    assert!(app.says(cx, "Reading group"));
+    app.press(cx, &["escape"]);
+    assert!(!app.is_shown(cx, "event-details") && app.on_calendar(cx));
+    app.click_label(cx, REVIEW);
+    assert!(app.says(cx, "Release plan review"));
+}
+
+#[gpui_kit::test]
+fn what_comes_next_is_in_the_status_bar_and_leads_to_the_calendar(cx: &mut TestAppContext) {
+    let mailbox = Mailbox {
+        events: true,
+        ..Mailbox::default()
+    };
+    let app = App::start_on(cx, Config::default(), mailbox);
+    let next = app.read(cx, |state| state.next_event().map(|it| it.subject.clone()));
+    assert_eq!(next.as_deref(), Some("Release plan review"));
+    app.click(cx, "status-next-event");
+    assert!(app.on_calendar(cx) && app.is_shown(cx, "event-details"));
+    drop(app);
+    let app = App::start(cx);
+    assert!(!app.is_shown(cx, "status-next-event"), "nothing to come");
+}
+
+#[gpui_kit::test]
+fn a_calendar_that_cannot_be_read_does_not_disturb_the_mail(cx: &mut TestAppContext) {
+    let app = App::start_on_calendar(cx);
+    app.source.break_calendar(true);
+    app.press(cx, &["secondary-r"]);
+    let days = app.days(cx);
+    let (first, last) = (days[0].parse().unwrap(), days[4].parse().unwrap());
+    let status = app.read(cx, |state| state.calendar_status(first, last));
+    assert!(status.failure.is_some() && status.known);
+    assert_eq!(app.read(cx, |state| state.activity.clone()), Activity::Idle);
+    assert!(app.says(cx, REVIEW), "what was read before is still there");
+    app.source.break_calendar(false);
+    app.source.remove_event("event-review");
+    app.press(cx, &["secondary-r"]);
+    let status = app.read(cx, |state| state.calendar_status(first, last));
+    assert_eq!(status.failure, None);
+    assert!(!app.says(cx, REVIEW), "it was taken out elsewhere");
+}
+
+#[gpui_kit::test]
+fn a_calendar_that_keeps_failing_is_not_asked_after_every_sync(cx: &mut TestAppContext) {
+    let app = App::start_on_calendar(cx);
+    app.source.break_calendar(true);
+    app.press(cx, &["secondary-r"]);
+    app.source.clear_calls();
+    for _ in 0..3 {
+        cx.update(|cx| app.state.update(cx, |state, cx| state.sync(cx)));
+        cx.run_until_parked();
+    }
+    let calls = app.source.calls();
+    assert!(calls.iter().any(|call| call.starts_with("messages")));
+    assert!(!calls.iter().any(|call| call.starts_with("events")));
+    app.press(cx, &["secondary-r"]);
+    let calls = app.source.calls();
+    assert!(
+        calls.iter().any(|call| call.starts_with("events")),
+        "the user asked"
+    );
+}
+
+#[gpui_kit::test]
+fn a_message_being_written_waits_behind_the_calendar(cx: &mut TestAppContext) {
+    let mailbox = Mailbox {
+        events: true,
+        ..Mailbox::default()
+    };
+    let app = App::start_on(cx, Config::default(), mailbox);
+    app.press(cx, &["c"]);
+    assert!(app.composing(cx));
+    app.click(cx, "tab-calendar");
+    app.press(cx, &["escape", "secondary-enter"]);
+    assert!(app.on_calendar(cx) && app.composing(cx));
+    app.press(cx, &["g", "i"]);
+    assert!(!app.on_calendar(cx) && app.composing(cx));
+}
+
+#[gpui_kit::test]
+fn a_search_from_the_calendar_shows_what_it_finds(cx: &mut TestAppContext) {
+    let app = App::start_on_calendar(cx);
+    app.press(cx, &["/"]);
+    assert!(!app.on_calendar(cx));
+    app.type_text(cx, "design");
+    assert!(app.read(cx, |state| state.search.is_some()));
+}
+
+#[gpui_kit::test]
+fn the_calendars_of_two_mailboxes_are_shown_together_or_one_by_one(cx: &mut TestAppContext) {
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("config.toml");
+    let host = Rc::new(MoreMailboxes::default());
+    let second = DemoSource::second(NOW);
+    second.add_second_events(NOW, &TimeZone::UTC);
+    let second = host.stage(second);
+    let mailbox = Mailbox {
+        host: Some(host.clone()),
+        config_path: Some(path.clone()),
+        ..Mailbox::default()
+    };
+    let app = App::start_calendar_with(cx, mailbox);
+    app.press(cx, &["g", "i"]);
+    app.click(cx, "add-mailbox");
+    assert_eq!(app.shown_address(cx).as_deref(), Some(SECOND));
+    app.press(cx, &["g", "c"]);
+    assert!(app.says(cx, REVIEW) && app.says(cx, CALL));
+
+    // Each is asked for its own events only.
+    app.source.clear_calls();
+    second.clear_calls();
+    app.click_label(cx, CALL);
+    assert!(second.calls().contains(&"event studio-call".to_owned()));
+    assert_eq!(app.source.calls(), Vec::<String>::new());
+    assert!(app.says(cx, "Call about the invoice"));
+
+    app.click_label(cx, "Demo User (Studio) demo.user@example.org");
+    assert!(app.says(cx, REVIEW) && !app.says(cx, CALL));
+    assert!(
+        !app.is_shown(cx, "event-details"),
+        "it went with its calendar"
+    );
+    assert_eq!(Config::load(&path).unwrap().calendar.hidden_mailboxes, [2]);
+    app.click_label(cx, "Demo User (Studio) demo.user@example.org");
+    assert!(app.says(cx, CALL));
+    app.press(cx, &["w"]);
+    assert_eq!(app.days(cx).len(), 7, "the keys work after a click there");
+    app.press(cx, &["x"]);
+
+    // One that has to sign in again keeps what it had, and the other goes on.
+    second.set_signed_out(true);
+    app.source.remove_event("event-review");
+    app.press(cx, &["secondary-r"]);
+    assert!(app.says(cx, CALL) && !app.says(cx, REVIEW));
+    assert!(app.is_shown(cx, "status-next-event"));
+
+    // A mailbox that is removed takes its events along.
+    app.click_label(cx, "Demo User (Studio) demo.user@example.org");
+    app.press(cx, &["g", "i"]);
+    app.click(cx, "remove-mailbox");
+    app.press(cx, &["enter"]);
+    app.press(cx, &["g", "c"]);
+    assert!(!app.says(cx, CALL));
+    let hidden = Config::load(&path).unwrap().calendar.hidden_mailboxes;
+    assert!(hidden.is_empty(), "its number may be given to another");
+}
+
+#[gpui_kit::test]
+fn the_calendar_speaks_french(cx: &mut TestAppContext) {
+    let mailbox = Mailbox {
+        french: true,
+        ..Mailbox::default()
+    };
+    let app = App::start_calendar_with(cx, mailbox);
+    assert!(app.says(cx, "11 – 15 janv. 2027"));
+    assert!(app.says(cx, "Release plan review, ven. 15 janv. 2027, 14:00 – 15:00"));
 }

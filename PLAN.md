@@ -15,7 +15,7 @@ des fonctionnalités, comparé à Outlook, est dans [ROADMAP.md](ROADMAP.md).
 | **M4** | Recherche locale (FTS5) et serveur | **Fait** (macOS vérifié ici, Windows et Linux par l'utilisateur) : recherche locale avec opérateurs et surlignage, complément serveur fusionné sans doublon, vérifié sur la vraie boîte |
 | **M5** | Rédaction : nouveau message, réponses, transfert, brouillons, pièces jointes | **Fait** (macOS vérifié ici, Windows et Linux par l'utilisateur) : pièces jointes par `CreateAttachment` (une par fichier, à l'envoi, sans doublon après un échec), prouvées sur la vraie boîte le 2026-12-17 (`write-check --drafts --attachments --send-to-self --moves` : ajout, pas de doublon, envoi à soi-même reçu avec son fichier). Réponses et transferts créés à partir de l'original côté serveur (décision 37), prouvés sur la vraie boîte le 2026-12-18. Brouillon et envoi prouvés sur la vraie boîte (envoi à soi-même) |
 | M6 | Temps réel et notifications (bonus) | **En cours** : notifications, son, nombre de non lus et « Ne pas déranger » faits (décision 43), testés dans la fenêtre de test, à essayer à la main sur les trois OS. Reste le temps réel : le courrier est relevé toutes les 30 s ou 5 min |
-| M7 | Calendrier en lecture seule (bonus) | À faire |
+| M7 | Calendrier en lecture seule (bonus) | **Construit, à essayer sur la vraie boîte** : onglet Calendrier (jour, semaine de travail, semaine), toutes les boîtes ensemble, détail d'un événement, prochain rendez-vous dans la barre d'état (décision 44). Testé sur des calendriers inventés seulement |
 | M8 | Agents IA (bonus) | **Construit, à essayer sur la vraie boîte** : serveur MCP local (lecture par dossier ; brouillons, envoi, déplacement, suppression, chacun avec sa permission, tout désactivé par défaut), configuration en un clic de cinq clients, réponse rédigée par Claude Code ou Codex (`w`). Testé sur la boîte de démo en HTTP réel, et avec de faux agents (décision 39) |
 | M9 | Packaging et finitions (bonus) | **En cours** : releases automatiques à chaque push sur `main` qui porte une nouvelle version de `Cargo.toml` : tag `v<version>` créé puis release publiée (`.github/workflows/release.yml`) : `.dmg`/`.zip` de `Rustlook.app` (macOS arm64), `.exe` (Windows x64), AppImage, `.deb`, `.tar.gz` (Linux x64, Ubuntu 22.04), `rustlook-dev` pour chaque OS, sommes SHA-256, notes générées. Chaque push sur `develop` publie les mêmes fichiers en pré-release `nightly-<date>-<heure>` (UTC). **v0.1.0 et v0.2.0 publiées le 2026-12-17** (9 fichiers chacune). Paquet macOS lancé en local (signature ad hoc, icône, bundle) ; fichiers Windows et Linux contrôlés dans leur forme et leur contenu, pas encore lancés sur ces OS. Mises à jour depuis l'application, canaux stable et nightly. Signature Apple prête dans la CI, en attente du certificat (`packaging/macos/SIGNING.md`). Reste : signature Microsoft, `.msi`, captures d'écran |
 
@@ -71,7 +71,7 @@ teste et vérifie les moteurs sur les trois OS à chaque commit.
 - `rustlook-store` :
   - SQLite en WAL, migrations versionnées par `user_version` (testées sur base vide, sur
     chaque version précédente et sur une base trop récente) ;
-  - schéma : `accounts`, `folders`, `messages`, `attachments`, `outbox`, `messages_fts`
+  - schéma : `accounts`, `folders`, `messages`, `attachments`, `outbox`, `events`, `messages_fts`
     (FTS5, `unicode61 remove_diacritics 2`) ;
   - personnes de la boîte (expéditeurs et destinataires, les plus écrits d'abord) pour
     compléter les destinataires hors ligne ;
@@ -106,11 +106,13 @@ teste et vérifie les moteurs sur les trois OS à chaque commit.
     préchargement, purge ;
   - `actions` : actions optimistes avec outbox, rejeu dans l'ordre, attente hors ligne ou
     session expirée, annulation locale si le serveur refuse ;
-  - `config` : `config.toml` (thème, langue, navigateur, sync, notifications, expéditeurs
+  - `calendar` : événements d'une période et détail d'un événement, lus à part du courrier ;
+  - `config` : `config.toml` (thème, langue, navigateur, sync, notifications, calendrier, expéditeurs
     de confiance, MCP, raccourcis) ;
   - dossiers de l'application par OS, journalisation avec redaction.
 - `rustlook-ui` (binaire `rustlook`) :
   - `mailboxes` : les boîtes de la fenêtre, celle qui est affichée, ajout et retrait (décision 40) ;
+  - `calendar` : l'onglet Calendrier, qui prend la place du courrier (décision 44) ;
   - trois panneaux redimensionnables (dossiers, liste virtualisée groupée par date,
     lecture), barre d'état, thème clair ou sombre, anglais et français ;
   - tout au clavier : `j`/`k`, `Entrée`, `g i`, `/`, palette `Ctrl+K`, raccourcis
@@ -148,7 +150,7 @@ teste et vérifie les moteurs sur les trois OS à chaque commit.
     `--attachments`, `--replies`, `--settings`, `--automatic-replies`, `--meetings`), qui vaut accord de l'utilisateur. Lancé les 2026-12-16,
     2026-12-17 et 2026-12-18 (`--replies`) ;
   - `read-check` : lit la vraie boîte comme le fait l'application (propriétaire, dossiers,
-    liste de la boîte de réception, corps, sync dans un cache jetable) et dit ce qui a
+    liste de la boîte de réception, calendrier, corps, sync dans un cache jetable) et dit ce qui a
     marché, en nombres seulement, sans rien modifier ; `--no-sign-in` renonce au lieu
     d'ouvrir la fenêtre de connexion.
 - CI GitHub Actions : format, clippy, build, tests et `engine-check`. Matrice Linux, Windows
@@ -435,6 +437,24 @@ travail locales, non versionnées.
     - macOS n'affiche de notification que pour l'application lancée depuis son paquet, pas par
       `cargo run`. L'autorisation est demandée au démarrage, sinon la première serait perdue.
     - Une session expirée est signalée une fois : sans elle, plus aucun message n'arriverait.
+44. **Calendrier : un onglet, et toutes les boîtes ensemble** (à la demande de l'utilisateur).
+    Le courrier montre une boîte à la fois ; un agenda sert à savoir où l'on doit être, quel que
+    soit le compte. Chaque boîte a sa couleur, et se masque d'un clic (`[calendar]
+    hidden_mailboxes`, par numéro ; retirer une boîte libère son numéro).
+    - Lecture seule : aucune écriture nouvelle. On répond depuis l'invitation (décision 42), on
+      crée dans Outlook.
+    - Les événements sont lus par semaine, du lundi, avec `GetCalendarView` sur le calendrier
+      principal, dates demandées en UTC. La semaine en cours et la suivante sont toujours suivies,
+      pour le prochain rendez-vous ; les autres quand elles sont affichées, au plus toutes les
+      cinq minutes sauf `Ctrl+R`.
+    - La lecture vient après la sync du courrier et à part : son échec se dit dans le calendrier
+      et ne retient jamais un message. Le cache (`events`, `event_details`, `event_ranges`) garde
+      ce qui a été lu, et sait distinguer une semaine vide d'une semaine jamais lue.
+    - Les touches du courrier ne font rien tant que le calendrier est affiché : `e` ou `#`
+      agiraient sur un message qu'on ne voit pas.
+    - Jours et heures de travail, premier jour de la semaine et événements refusés suivent les
+      réglages d'Outlook déjà lus par Rustlook.
+    - Les agents n'y ont pas accès.
 
 ## Problèmes ouverts
 
@@ -455,6 +475,12 @@ travail locales, non versionnées.
   invitations : ne pas le lancer avant l'essai. Les réponses sont déjà permises dans
   l'application (décision 42) : si un cas échoue, le corriger ou remettre `meetings` à `false`
   dans `PROVEN`. Un premier lancement, le 2026-12-27, n'a trouvé aucune invitation à essayer.
+- **Calendrier à essayer sur une vraie boîte.** `GetCalendarView` n'a été vu que dans une fixture
+  inventée. `rustlook-dev read-check` (Rustlook fermé, car il utilise le même profil) lit quatre
+  semaines et un événement, et ne dit que des nombres. À regarder : la forme de la réponse, les
+  journées entières et les heures dans un autre fuseau, et si le serveur accepte l'appel avec
+  `app=Mail`, alors que le calendrier d'Outlook sur le web dit sans doute `app=Calendar`. Puis
+  avec deux vrais comptes.
 - **Une réunion suivie, relue** : aucune n'a encore été vue. Si le serveur ne rend ni
   `Attendance` ni `ResponseMode`, la carte dira « provisoire » à la prochaine ouverture.
 - **Marques et déplacements prouvés sur un brouillon de l'outil**, et la suppression sur
@@ -500,6 +526,6 @@ Ce qui dépend de l'utilisateur :
 Sans attendre :
 
 3. La suite est dans [ROADMAP.md](ROADMAP.md), section « Next » : démarrage avec la
-   session, puis temps réel (M6), calendrier (M7), dont les appels restent à découvrir. Une
+   session, puis temps réel (M6). Le calendrier (M7) reste à essayer sur une vraie boîte. Une
    release se publie en montant la version de `Cargo.toml`, puis en fusionnant `develop` dans
    `main`.

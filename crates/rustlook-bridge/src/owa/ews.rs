@@ -96,9 +96,13 @@ pub fn check_flat_answer(answer: &Value) -> Result<(), BridgeError> {
 
 /// A date of Exchange (`2026-12-16T10:17:00+01:00`) as Unix milliseconds.
 pub fn parse_date(text: &str) -> Option<i64> {
-    text.parse::<jiff::Timestamp>()
-        .ok()
-        .map(|timestamp| timestamp.as_millisecond())
+    let timestamp = text.parse::<jiff::Timestamp>().or_else(|_| {
+        // Without an offset: every request asks for times in UTC.
+        text.parse::<jiff::civil::DateTime>()?
+            .to_zoned_datetime(jiff::tz::TimeZone::UTC)
+            .map(|zoned| zoned.timestamp())
+    });
+    timestamp.ok().map(|timestamp| timestamp.as_millisecond())
 }
 
 #[cfg(test)]
