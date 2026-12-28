@@ -1975,3 +1975,116 @@ async fn a_message_cached_before_meetings_were_known_is_looked_at_once_more() {
     world.engine.body(id).await.unwrap();
     assert!(world.source.calls().is_empty(), "known from now on");
 }
+
+// ---------------------------------------------------------------------------------------
+// Calendar
+// ---------------------------------------------------------------------------------------
+
+/// 2027-01-11T00:00:00Z, the Monday before [`NOW`], and the one after.
+const WEEK: (i64, i64) = (1_799_625_600_000, 1_799_625_600_000 + 7 * 86_400_000);
+
+/// The demo mailbox with its calendar, once the week was read.
+async fn with_events() -> World {
+    let world = World::new(0, options(50, 50, 20)).await;
+    world
+        .source
+        .add_sample_events(NOW, &jiff::tz::TimeZone::UTC);
+    let (from, to) = WEEK;
+    world.engine.events(world.account, from, to).await.unwrap();
+    world.source.clear_calls();
+    world
+}
+
+fn subjects(cached: &rustlook_core::store::CachedEvents) -> Vec<&str> {
+    let subjects = cached.events.iter().map(|event| event.subject.as_str());
+    subjects.filter(|subject| *subject != "Stand-up").collect()
+}
+
+#[tokio::test]
+async fn a_week_of_the_calendar_is_read_once_and_known_offline() {
+    let world = with_events().await;
+    world.source.set_offline(true);
+    let (from, to) = WEEK;
+    assert!(world.engine.events(world.account, from, to).await.is_err());
+    let cached = world.engine.cached_events(world.account, from, to).unwrap();
+    assert_eq!(
+        subjects(&cached),
+        [
+            "Sprint planning",
+            "Write the release notes",
+            "Team offsite",
+            "Canceled: Budget review",
+            "Release plan review",
+            "Reading group",
+        ]
+    );
+    assert!(cached.fetched_at.is_some());
+}
+
+#[tokio::test]
+async fn an_event_taken_out_elsewhere_goes_and_a_failure_takes_nothing() {
+    let world = with_events().await;
+    let (from, to) = WEEK;
+    world.source.remove_event("event-review");
+    world.source.break_calendar(true);
+    assert!(world.engine.events(world.account, from, to).await.is_err());
+    let has = |cached: &rustlook_core::store::CachedEvents| {
+        subjects(cached).contains(&"Release plan review")
+    };
+    assert!(has(&world
+        .engine
+        .cached_events(world.account, from, to)
+        .unwrap()));
+    world.source.break_calendar(false);
+    assert!(!has(&world
+        .engine
+        .events(world.account, from, to)
+        .await
+        .unwrap()));
+}
+
+#[tokio::test]
+async fn a_calendar_that_cannot_be_read_does_not_hold_the_mail_back() {
+    let world = World::new(0, options(50, 50, 20)).await;
+    world.source.break_calendar(true);
+    assert!(world.engine.sync(world.account).await.is_ok());
+}
+
+#[tokio::test]
+async fn an_event_only_offers_the_page_of_a_known_service_to_join() {
+    let world = World::new(0, options(50, 50, 20)).await;
+    let (from, to) = WEEK;
+    let event = |id: &str, url: &str| rustlook_core::store::Event {
+        remote_id: id.into(),
+        start: from,
+        end: from + 1000,
+        join_url: Some(url.into()),
+        ..Default::default()
+    };
+    world
+        .source
+        .add_event(event("good", "https://acme.zoom.us/j/1"));
+    world
+        .source
+        .add_event(event("bad", "https://example.net/j/1"));
+    let read = world.engine.events(world.account, from, to).await.unwrap();
+    let urls: Vec<Option<&str>> = read
+        .events
+        .iter()
+        .map(|it| it.join_url.as_deref())
+        .collect();
+    assert_eq!(urls, [Some("https://acme.zoom.us/j/1"), None]);
+}
+
+#[tokio::test]
+async fn an_opened_event_says_who_comes_and_the_cache_keeps_it() {
+    let world = with_events().await;
+    let open = || world.engine.event_details(world.account, "event-review");
+    let details = open().await.unwrap();
+    assert_eq!(details.attendees.len(), 3);
+    assert!(details.notes.contains("Who tests what") && !details.notes.contains('<'));
+    world.source.set_offline(true);
+    assert_eq!(open().await.unwrap(), details);
+    let never_opened = world.engine.event_details(world.account, "event-reading");
+    assert!(never_opened.await.is_err());
+}

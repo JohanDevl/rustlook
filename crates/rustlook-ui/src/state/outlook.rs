@@ -181,7 +181,7 @@ impl AppState {
         self.read_areas(Area::ALL.to_vec(), cx);
     }
 
-    fn read_areas(&mut self, areas: Vec<Area>, cx: &mut Context<Self>) {
+    pub(super) fn read_areas(&mut self, areas: Vec<Area>, cx: &mut Context<Self>) {
         if areas.is_empty() || self.outlook.reading || self.outlook.saving {
             return;
         }

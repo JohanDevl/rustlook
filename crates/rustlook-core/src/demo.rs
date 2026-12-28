@@ -7,17 +7,21 @@
 use std::collections::HashMap;
 use std::sync::Mutex;
 
+use jiff::ToSpan as _;
+use jiff::civil::{Date, Weekday};
+use jiff::tz::TimeZone;
 use rustlook_bridge::engine::BoxFuture;
 use rustlook_store::{
-    FolderKind, Importance, Meeting, MessageKind, NewAttachment, NewFolder, NewMessage, Recipient,
-    Standing,
+    Attendee, Busy, Event, FolderKind, Importance, Meeting, MessageKind, NewAttachment, NewFolder,
+    NewMessage, Recipient, Standing,
 };
 
 use crate::compose::{CarriedFile, ComposeKind, OutgoingMessage};
 use crate::meetings::{MeetingAnswer, MeetingReply};
 use crate::source::{
-    Area, BodyContent, Detail, DetailKind, FetchedBody, FoundMessage, Key, Kind, MailSource,
-    Mailbox, MessagePage, SavedDraft, Session, Settings, SourceError, SourceResult, Value,
+    Area, BodyContent, Detail, DetailKind, FetchedBody, FetchedEvent, FoundMessage, Key, Kind,
+    MailSource, Mailbox, MessagePage, SavedDraft, Session, Settings, SourceError, SourceResult,
+    Value,
 };
 
 /// What the ids of the files added to a draft start with, unlike those of a forwarded message.
@@ -65,6 +69,11 @@ struct State {
     meetings: HashMap<String, Meeting>,
     /// The answers given to invitations, by message id.
     answers: Vec<(String, MeetingReply)>,
+    /// The calendar, and what its events say once they are opened, by event id.
+    events: Vec<Event>,
+    event_details: HashMap<String, FetchedEvent>,
+    /// Whether the calendar cannot be read, while the mail can.
+    broken_calendar: bool,
 }
 
 impl State {
@@ -348,6 +357,200 @@ impl DemoSource {
                 ..organized("Katherine Johnson", soon + 2 * DAY, HOUR)
             },
         );
+    }
+
+    /// Puts an event in the calendar.
+    pub fn add_event(&self, event: Event) {
+        self.lock().events.push(event);
+    }
+
+    /// What an event says once it is opened.
+    pub fn set_event_details(&self, remote_id: &str, details: FetchedEvent) {
+        self.lock()
+            .event_details
+            .insert(remote_id.to_owned(), details);
+    }
+
+    /// Takes an event out of the calendar, as another device would.
+    pub fn remove_event(&self, remote_id: &str) {
+        self.lock()
+            .events
+            .retain(|event| event.remote_id != remote_id);
+    }
+
+    /// The calendar cannot be read from now on, or can again. The mail is not concerned.
+    pub fn break_calendar(&self, broken: bool) {
+        self.lock().broken_calendar = broken;
+    }
+
+    /// Adds a few weeks of invented events around `now`, at the hours of `zone`.
+    pub fn add_sample_events(&self, now: i64, zone: &TimeZone) {
+        let week = Week::around(now, zone);
+        let teams = |id: &str| Some(format!("https://teams.microsoft.com/l/meetup-join/{id}"));
+        for day in (-7_i64..14).filter(|day| day.rem_euclid(7) < 5) {
+            let start = week.at(day, 9, 30);
+            self.add_event(Event {
+                recurring: true,
+                join_url: teams("standup"),
+                ..invited(
+                    &format!("event-standup-{day}"),
+                    "Stand-up",
+                    "Grace Hopper",
+                    start,
+                    15,
+                )
+            });
+        }
+        // The next hour but one, whatever the day: there is always something to come.
+        let soon = now / HOUR * HOUR + 2 * HOUR;
+        self.add_event(Event {
+            standing: Standing::Tentative,
+            busy: Busy::Tentative,
+            location: "Room Turing".into(),
+            join_url: teams("demo"),
+            ..invited(
+                "event-review",
+                "Release plan review",
+                "Grace Hopper",
+                soon,
+                60,
+            )
+        });
+        let answered = |name: &str, optional, standing| Attendee {
+            person: person(name),
+            optional,
+            standing,
+        };
+        self.set_event_details(
+            "event-review",
+            FetchedEvent {
+                attendees: vec![
+                    answered("Ada Lovelace", false, Standing::Accepted),
+                    answered("Alan Turing", false, Standing::Declined),
+                    answered("Katherine Johnson", true, Standing::Unanswered),
+                ],
+                notes: BodyContent::Html(
+                    "<p>Hi, let us go through the release plan together.</p><ul><li>What is left</li><li>Who tests what</li></ul>".into(),
+                ),
+                ..FetchedEvent::default()
+            },
+        );
+        self.add_event(Event {
+            standing: Standing::Unanswered,
+            busy: Busy::Tentative,
+            location: "Library".into(),
+            ..invited(
+                "event-reading",
+                "Reading group",
+                "Alan Turing",
+                soon + HOUR / 2,
+                60,
+            )
+        });
+        self.add_event(Event {
+            standing: Standing::Organizer,
+            location: "Room Lovelace".into(),
+            ..invited(
+                "event-planning",
+                "Sprint planning",
+                "Demo User",
+                week.at(0, 14, 0),
+                90,
+            )
+        });
+        self.add_event(Event {
+            meeting: false,
+            standing: Standing::Organizer,
+            ..invited(
+                "event-focus",
+                "Write the release notes",
+                "Demo User",
+                week.at(1, 10, 0),
+                120,
+            )
+        });
+        self.add_event(Event {
+            all_day: true,
+            end: week.at(4, 0, 0),
+            busy: Busy::Elsewhere,
+            location: "Lyon".into(),
+            ..invited(
+                "event-offsite",
+                "Team offsite",
+                "Katherine Johnson",
+                week.at(2, 0, 0),
+                0,
+            )
+        });
+        self.add_event(Event {
+            cancelled: true,
+            busy: Busy::Free,
+            ..invited(
+                "event-budget",
+                "Canceled: Budget review",
+                "Katherine Johnson",
+                week.at(3, 16, 0),
+                60,
+            )
+        });
+        self.add_event(Event {
+            location: "Room Turing".into(),
+            ..invited(
+                "event-workshop",
+                "Architecture workshop",
+                "Ada Lovelace",
+                week.at(8, 9, 0),
+                180,
+            )
+        });
+        self.add_event(Event {
+            standing: Standing::Declined,
+            busy: Busy::Free,
+            ..invited(
+                "event-webinar",
+                "Vendor webinar",
+                "Prize Office",
+                week.at(9, 15, 0),
+                60,
+            )
+        });
+    }
+
+    /// The same for the mailbox of [`DemoSource::second`].
+    pub fn add_second_events(&self, now: i64, zone: &TimeZone) {
+        let week = Week::around(now, zone);
+        for day in [0, 7] {
+            self.add_event(Event {
+                recurring: true,
+                location: "Studio".into(),
+                ..invited(
+                    &format!("studio-monday-{day}"),
+                    "Studio meeting",
+                    "Hedy Lamarr",
+                    week.at(day, 11, 0),
+                    60,
+                )
+            });
+        }
+        let soon = now / HOUR * HOUR + 2 * HOUR;
+        self.add_event(Event {
+            join_url: Some("https://acme.zoom.us/j/123456".into()),
+            ..invited(
+                "studio-call",
+                "Call about the invoice",
+                "Annie Easley",
+                soon,
+                30,
+            )
+        });
+        self.add_event(Event {
+            all_day: true,
+            end: week.at(12, 0, 0),
+            busy: Busy::Away,
+            meeting: false,
+            standing: Standing::Organizer,
+            ..invited("studio-away", "Away", "Demo User", week.at(10, 0, 0), 0)
+        });
     }
 
     /// Gives an attachment its content.
@@ -888,6 +1091,33 @@ impl MailSource for DemoSource {
         })
     }
 
+    fn events<'a>(&'a self, from: i64, to: i64) -> BoxFuture<'a, SourceResult<Vec<Event>>> {
+        Box::pin(async move {
+            let mut state = self.lock();
+            state.enter(format!("events {from} {to}"))?;
+            if state.broken_calendar {
+                return Err(SourceError::Unavailable("HTTP 500".into()));
+            }
+            let within = |event: &&Event| event.start < to && event.end > from;
+            Ok(state.events.iter().filter(within).cloned().collect())
+        })
+    }
+
+    fn event<'a>(&'a self, remote_id: &'a str) -> BoxFuture<'a, SourceResult<FetchedEvent>> {
+        Box::pin(async move {
+            let mut state = self.lock();
+            state.enter(format!("event {remote_id}"))?;
+            if state.broken_calendar || !state.events.iter().any(|it| it.remote_id == remote_id) {
+                return Err(SourceError::Refused(format!("no event {remote_id}")));
+            }
+            Ok(state
+                .event_details
+                .get(remote_id)
+                .cloned()
+                .unwrap_or_default())
+        })
+    }
+
     fn answer_meeting<'a>(
         &'a self,
         remote_id: &'a str,
@@ -1119,6 +1349,50 @@ const DEMO_DETAILS: [(&str, DetailKind, &str); 13] = [
     ("Alan Turing", DetailKind::JobTitle, "Researcher"),
     ("Alan Turing", DetailKind::MobilePhone, "+44 7700 900123"),
 ];
+
+/// The week around a moment, to place events in.
+struct Week {
+    monday: Date,
+    zone: TimeZone,
+}
+
+impl Week {
+    fn around(now: i64, zone: &TimeZone) -> Self {
+        let today = jiff::Timestamp::from_millisecond(now)
+            .unwrap_or_default()
+            .to_zoned_datetime(zone.clone())
+            .date();
+        let since_monday = today.weekday().since(Weekday::Monday);
+        Week {
+            monday: today.saturating_sub(i64::from(since_monday).days()),
+            zone: zone.clone(),
+        }
+    }
+
+    /// The Unix milliseconds of a time of day, `day` days after Monday.
+    fn at(&self, day: i64, hour: i8, minute: i8) -> i64 {
+        self.monday
+            .saturating_add(day.days())
+            .at(hour, minute, 0, 0)
+            .to_zoned_datetime(self.zone.clone())
+            .map(|zoned| zoned.timestamp().as_millisecond())
+            .unwrap_or_default()
+    }
+}
+
+/// An event somebody invited to, and that was accepted.
+fn invited(id: &str, subject: &str, from: &str, start: i64, minutes: i64) -> Event {
+    Event {
+        remote_id: id.to_owned(),
+        subject: subject.to_owned(),
+        start,
+        end: start + minutes * MINUTE,
+        meeting: true,
+        standing: Standing::Accepted,
+        organizer: person(from),
+        ..Event::default()
+    }
+}
 
 fn person(name: &str) -> Recipient {
     let address = format!("{}@example.com", name.to_lowercase().replace(' ', "."));

@@ -43,7 +43,8 @@
 > [!NOTE]
 > Early development. Rustlook reads, searches, files and writes mail on a Microsoft 365
 > mailbox, on Windows, Linux and macOS; every kind of change it makes was tried on a real one
-> first, except the answers to invitations, which were not tried there yet. The automatic replies
+> first, except the answers to invitations, which were not tried there yet. Neither was reading
+> the calendar. The automatic replies
 > can only be looked at, until changing them was tried too.
 > [ROADMAP.md](ROADMAP.md) says what works, what is missing and what comes next;
 > [PLAN.md](PLAN.md) tracks the milestones, the decisions and the open problems.
@@ -55,6 +56,8 @@
 - **Keyboard first.** Everything is reachable from the keyboard, and `Ctrl+K` (`Cmd+K` on
   macOS) finds every command and folder.
 - **A local cache.** Synced mail stays readable offline, and search answers from it at once.
+- **Your calendar in a tab.** By day, work week or week, with every mailbox side by side and
+  your next meeting in the status bar.
 - **Remote pictures under control.** By default, only those of colleagues load by themselves.
 - **Markdown for writing.** Drafts save themselves in your mailbox while you write.
 - **AI agents, if you want them.** A local MCP server, off by default, with a permission for
@@ -230,6 +233,7 @@ Everything is reachable from the keyboard. `Ctrl` is `Cmd` on macOS.
 | `Space` / `Shift+Space` | Scroll the message |
 | `/` | Search: words, `from:`, `to:`, `subject:`, `has:attachment`, `is:unread`, `is:flagged`, `before:`, `after:`. The cache answers at once; `Enter` also asks the server |
 | `g i`, `g s`, `g d` | Go to Inbox, Sent Items, Drafts |
+| `g c` | Go to the calendar; `g i` goes back to the mail |
 | `g m` | Show the next mailbox, when there are several |
 | `Ctrl+K` | Command palette: every command and every folder |
 | `Ctrl+1` / `2` / `3` | Focus the folders, the list, the reading pane |
@@ -243,6 +247,17 @@ Everything is reachable from the keyboard. `Ctrl` is `Cmd` on macOS.
 | `y`, `t`, `n` | Accept, tentatively accept or decline the open invitation: opens the answer, which `Ctrl+Enter` sends |
 | `w` | Have an agent installed on this computer write a reply (see [AI agents](#ai-agents)) |
 | `Ctrl+Q` | Quit |
+
+In the calendar:
+
+| Keys | Action |
+|---|---|
+| Left / Right arrows | Previous / next days |
+| `t` | Today |
+| `d`, `x`, `w` | Day, work week, week |
+| Up / Down arrows, `Space` | Scroll the hours |
+| `j` / `k` | Open the next / previous event |
+| `Esc` | Close the open event |
 
 While writing a message:
 
@@ -266,6 +281,21 @@ it or, where Outlook allows it, follow it without attending, add a message, prop
 A button only prepares the answer: it leaves once you send it. A cancellation offers to remove
 the meeting from your calendar. These answers were not tried on a real mailbox yet: check the first
 ones in Outlook on the web, which `o` opens.
+
+**Calendar.** The Calendar tab, at the top of the folder pane, shows the main calendar of each
+mailbox. With several mailboxes their events are shown together, each mailbox in a color of its
+own, and a click on its name in the pane hides or shows it. A click on an event tells who
+attends, what each one answered, where it is and what it is about, with a button to join it
+online. The status bar tells the next event of the mailboxes shown. The work week and its hours
+are those of the settings of your mailbox. The calendar is only read: invitations are answered
+from the mail they came in, and events are created in Outlook. What was read stays readable
+offline. Rustlook remembers the view and the hidden mailboxes:
+
+```toml
+[calendar]
+view = "work_week"     # or "day", "week"
+hidden_mailboxes = []  # the mailboxes left out, by number: 1 is the first one
+```
 
 Closing the window leaves Rustlook running: its icon in the menu bar (macOS) or in the
 notification area (Windows, Linux) brings the window back, and so does starting Rustlook
@@ -392,8 +422,10 @@ run. The text goes to the provider of the agent, with your own account there.
   another client opens as plain text.
 - **Files are added to the draft when it is sent**, not while it is written (up to 25 MB in
   all). A draft saved by Rustlook shows its files in Outlook only once it was sent.
-- **Mail only.** No calendar, no contacts, no shared mailboxes, no rules. Invitations are shown
-  with the mail they came in.
+- **The calendar is only read, and new.** It was tried on a real mailbox, not yet with two
+  real accounts. It shows the main calendar of each mailbox, not the others nor those shared with you. There
+  is no month view and no reminder, and AI agents do not see it.
+- **No contacts, no shared mailboxes, no rules.**
 - **Several mailboxes are new.** They were tested on invented mailboxes, not yet on two real
   accounts. Only Microsoft 365 work accounts are supported, there is no common inbox, and the first
   mailbox cannot be removed. Each mailbox runs a browser of its own, which takes memory.

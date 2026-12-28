@@ -7,7 +7,9 @@ use rustlook_bridge::BridgeError;
 use rustlook_bridge::engine::BoxFuture;
 pub use rustlook_bridge::owa::personas::{Detail, DetailKind};
 pub use rustlook_bridge::settings::{Area, Key, Kind, Settings, Value};
-use rustlook_store::{Meeting, MessageKind, NewAttachment, NewFolder, NewMessage, Recipient};
+use rustlook_store::{
+    Attendee, Event, Meeting, MessageKind, NewAttachment, NewFolder, NewMessage, Recipient,
+};
 
 use crate::compose::{CarriedFile, OutgoingMessage};
 use crate::meetings::MeetingReply;
@@ -96,6 +98,17 @@ impl Default for BodyContent {
     fn default() -> Self {
         BodyContent::Text(String::new())
     }
+}
+
+/// What the server says of an event once it is opened.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct FetchedEvent {
+    pub attendees: Vec<Attendee>,
+    pub location: String,
+    pub organizer: Recipient,
+    /// Where to join the meeting, as the organizer wrote it.
+    pub join_url: Option<String>,
+    pub notes: BodyContent,
 }
 
 /// A kind of change of the mailbox.
@@ -353,6 +366,19 @@ pub trait MailSource: Send + Sync {
 
     /// Takes the meeting that the message `remote_id` calls off out of the calendar.
     fn remove_meeting<'a>(&'a self, remote_id: &'a str) -> BoxFuture<'a, SourceResult<()>> {
+        let _ = remote_id;
+        Box::pin(async { Err(no_calendar()) })
+    }
+
+    /// What the calendar has from `from` to `to`, in Unix milliseconds. Each occurrence of a
+    /// recurring event is an event.
+    fn events<'a>(&'a self, from: i64, to: i64) -> BoxFuture<'a, SourceResult<Vec<Event>>> {
+        let _ = (from, to);
+        Box::pin(async { Err(no_calendar()) })
+    }
+
+    /// Who attends an event of the calendar, and what it is about.
+    fn event<'a>(&'a self, remote_id: &'a str) -> BoxFuture<'a, SourceResult<FetchedEvent>> {
         let _ = remote_id;
         Box::pin(async { Err(no_calendar()) })
     }

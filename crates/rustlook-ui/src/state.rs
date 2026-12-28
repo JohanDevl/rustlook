@@ -26,12 +26,14 @@ use crate::updates::Updates;
 
 mod agents;
 mod arrivals;
+mod calendar;
 mod meetings;
 mod outlook;
 mod preferences;
 
 pub use agents::{AgentReply, Ask, ServerStatus, quote};
 pub use arrivals::Place;
+pub use calendar::{CalendarStatus, EventView};
 pub use meetings::{MeetingDone, MeetingView};
 pub use outlook::{Density, ListLook, MailboxSettings, Saved};
 
@@ -248,6 +250,7 @@ pub struct AppState {
     body_task: Option<Task<()>>,
     meeting_task: Option<Task<()>>,
     meetings: meetings::Meetings,
+    calendar: calendar::Calendar,
     poll_task: Option<Task<()>>,
     /// Stops the connection or the sign-in under way.
     connecting: Option<tokio::task::AbortHandle>,
@@ -329,6 +332,7 @@ impl AppState {
             body_task: None,
             meeting_task: None,
             meetings: meetings::Meetings::default(),
+            calendar: calendar::Calendar::default(),
             poll_task: None,
             connecting: None,
             others: Vec::new(),
@@ -584,6 +588,7 @@ impl AppState {
                 .map(|folder| folder.id);
         }
         self.reload_messages(cx);
+        self.follow_calendar(cx);
     }
 
     fn reload_folders(&mut self) {
@@ -845,7 +850,12 @@ impl AppState {
 
     fn sync_finished(&mut self, outcome: Option<EngineResult<()>>, cx: &mut Context<Self>) {
         // After a failure the connection is looked at again before the next sync.
+        let back = !self.connected;
         self.connected = matches!(outcome, Some(Ok(())));
+        if self.connected && back {
+            // What could not be read meanwhile is asked again at once.
+            self.outdate_calendar();
+        }
         if let Some(Err(EngineError::AlreadyHere(address))) = &outcome {
             cx.emit(StateEvent::AlreadyHere(address.clone()));
         }
@@ -869,6 +879,8 @@ impl AppState {
             self.drop_old_bodies();
             self.read_settings_once(cx);
         }
+        // From the cache when the sync did not go through.
+        self.follow_calendar(cx);
     }
 
     /// Checks for new mail, unless the user has to sign in: there is nothing to ask yet.
@@ -958,6 +970,7 @@ impl AppState {
         self.sync_task = None;
         self.body_task = None;
         self.poll_task = None;
+        self.calendar.stop();
         self.session
             .take()
             .filter(|_| self.engine_runtime == EngineRuntime::Tokio)
