@@ -1228,7 +1228,6 @@ impl Workspace {
                 div()
                     .relative()
                     .flex_1()
-                    .flex_none()
                     .h(px(rows as f32 * BANNER + 4.))
                     .children(banners.iter().map(|banner| {
                         let entry = &entries[banner.event];
