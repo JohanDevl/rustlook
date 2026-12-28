@@ -15,7 +15,7 @@ des fonctionnalités, comparé à Outlook, est dans [ROADMAP.md](ROADMAP.md).
 | **M4** | Recherche locale (FTS5) et serveur | **Fait** (macOS vérifié ici, Windows et Linux par l'utilisateur) : recherche locale avec opérateurs et surlignage, complément serveur fusionné sans doublon, vérifié sur la vraie boîte |
 | **M5** | Rédaction : nouveau message, réponses, transfert, brouillons, pièces jointes | **Fait** (macOS vérifié ici, Windows et Linux par l'utilisateur) : pièces jointes par `CreateAttachment` (une par fichier, à l'envoi, sans doublon après un échec), prouvées sur la vraie boîte le 2026-12-17 (`write-check --drafts --attachments --send-to-self --moves` : ajout, pas de doublon, envoi à soi-même reçu avec son fichier). Réponses et transferts créés à partir de l'original côté serveur (décision 37), prouvés sur la vraie boîte le 2026-12-18. Brouillon et envoi prouvés sur la vraie boîte (envoi à soi-même) |
 | M6 | Temps réel et notifications (bonus) | **En cours** : notifications, son, nombre de non lus et « Ne pas déranger » faits (décision 43), testés dans la fenêtre de test, à essayer à la main sur les trois OS. Reste le temps réel : le courrier est relevé toutes les 30 s ou 5 min |
-| M7 | Calendrier en lecture seule (bonus) | **Construit, à essayer sur la vraie boîte** : onglet Calendrier (jour, semaine de travail, semaine), toutes les boîtes ensemble, détail d'un événement, prochain rendez-vous dans la barre d'état (décision 44). Testé sur des calendriers inventés seulement |
+| M7 | Calendrier en lecture seule (bonus) | **Construit, essayé sur la vraie boîte** : onglet Calendrier (jour, semaine de travail, semaine), toutes les boîtes ensemble, détail d'un événement, prochain rendez-vous dans la barre d'état (décision 44). Reste à essayer avec deux vrais comptes |
 | M8 | Agents IA (bonus) | **Construit, à essayer sur la vraie boîte** : serveur MCP local (lecture par dossier ; brouillons, envoi, déplacement, suppression, chacun avec sa permission, tout désactivé par défaut), configuration en un clic de cinq clients, réponse rédigée par Claude Code ou Codex (`w`). Testé sur la boîte de démo en HTTP réel, et avec de faux agents (décision 39) |
 | M9 | Packaging et finitions (bonus) | **En cours** : releases automatiques à chaque push sur `main` qui porte une nouvelle version de `Cargo.toml` : tag `v<version>` créé puis release publiée (`.github/workflows/release.yml`) : `.dmg`/`.zip` de `Rustlook.app` (macOS arm64), `.exe` (Windows x64), AppImage, `.deb`, `.tar.gz` (Linux x64, Ubuntu 22.04), `rustlook-dev` pour chaque OS, sommes SHA-256, notes générées. Chaque push sur `develop` publie les mêmes fichiers en pré-release `nightly-<date>-<heure>` (UTC). **v0.1.0 et v0.2.0 publiées le 2026-12-17** (9 fichiers chacune). Paquet macOS lancé en local (signature ad hoc, icône, bundle) ; fichiers Windows et Linux contrôlés dans leur forme et leur contenu, pas encore lancés sur ces OS. Mises à jour depuis l'application, canaux stable et nightly. Signature Apple prête dans la CI, en attente du certificat (`packaging/macos/SIGNING.md`). Reste : signature Microsoft, `.msi`, captures d'écran |
 
@@ -475,12 +475,8 @@ travail locales, non versionnées.
   invitations : ne pas le lancer avant l'essai. Les réponses sont déjà permises dans
   l'application (décision 42) : si un cas échoue, le corriger ou remettre `meetings` à `false`
   dans `PROVEN`. Un premier lancement, le 2026-12-27, n'a trouvé aucune invitation à essayer.
-- **Calendrier à essayer sur une vraie boîte.** `GetCalendarView` n'a été vu que dans une fixture
-  inventée. `rustlook-dev read-check` (Rustlook fermé, car il utilise le même profil) lit quatre
-  semaines et un événement, et ne dit que des nombres. À regarder : la forme de la réponse, les
-  journées entières et les heures dans un autre fuseau, et si le serveur accepte l'appel avec
-  `app=Mail`, alors que le calendrier d'Outlook sur le web dit sans doute `app=Calendar`. Puis
-  avec deux vrais comptes.
+- **Calendrier à essayer avec deux vrais comptes.** Avec une vraie boîte, il marche
+  (essayé par le propriétaire). La fixture `get-calendar-view.json` reste écrite à la main.
 - **Une réunion suivie, relue** : aucune n'a encore été vue. Si le serveur ne rend ni
   `Attendance` ni `ResponseMode`, la carte dira « provisoire » à la prochaine ouverture.
 - **Marques et déplacements prouvés sur un brouillon de l'outil**, et la suppression sur
@@ -526,6 +522,6 @@ Ce qui dépend de l'utilisateur :
 Sans attendre :
 
 3. La suite est dans [ROADMAP.md](ROADMAP.md), section « Next » : démarrage avec la
-   session, puis temps réel (M6). Le calendrier (M7) reste à essayer sur une vraie boîte. Une
+   session, puis temps réel (M6). Le calendrier (M7) reste à essayer avec deux vrais comptes. Une
    release se publie en montant la version de `Cargo.toml`, puis en fusionnant `develop` dans
    `main`.

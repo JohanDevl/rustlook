@@ -23,7 +23,7 @@ value comes from a real mailbox.
 | `get-item.json` | `POST /owa/service.svc?action=GetItem` |
 | `get-meeting-request.json` | The same for an invitation |
 | `get-calendar-event.json` | `POST /owa/service.svc?action=GetCalendarEvent`, for the meeting of that invitation |
-| `get-calendar-view.json` | `POST /owa/service.svc?action=GetCalendarView`. Written from what Outlook's own page reads: this answer was not seen on a real mailbox yet |
+| `get-calendar-view.json` | `POST /owa/service.svc?action=GetCalendarView`. Written by hand from what Outlook's own page reads, not taken from a real answer. The calendar itself was tried on a real mailbox |
 | `create-item.json` | `POST /owa/service.svc?action=CreateItem` |
 | `search.json` | `POST /searchservice/api/v2/query` |
 | `settings-mail.json` | `GetMailboxMessageConfiguration` |
