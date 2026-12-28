@@ -3965,6 +3965,22 @@ impl App {
         found
     }
 
+    /// Where the thing with this label is drawn.
+    fn bounds_of_label(
+        &self,
+        cx: &mut TestAppContext,
+        label: &str,
+    ) -> gpui_kit::Bounds<gpui_kit::Pixels> {
+        let mut bounds = None;
+        self.in_window(cx, |window, _| {
+            bounds = window
+                .find_all_by_label(label)
+                .first()
+                .map(|it| it.bounds());
+        });
+        bounds.unwrap_or_else(|| panic!("nothing is called {label}"))
+    }
+
     fn days(&self, cx: &mut TestAppContext) -> Vec<String> {
         cx.update(|cx| {
             let days = self.workspace.read(cx).calendar_days(cx);
@@ -3994,6 +4010,17 @@ fn the_calendar_opens_on_the_work_week_and_gives_the_mail_back_as_it_was(cx: &mu
     assert_eq!(app.selected(cx), selected);
     app.press(cx, &["j"]);
     assert_ne!(app.selected(cx), selected, "the keys are back on the list");
+}
+
+#[gpui_kit::test]
+fn an_event_of_whole_days_goes_across_them(cx: &mut TestAppContext) {
+    let app = App::start_on_calendar(cx);
+    let wednesday = app.bounds_of_label(cx, "Stand-up, Wed, Jan 13, 2027, 9:30 AM – 9:45 AM");
+    let thursday = app.bounds_of_label(cx, "Stand-up, Thu, Jan 14, 2027, 9:30 AM – 9:45 AM");
+    let offsite = app.bounds_of_label(cx, "Team offsite, Wed, Jan 13, 2027 – Thu, Jan 14, 2027");
+    let near = |a: gpui_kit::Pixels, b: gpui_kit::Pixels| (a - b).abs() < px(8.);
+    assert!(near(offsite.left(), wednesday.left()), "{offsite:?}");
+    assert!(near(offsite.right(), thursday.right()), "{offsite:?}");
 }
 
 #[gpui_kit::test]
