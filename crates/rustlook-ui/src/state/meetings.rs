@@ -173,7 +173,9 @@ impl AppState {
         }
         cx.emit(StateEvent::MeetingDone(id, done));
         cx.notify();
-        // The answer in the sent items, and the invitation where the server put it.
+        // The answer in the sent items, the invitation where the server put it, and the
+        // calendar as the answer left it.
+        self.outdate_calendar();
         self.sync(cx);
     }
 

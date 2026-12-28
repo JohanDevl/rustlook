@@ -29,9 +29,9 @@ and gets the JSON answer back.
   closes when Rustlook exits. On Windows Rustlook uses the DevTools API of WebView2, which
   opens no port.
 
-**The mail cache is local.** Messages are cached in a SQLite database in your user data folder
-so that the app starts instantly and search works offline. On Unix the folder is created with
-mode `0700`. The cache is not encrypted by Rustlook: use full-disk encryption.
+**The mail cache is local.** Messages and the events of your calendar are cached in a
+SQLite database in your user data folder so that the app starts instantly and search works
+offline. On Unix the folder is created with mode `0700`. The cache is not encrypted by Rustlook: use full-disk encryption.
 
 **Notifications show mail outside Rustlook.** The sender, the subject and the first words of new
 mail go to the notifications of your system, which may keep them and show them on the lock screen.

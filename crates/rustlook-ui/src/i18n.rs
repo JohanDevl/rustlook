@@ -234,6 +234,18 @@ texts! {
     GoToDrafts: "Go to Drafts", "Aller aux brouillons";
     GoToFolder: "Go to folder", "Aller au dossier";
     Mailboxes: "Mailboxes", "Boîtes aux lettres";
+    Mail: "Mail", "Courrier";
+    Calendar: "Calendar", "Calendrier";
+    Day: "Day", "Jour";
+    WorkWeek: "Work week", "Semaine de travail";
+    Week: "Week", "Semaine";
+    GoToCalendar: "Go to the calendar", "Aller au calendrier";
+    CalendarToday: "Calendar: today", "Calendrier : aujourd'hui";
+    CalendarPrevious: "Calendar: earlier", "Calendrier : avant";
+    CalendarNext: "Calendar: later", "Calendrier : après";
+    CalendarDay: "Calendar: one day", "Calendrier : un jour";
+    CalendarWorkWeek: "Calendar: work week", "Calendrier : semaine de travail";
+    CalendarWeek: "Calendar: week", "Calendrier : semaine";
     NextMailbox: "Show the next mailbox", "Afficher la boîte suivante";
     AddMailbox: "Add a mailbox", "Ajouter une boîte";
     RemoveMailbox: "Remove this mailbox", "Retirer cette boîte";

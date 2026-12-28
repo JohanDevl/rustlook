@@ -5,6 +5,7 @@ use std::collections::HashMap;
 use std::ops::Range;
 use std::rc::Rc;
 use std::sync::Arc;
+use std::time::Duration;
 
 use gpui_kit::Image;
 use gpui_kit::base::Disableable as _;
@@ -28,7 +29,7 @@ use gpui_kit::{
     Anchor, App, AppContext as _, Context, ElementId, Entity, FocusHandle, Focusable, FontWeight,
     HighlightStyle, InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Render, Role,
     ScrollHandle, ScrollStrategy, SharedString, StatefulInteractiveElement as _, Styled as _,
-    StyledText, Subscription, TestSupportExt as _, Window, canvas, div, point, px,
+    StyledText, Subscription, Task, TestSupportExt as _, Window, canvas, div, point, px,
 };
 use jiff::tz::TimeZone;
 use rustlook_core::attachments::opens_safely;
@@ -40,6 +41,7 @@ use rustlook_core::store::{HIGHLIGHT_END, HIGHLIGHT_START};
 use rustlook_mcp::Quote;
 
 use crate::agent;
+use crate::calendar::CalendarPane;
 use crate::compose::{ComposeEvent, ComposeView};
 use crate::dates::{self, DateGroup};
 use crate::i18n::{Pair, Text, language, t};
@@ -64,6 +66,8 @@ fn row_height(look: ListLook) -> f32 {
     };
     if look.preview { height } else { height - 18. }
 }
+
+const ONE_MINUTE: Duration = Duration::from_secs(60);
 
 /// One line of the message list, ready to draw.
 #[derive(Clone)]
@@ -523,6 +527,8 @@ pub struct Workspace {
     compose: Option<Entity<ComposeView>>,
     /// The answer to the open invitation, while it is prepared.
     pub(crate) answer: Option<crate::meeting::AnswerForm>,
+    /// The calendar, which takes the place of the mail while it is shown.
+    pub(crate) calendar: CalendarPane,
     _compose_subscription: Option<Subscription>,
     /// What waits for the message being written to be saved.
     after_compose: Option<AfterCompose>,
@@ -541,6 +547,8 @@ pub struct Workspace {
     reader_focus: FocusHandle,
     reader_scroll: ScrollHandle,
     _subscriptions: Vec<Subscription>,
+    /// Draws the window again each minute: the calendar shows what time it is.
+    _tick: Task<()>,
 }
 
 impl Workspace {
@@ -615,6 +623,15 @@ impl Workspace {
             let dark = cx.theme().is_dark();
             state.update(cx, |state, cx| state.set_web_view(Some(dark), cx));
         }
+        let today = mailboxes.read(cx).first().read(cx).clock().today();
+        let tick = cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor().timer(ONE_MINUTE).await;
+                if this.update(cx, |_, cx| cx.notify()).is_err() {
+                    break;
+                }
+            }
+        });
         let mut workspace = Workspace {
             _state_subscriptions: Self::follow(&state, window, cx),
             mailboxes,
@@ -624,6 +641,7 @@ impl Workspace {
             search_open: searched.is_some(),
             compose: None,
             answer: None,
+            calendar: CalendarPane::new(today, cx),
             _compose_subscription: None,
             after_compose: None,
             last_attachment: None,
@@ -636,6 +654,7 @@ impl Workspace {
             reader_focus: cx.focus_handle(),
             reader_scroll: ScrollHandle::new(),
             _subscriptions: subscriptions,
+            _tick: tick,
         };
         workspace.refresh_list(window, cx);
         workspace.focus_list(window, cx);
@@ -670,6 +689,7 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.leave_calendar(cx);
         if self.state == *state {
             return self.focus_list(window, cx);
         }
@@ -690,6 +710,7 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.leave_calendar(cx);
         let stays = self.state == *state && place == Place::AsLeft;
         if stays || self.waits_for_compose(AfterCompose::Reveal(state.clone(), place), cx) {
             return;
@@ -770,6 +791,8 @@ impl Workspace {
         let Some(compose) = self.compose.clone() else {
             return false;
         };
+        // It may have something to say.
+        self.leave_calendar(cx);
         self.after_compose = Some(next);
         compose.update(cx, |compose, cx| compose.close(cx));
         true
@@ -942,7 +965,8 @@ impl Workspace {
             StateEvent::AgentWrote(message_id) => {
                 // Only over the message it answers: the status bar keeps it otherwise.
                 let opened = self.state.read(cx).opened.as_ref();
-                if opened.is_some_and(|opened| opened.message.id == *message_id)
+                if !self.calendar_shown()
+                    && opened.is_some_and(|opened| opened.message.id == *message_id)
                     && !window.has_active_dialog(cx)
                 {
                     self.open_agent_reply(window, cx);
@@ -981,6 +1005,9 @@ impl Workspace {
             InputEvent::Change => {
                 let text = input.read(cx).value().to_string();
                 self.search_open = !text.trim().is_empty();
+                if self.search_open {
+                    self.leave_calendar(cx);
+                }
                 self.state
                     .update(cx, |state, cx| state.set_search(&text, cx));
             }
@@ -999,7 +1026,11 @@ impl Workspace {
         }
     }
 
+    /// Gives the keys back to the messages, or to the calendar while it is shown.
     pub(crate) fn focus_list(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.calendar_shown() {
+            return self.focus_calendar(window, cx);
+        }
         self.list.update(cx, |list, cx| list.focus(window, cx));
     }
 
@@ -1049,9 +1080,10 @@ impl Workspace {
             });
             return;
         }
-        let page = self.reader_scroll.bounds().size.height;
-        let max = self.reader_scroll.max_offset().y;
-        let offset = self.reader_scroll.offset();
+        let pane = self.calendar_scroll().unwrap_or(&self.reader_scroll);
+        let page = pane.bounds().size.height;
+        let max = pane.max_offset().y;
+        let offset = pane.offset();
         let line = px(40.);
         let y: Pixels = match amount {
             Scroll::Lines(lines) => offset.y - line * lines as f32,
@@ -1059,13 +1091,15 @@ impl Workspace {
             Scroll::Top => px(0.),
             Scroll::Bottom => -max,
         };
-        self.reader_scroll
-            .set_offset(point(offset.x, y.clamp(-max, px(0.))));
+        pane.set_offset(point(offset.x, y.clamp(-max, px(0.))));
         cx.notify();
     }
 
     /// Runs a command by its name in the keymap. Keys and the palette both end here.
     pub fn perform(&mut self, command: &str, window: &mut Window, cx: &mut Context<Self>) {
+        if self.calendar_command(command, window, cx) {
+            return;
+        }
         let in_folders = self.folders_focus.is_focused(window);
         match command {
             "next" if in_folders => self.step_folder(1, cx),
@@ -1532,6 +1566,7 @@ impl Workspace {
             },
         ));
         self.compose = Some(compose);
+        self.leave_calendar(cx);
         cx.notify();
     }
 
@@ -1546,6 +1581,9 @@ impl Workspace {
 
     /// Runs what the user picked in the palette.
     pub fn run_entry(&mut self, entry: Entry, window: &mut Window, cx: &mut Context<Self>) {
+        if !matches!(entry, Entry::Run(_)) {
+            self.leave_calendar(cx);
+        }
         match entry {
             Entry::Run(command) => self.perform(command, window, cx),
             Entry::OpenFolder(id) => {
@@ -1601,6 +1639,7 @@ impl Workspace {
             .bg(cx.theme().sidebar)
             .p_2()
             .gap_0p5()
+            .child(self.render_tabs(cx))
             .when(several, |sidebar| sidebar.child(self.render_mailboxes(cx)))
             .when_some(account, |sidebar, account| {
                 sidebar.child(
@@ -2525,6 +2564,11 @@ impl Workspace {
             )
     }
 
+    /// Whether there is no mailbox to show yet.
+    pub(crate) fn is_welcoming(&self, cx: &App) -> bool {
+        self.welcome(cx).is_some()
+    }
+
     /// What to show in place of the panes while there is no mailbox to show yet.
     fn welcome(&self, cx: &App) -> Option<Welcome> {
         let state = self.state.read(cx);
@@ -2603,6 +2647,7 @@ impl Workspace {
     }
 
     fn render_status(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let next_event = self.render_next_event(cx);
         let state = self.state.read(cx);
         let (text, color) = match &state.activity {
             Activity::Idle => (t(Text::Synced).to_owned(), cx.theme().muted_foreground),
@@ -2727,6 +2772,7 @@ impl Workspace {
                                 })),
                         )
                     })
+                    .children(next_event)
                     .child(format!("{unread} {}", t(Text::Unread))),
             )
     }
@@ -2879,6 +2925,13 @@ impl Render for Workspace {
             GoToInbox => "go_inbox",
             GoToSent => "go_sent",
             GoToDrafts => "go_drafts",
+            GoToCalendar => "go_calendar",
+            CalendarToday => "calendar_today",
+            CalendarPrevious => "calendar_previous",
+            CalendarNext => "calendar_next",
+            CalendarDay => "calendar_day",
+            CalendarWorkWeek => "calendar_work_week",
+            CalendarWeek => "calendar_week",
             NextMailbox => "next_mailbox",
             AddMailbox => "add_mailbox",
             RemoveMailbox => "remove_mailbox",
@@ -2914,7 +2967,10 @@ impl Render for Workspace {
         );
         let tree = root
             .on_action(cx.listener(|this, _: &Escape, window, cx| {
-                if let Some(compose) = this.compose.clone() {
+                if this.calendar_shown() {
+                    this.close_event(cx);
+                    this.focus_list(window, cx);
+                } else if let Some(compose) = this.compose.clone() {
                     compose.update(cx, |compose, cx| compose.close(cx));
                 } else if this.answer.is_some() {
                     this.close_answer(window, cx);
@@ -2944,13 +3000,27 @@ impl Render for Workspace {
             }))
             .child(self.render_title_bar(cx))
             .when(welcome.is_none(), |root| {
-                root.child(self.render_commands(cx))
+                if self.calendar_shown() {
+                    root.child(self.render_calendar_commands(cx))
+                } else {
+                    root.child(self.render_commands(cx))
+                }
             })
             .child(match welcome {
                 Some(welcome) => div()
                     .flex_1()
                     .overflow_hidden()
                     .child(self.render_welcome(welcome, cx)),
+                None if self.calendar_shown() => div().flex_1().overflow_hidden().child(
+                    h_resizable("calendar-panes")
+                        .child(
+                            resizable_panel()
+                                .size(px(230.))
+                                .size_range(px(160.)..px(420.))
+                                .child(self.render_calendar_sidebar(cx)),
+                        )
+                        .child(self.render_calendar(cx).into_any_element()),
+                ),
                 None => div().flex_1().overflow_hidden().child(
                     h_resizable("panes")
                         .child(

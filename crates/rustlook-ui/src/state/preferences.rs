@@ -113,6 +113,15 @@ impl AppState {
         cx.notify();
     }
 
+    /// How the calendar shows the mailboxes.
+    pub fn change_calendar(
+        &mut self,
+        change: impl FnOnce(&mut config::Calendar),
+        cx: &mut Context<Self>,
+    ) {
+        self.change_config(|config| change(&mut config.calendar), cx);
+    }
+
     /// The language the settings ask for. The window applies it.
     pub fn set_language(&mut self, language: config::Language, cx: &mut Context<Self>) {
         self.change_config(|config| config.general.language = language, cx);

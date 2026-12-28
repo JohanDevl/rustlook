@@ -8,7 +8,7 @@ Milestones, decisions and open problems are in [PLAN.md](PLAN.md).
 - **Partial**: works with the limit the note gives.
 - **Missing**: nothing in the app yet.
 
-**Parity: 51 %** (18 done, 22 partial, 17 missing of 57). Partial counts half.
+**Parity: 52 %** (18 done, 23 partial, 16 missing of 57). Partial counts half.
 
 | Area | Parity | Done | Partial | Missing |
 |---|---|---|---|---|
@@ -18,7 +18,7 @@ Milestones, decisions and open problems are in [PLAN.md](PLAN.md).
 | [Writing](#writing) | 46 % | 4 | 3 | 5 |
 | [Search and navigation](#search-and-navigation) | 100 % | 4 | 0 | 0 |
 | [Notifications](#notifications) | 40 % | 0 | 4 | 1 |
-| [Calendar and people](#calendar-and-people) | 25 % | 0 | 2 | 2 |
+| [Calendar and people](#calendar-and-people) | 38 % | 0 | 3 | 1 |
 | [Look and settings](#look-and-settings) | 67 % | 1 | 2 | 0 |
 
 ## Next
@@ -27,7 +27,6 @@ Milestones, decisions and open problems are in [PLAN.md](PLAN.md).
 |---|---|---|
 | 1 | Start at login | In the tray, without a window |
 | 2 | Real time | Listen, from inside the page, to the notification channel Outlook on the web opens for itself. `GetFolderChangeDigest` is the fallback: a light call that says what changed |
-| 3 | Calendar, read-only | The calls are still to be found with `rustlook-dev discover` |
 
 ## Sign-in and app
 
@@ -113,7 +112,7 @@ Milestones, decisions and open problems are in [PLAN.md](PLAN.md).
 
 | Feature | State | Note |
 |---|---|---|
-| See the calendar | Missing | Read-only first |
+| See the calendar | Partial | Day, work week and week, every mailbox together, details of an event, next event in the status bar. Only read, and only the main calendar of each mailbox. No month view. Not tried on a real mailbox yet: `rustlook-dev read-check` does it |
 | Answer an invitation | Partial | When, where, conflicts, link to join, answers with a message or another time, follow, cancellations. Allowed on a real mailbox, but the answers were not tried there yet: `rustlook-dev write-check --meetings` does it. |
 | Meeting reminders | Missing | |
 | Contacts, profile card | Partial | A click on the sender or a recipient shows what the directory knows of them. No list of contacts, and the manager is not told |

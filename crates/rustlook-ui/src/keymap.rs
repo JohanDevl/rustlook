@@ -30,6 +30,13 @@ actions!(
         GoToInbox,
         GoToSent,
         GoToDrafts,
+        GoToCalendar,
+        CalendarToday,
+        CalendarPrevious,
+        CalendarNext,
+        CalendarDay,
+        CalendarWorkWeek,
+        CalendarWeek,
         NextMailbox,
         AddMailbox,
         RemoveMailbox,
@@ -77,6 +84,8 @@ pub const CONTEXT: &str = "Rustlook";
 /// The key context of the folder pane and of the reading pane.
 pub const FOLDERS_CONTEXT: &str = "Folders";
 pub const READER_CONTEXT: &str = "Reader";
+/// The key context of the calendar.
+pub const CALENDAR_CONTEXT: &str = "Calendar";
 /// The key context of the pane a message is written in.
 pub const COMPOSE_CONTEXT: &str = "Compose";
 const OUTSIDE_INPUTS: &str = "Rustlook && !Input";
@@ -93,6 +102,9 @@ pub struct Command {
     bind: fn(&'static str, &'static str) -> KeyBinding,
     /// Whether the keys also work while typing in a text input.
     pub in_inputs: bool,
+    /// Whether the keys only work in the calendar, where they may stand for something else
+    /// than in the mail.
+    pub in_calendar: bool,
 }
 
 macro_rules! command {
@@ -104,6 +116,18 @@ macro_rules! command {
             action: || Box::new($action),
             bind: |keys, context| KeyBinding::new(keys, $action, Some(context)),
             in_inputs: false,
+            in_calendar: false,
+        }
+    };
+    ($id:literal, $title:ident, $action:ident, [$($key:literal),*], calendar) => {
+        Command {
+            id: $id,
+            title: Text::$title,
+            keys: &[$($key),*],
+            action: || Box::new($action),
+            bind: |keys, context| KeyBinding::new(keys, $action, Some(context)),
+            in_inputs: false,
+            in_calendar: true,
         }
     };
     ($id:literal, $title:ident, $action:ident, [$($key:literal),*], everywhere) => {
@@ -114,6 +138,7 @@ macro_rules! command {
             action: || Box::new($action),
             bind: |keys, context| KeyBinding::new(keys, $action, Some(context)),
             in_inputs: true,
+            in_calendar: false,
         }
     };
 }
@@ -136,6 +161,37 @@ pub const COMMANDS: &[Command] = &[
     command!("go_inbox", GoToInbox, GoToInbox, ["g i"]),
     command!("go_sent", GoToSent, GoToSent, ["g s"]),
     command!("go_drafts", GoToDrafts, GoToDrafts, ["g d"]),
+    command!("go_calendar", GoToCalendar, GoToCalendar, ["g c"]),
+    command!(
+        "calendar_today",
+        CalendarToday,
+        CalendarToday,
+        ["t"],
+        calendar
+    ),
+    command!(
+        "calendar_previous",
+        CalendarPrevious,
+        CalendarPrevious,
+        ["left"],
+        calendar
+    ),
+    command!(
+        "calendar_next",
+        CalendarNext,
+        CalendarNext,
+        ["right"],
+        calendar
+    ),
+    command!("calendar_day", CalendarDay, CalendarDay, ["d"], calendar),
+    command!(
+        "calendar_work_week",
+        CalendarWorkWeek,
+        CalendarWorkWeek,
+        ["x"],
+        calendar
+    ),
+    command!("calendar_week", CalendarWeek, CalendarWeek, ["w"], calendar),
     command!("next_mailbox", NextMailbox, NextMailbox, ["g m"]),
     command!("add_mailbox", AddMailbox, AddMailbox, []),
     command!("remove_mailbox", RemoveMailbox, RemoveMailbox, []),
@@ -355,7 +411,9 @@ pub fn init(cx: &mut App, overrides: &BTreeMap<String, String>) -> Vec<String> {
     let (resolved, problems) = resolve(overrides, mac);
     let mut bindings = Vec::new();
     for (command, keys) in resolved {
-        let context = if command.in_inputs {
+        let context = if command.in_calendar {
+            CALENDAR_CONTEXT
+        } else if command.in_inputs {
             CONTEXT
         } else {
             OUTSIDE_INPUTS
@@ -380,6 +438,12 @@ pub fn init(cx: &mut App, overrides: &BTreeMap<String, String>) -> Vec<String> {
         KeyBinding::new("home", ScrollToTop, Some(READER_CONTEXT)),
         KeyBinding::new("end", ScrollToBottom, Some(READER_CONTEXT)),
         KeyBinding::new("left", FocusMessages, Some(READER_CONTEXT)),
+        KeyBinding::new("down", ScrollDown, Some(CALENDAR_CONTEXT)),
+        KeyBinding::new("up", ScrollUp, Some(CALENDAR_CONTEXT)),
+        KeyBinding::new("pagedown", ScrollPageDown, Some(CALENDAR_CONTEXT)),
+        KeyBinding::new("pageup", ScrollPageUp, Some(CALENDAR_CONTEXT)),
+        KeyBinding::new("home", ScrollToTop, Some(CALENDAR_CONTEXT)),
+        KeyBinding::new("end", ScrollToBottom, Some(CALENDAR_CONTEXT)),
         // Space pages through the open message from anywhere, as in most mail clients.
         KeyBinding::new("space", ScrollPageDown, Some(OUTSIDE_INPUTS)),
         KeyBinding::new("shift-space", ScrollPageUp, Some(OUTSIDE_INPUTS)),

@@ -1,0 +1,152 @@
+{
+  "Header": {
+    "ServerVersionInfo": {
+      "MajorBuildNumber": 9500,
+      "MajorVersion": 15,
+      "MinorBuildNumber": 10,
+      "MinorVersion": 20,
+      "Version": "V2018_01_08"
+    }
+  },
+  "Body": {
+    "__type": "GetCalendarViewResponse:#Exchange",
+    "ResponseClass": "Success",
+    "ResponseCode": "NoError",
+    "Items": [
+      {
+        "__type": "CalendarItem:#Exchange",
+        "ItemId": {
+          "__type": "ItemId:#Exchange",
+          "Id": "AAkALgAAAAAAHYQDEapmEc2byACqAC-EWg0AviewEXAMPLE0001xxxxxxxxxxA=",
+          "ChangeKey": "DwAAABYAAADkkkkkkkkkkkkkkkkkkkkkkkkkkkkk"
+        },
+        "Subject": "Revue du plan de livraison",
+        "Start": "2027-01-11T13:00:00Z",
+        "End": "2027-01-11T14:00:00Z",
+        "IsAllDayEvent": false,
+        "IsCancelled": false,
+        "IsMeeting": true,
+        "IsOrganizer": false,
+        "CalendarItemType": "Single",
+        "FreeBusyType": "Tentative",
+        "ResponseType": "Tentative",
+        "Location": {
+          "DisplayName": "Salle Turing",
+          "LocationType": "ConferenceRoom"
+        },
+        "Organizer": {
+          "Mailbox": {
+            "Name": "Grace Hopper",
+            "EmailAddress": "grace.hopper@example.com",
+            "RoutingType": "SMTP"
+          }
+        },
+        "IsOnlineMeeting": true,
+        "OnlineMeetingJoinUrl": "https://teams.microsoft.com/l/meetup-join/example"
+      },
+      {
+        "__type": "CalendarItem:#Exchange",
+        "ItemId": {
+          "__type": "ItemId:#Exchange",
+          "Id": "AAkALgAAAAAAHYQDEapmEc2byACqAC-EWg0AviewEXAMPLE0002xxxxxxxxxxA=",
+          "ChangeKey": "DwAAABYAAADkkkkkkkkkkkkkkkkkkkkkkkkkkkkk"
+        },
+        "Subject": "Point hebdomadaire",
+        "Start": "2027-01-04T09:00:00Z",
+        "End": "2027-01-04T09:30:00Z",
+        "IsAllDayEvent": false,
+        "IsCancelled": false,
+        "IsMeeting": true,
+        "IsOrganizer": true,
+        "CalendarItemType": "RecurringMaster",
+        "FreeBusyType": "Busy",
+        "ResponseType": "Organizer",
+        "Organizer": {
+          "Mailbox": {
+            "Name": "Ada Lovelace",
+            "EmailAddress": "ada.lovelace@example.com",
+            "RoutingType": "SMTP"
+          }
+        }
+      },
+      {
+        "__type": "CalendarItem:#Exchange",
+        "ItemId": {
+          "__type": "ItemId:#Exchange",
+          "Id": "AAkALgAAAAAAHYQDEapmEc2byACqAC-EWg0AviewEXAMPLE0003xxxxxxxxxxA=",
+          "ChangeKey": "DwAAABYAAADkkkkkkkkkkkkkkkkkkkkkkkkkkkkk"
+        },
+        "Subject": "Point hebdomadaire",
+        "Start": "2027-01-12T09:00:00Z",
+        "End": "2027-01-12T09:30:00Z",
+        "IsAllDayEvent": false,
+        "IsCancelled": false,
+        "IsMeeting": true,
+        "IsOrganizer": true,
+        "CalendarItemType": "Occurrence",
+        "FreeBusyType": "Busy",
+        "ResponseType": "Organizer",
+        "Location": {
+          "DisplayName": ""
+        },
+        "Organizer": {
+          "Mailbox": {
+            "Name": "Ada Lovelace",
+            "EmailAddress": "ada.lovelace@example.com",
+            "RoutingType": "SMTP"
+          }
+        }
+      },
+      {
+        "__type": "CalendarItem:#Exchange",
+        "ItemId": {
+          "__type": "ItemId:#Exchange",
+          "Id": "AAkALgAAAAAAHYQDEapmEc2byACqAC-EWg0AviewEXAMPLE0004xxxxxxxxxxA=",
+          "ChangeKey": "DwAAABYAAADkkkkkkkkkkkkkkkkkkkkkkkkkkkkk"
+        },
+        "Subject": "Congés",
+        "Start": "2027-01-14T00:00:00Z",
+        "End": "2027-01-16T00:00:00Z",
+        "IsAllDayEvent": true,
+        "IsCancelled": false,
+        "IsMeeting": false,
+        "IsOrganizer": true,
+        "CalendarItemType": "Single",
+        "FreeBusyType": "OOF",
+        "ResponseType": "Organizer",
+        "Organizer": {
+          "Mailbox": {
+            "Name": "Ada Lovelace",
+            "EmailAddress": "ada.lovelace@example.com",
+            "RoutingType": "SMTP"
+          }
+        }
+      },
+      {
+        "__type": "CalendarItem:#Exchange",
+        "ItemId": {
+          "__type": "ItemId:#Exchange",
+          "Id": "AAkALgAAAAAAHYQDEapmEc2byACqAC-EWg0AviewEXAMPLE0005xxxxxxxxxxA=",
+          "ChangeKey": "DwAAABYAAADkkkkkkkkkkkkkkkkkkkkkkkkkkkkk"
+        },
+        "Subject": "Atelier annulé",
+        "Start": "2027-01-13T10:00:00Z",
+        "End": "2027-01-13T12:00:00Z",
+        "IsAllDayEvent": false,
+        "IsCancelled": true,
+        "IsMeeting": true,
+        "IsOrganizer": false,
+        "CalendarItemType": "Single",
+        "FreeBusyType": "Free",
+        "ResponseType": "Accept",
+        "Organizer": {
+          "Mailbox": {
+            "Name": "Alan Turing",
+            "EmailAddress": "alan.turing@example.com",
+            "RoutingType": "SMTP"
+          }
+        }
+      }
+    ]
+  }
+}
