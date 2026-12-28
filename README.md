@@ -422,8 +422,8 @@ run. The text goes to the provider of the agent, with your own account there.
   another client opens as plain text.
 - **Files are added to the draft when it is sent**, not while it is written (up to 25 MB in
   all). A draft saved by Rustlook shows its files in Outlook only once it was sent.
-- **The calendar is only read, and new.** It was tested on invented calendars, not yet on a real
-  one. It shows the main calendar of each mailbox, not the others nor those shared with you. There
+- **The calendar is only read, and new.** It was tried on a real mailbox, not yet with two
+  real accounts. It shows the main calendar of each mailbox, not the others nor those shared with you. There
   is no month view and no reminder, and AI agents do not see it.
 - **No contacts, no shared mailboxes, no rules.**
 - **Several mailboxes are new.** They were tested on invented mailboxes, not yet on two real

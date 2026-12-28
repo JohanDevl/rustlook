@@ -112,7 +112,7 @@ Milestones, decisions and open problems are in [PLAN.md](PLAN.md).
 
 | Feature | State | Note |
 |---|---|---|
-| See the calendar | Partial | Day, work week and week, every mailbox together, details of an event, next event in the status bar. Only read, and only the main calendar of each mailbox. No month view. Not tried on a real mailbox yet: `rustlook-dev read-check` does it |
+| See the calendar | Partial | Day, work week and week, every mailbox together, details of an event, next event in the status bar. Only read, and only the main calendar of each mailbox. No month view. Tried on a real mailbox, not yet with two real accounts |
 | Answer an invitation | Partial | When, where, conflicts, link to join, answers with a message or another time, follow, cancellations. Allowed on a real mailbox, but the answers were not tried there yet: `rustlook-dev write-check --meetings` does it. |
 | Meeting reminders | Missing | |
 | Contacts, profile card | Partial | A click on the sender or a recipient shows what the directory knows of them. No list of contacts, and the manager is not told |
