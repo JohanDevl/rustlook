@@ -1,7 +1,7 @@
 # Security
 
-Rustlook is in early development. This document describes the design every milestone is held
-to; parts of it are not built yet.
+Rustlook is in early development. This document describes how it works today, and what every
+change is held to.
 
 ## What Rustlook protects
 

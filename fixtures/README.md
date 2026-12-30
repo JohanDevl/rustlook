@@ -24,6 +24,7 @@ value comes from a real mailbox.
 | `get-meeting-request.json` | The same for an invitation |
 | `get-calendar-event.json` | `POST /owa/service.svc?action=GetCalendarEvent`, for the meeting of that invitation |
 | `get-calendar-view.json` | `POST /owa/service.svc?action=GetCalendarView`. Written by hand from what Outlook's own page reads, not taken from a real answer. The calendar itself was tried on a real mailbox |
+| `get-persona.json` | `POST /owa/service.svc?action=GetPersona` |
 | `create-item.json` | `POST /owa/service.svc?action=CreateItem` |
 | `search.json` | `POST /searchservice/api/v2/query` |
 | `settings-mail.json` | `GetMailboxMessageConfiguration` |
@@ -43,6 +44,7 @@ Sample mail bodies for the rendering regression tests of `rustlook-core`
 | `newsletter.html` | Layout tables, hidden preheader, tracking pixels, remote pictures, buttons |
 | `nested-reply.html` | A reply written in Outlook to a reply written in Gmail |
 | `inline-attachments.html` | `cid:` pictures, a `data:` picture, a remote picture |
+| `signature.html` | A signature in nested tables, its pictures in text of no size |
 | `office-table.html` | Word markup, a bordered data table, preformatted text |
 | `hostile.html` | Scripts, event handlers, frames, forms, dangerous URLs and CSS |
 
