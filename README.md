@@ -144,7 +144,8 @@ the version, or that takes one already released, cannot be merged.
 Every push to `develop` builds the same files as a **nightly**, to try what comes next before it
 is released: a [pre-release](https://github.com/JohanDevl/rustlook/releases) named
 `nightly-<date>-<time>` (UTC), with files such as `rustlook-nightly-20261226-1530-macos-arm64.dmg`.
-A new push cancels the nightly still being built.
+A new push cancels the nightly still being built. A push that only changes documentation builds
+nothing.
 A nightly uses the same settings and mail cache as the release. If it moved the cache to a newer
 schema, the release refuses to open it afterwards: start the nightly with `RUSTLOOK_HOME` set to a
 folder of its own to keep the two apart.
