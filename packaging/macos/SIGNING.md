@@ -57,8 +57,8 @@ Then delete both files from the disk. Never commit them.
 
 ## 5. Check the first signed build
 
-The next push to `develop` publishes a signed nightly. Its notes say that it is signed and
-notarized. Download the `.dmg` with a browser, drag Rustlook to Applications, then:
+The next push to `develop` that changes more than documentation publishes a signed nightly. Its
+notes say that it is signed and notarized. Download the `.dmg` with a browser, drag Rustlook to Applications, then:
 
 ```sh
 spctl --assess --type execute --verbose /Applications/Rustlook.app
