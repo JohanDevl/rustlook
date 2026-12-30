@@ -43,9 +43,9 @@
 > [!NOTE]
 > Early development. Rustlook reads, searches, files and writes mail on a Microsoft 365
 > mailbox, on Windows, Linux and macOS; every kind of change it makes was tried on a real one
-> first, except the answers to invitations, which were not tried there yet. Neither was reading
-> the calendar. The automatic replies
-> can only be looked at, until changing them was tried too.
+> first, except the answers to invitations, which were not tried there yet. The calendar is only
+> read, and was tried on a real mailbox too. The automatic replies can only be looked at, until
+> changing them was tried too.
 > [ROADMAP.md](ROADMAP.md) says what works, what is missing and what comes next;
 > [PLAN.md](PLAN.md) tracks the milestones, the decisions and the open problems.
 
