@@ -17,7 +17,7 @@ des fonctionnalités, comparé à Outlook, est dans [ROADMAP.md](ROADMAP.md).
 | M6 | Temps réel et notifications (bonus) | **En cours** : notifications, son, nombre de non lus et « Ne pas déranger » faits (décision 43), testés dans la fenêtre de test, à essayer à la main sur les trois OS. Reste le temps réel : le courrier est relevé toutes les 30 s ou 5 min |
 | M7 | Calendrier en lecture seule (bonus) | **Construit, essayé sur la vraie boîte** : onglet Calendrier (jour, semaine de travail, semaine), toutes les boîtes ensemble, détail d'un événement, prochain rendez-vous dans la barre d'état (décision 44). Reste à essayer avec deux vrais comptes |
 | M8 | Agents IA (bonus) | **Construit, essayé sur la vraie boîte** : serveur MCP local (lecture par dossier ; brouillons, envoi, déplacement, suppression, chacun avec sa permission, tout désactivé par défaut), configuration en un clic de cinq clients, réponse rédigée par Claude Code ou Codex (`w`). Reste à essayer la configuration en un clic dans chacun des cinq clients (décision 39) |
-| M9 | Packaging et finitions (bonus) | **En cours** : releases automatiques à chaque push sur `release` qui porte une nouvelle version de `Cargo.toml` : tag `v<version>` créé puis release publiée (`.github/workflows/release.yml`) : `.dmg`/`.zip` de `Rustlook.app` (macOS arm64), `.exe` (Windows x64), AppImage, `.deb`, `.tar.gz` (Linux x64, Ubuntu 22.04), `rustlook-dev` pour chaque OS, sommes SHA-256, notes générées. Chaque push sur `develop`, sauf s'il ne touche que la documentation ou la CI, publie les mêmes fichiers en pré-release `nightly-<date>-<heure>` (UTC). **v0.1.0 et v0.2.0 publiées le 2026-12-17** (9 fichiers chacune). Paquet macOS lancé en local (signature ad hoc, icône, bundle) ; fichiers Windows et Linux contrôlés dans leur forme et leur contenu, pas encore lancés sur ces OS. Mises à jour depuis l'application, canaux stable et nightly. Signature Apple prête dans la CI, en attente du certificat (`packaging/macos/SIGNING.md`). Reste : signature Microsoft, `.msi`, captures d'écran |
+| M9 | Packaging et finitions (bonus) | **En cours** : releases automatiques à chaque push sur `release` qui porte une nouvelle version de `Cargo.toml` : tag `v<version>` créé puis release publiée (`.github/workflows/release.yml`) : `.dmg`/`.zip` de `Rustlook.app` (macOS arm64), `.exe` (Windows x64), AppImage, `.deb`, `.tar.gz` (Linux x64, Ubuntu 22.04), `rustlook-dev` pour chaque OS, sommes SHA-256, notes générées. Chaque push sur `develop`, sauf s'il ne touche que la documentation ou la CI, publie les mêmes fichiers en pré-release `nightly-<date>-<heure>` (UTC). **De v0.1.0 (2026-12-17) à v0.6.1 (2026-12-28), sept versions publiées**, 9 fichiers chacune. Paquet macOS lancé en local (signature ad hoc, icône, bundle) ; fichiers Windows et Linux contrôlés dans leur forme et leur contenu, pas encore lancés sur ces OS. Mises à jour depuis l'application, canaux stable et nightly. Signature Apple prête dans la CI, en attente du certificat (`packaging/macos/SIGNING.md`). Reste : signature Microsoft, `.msi` |
 
 **Essais sur la vraie boîte (macOS, 2026-12-16).** Lecture : `read-check` passe (propriétaire,
 22 dossiers, liste, corps, image intégrée, recherche serveur, annuaire, sync). Écritures :
@@ -65,8 +65,10 @@ teste et vérifie les moteurs sur les trois OS à chaque commit.
     le nom évoque un jeton avant qu'une réponse ne quitte la page ;
   - `engine::session_restore` : la session survit au redémarrage du moteur (décision 16) ;
   - `owa` : `whoami`, dossiers (`FindFolder`), liste des messages (`FindItem`), message
-    complet (`GetItem`), pièces jointes, recherche, personnes, photos, écritures (`write` :
-    brouillons, réponses, envoi, marques, déplacements), enveloppes et erreurs EWS-JSON ;
+    complet (`GetItem`), pièces jointes, recherche, personnes, photos, fiche d'une personne
+    (`personas`), invitations (`meetings`), calendrier, réglages de la boîte (`settings`),
+    écritures (`write` : brouillons, réponses, envoi, marques, déplacements, réponses aux
+    invitations), enveloppes et erreurs EWS-JSON ;
     fixtures anonymisées dans `fixtures/owa/`.
 - `rustlook-store` :
   - SQLite en WAL, migrations versionnées par `user_version` (testées sur base vide, sur
@@ -74,7 +76,9 @@ teste et vérifie les moteurs sur les trois OS à chaque commit.
   - schéma : `accounts`, `folders`, `messages`, `attachments`, `outbox`, `events`, `messages_fts`
     (FTS5, `unicode61 remove_diacritics 2`) ;
   - personnes de la boîte (expéditeurs et destinataires, les plus écrits d'abord) pour
-    compléter les destinataires hors ligne ;
+    compléter les destinataires hors ligne ; leurs photos (`photos`) ;
+  - calendrier (`events`, `event_details`, `event_ranges`), et réunion d'une invitation gardée
+    avec son message ;
   - recherche locale : mots par préfixe, sans accents ni casse, opérateurs `from:`, `to:`,
     `subject:`, `has:attachment`, `is:unread`, `is:read`, `is:flagged`, `before:`, `after:`,
     surlignage des correspondances ;
@@ -83,7 +87,7 @@ teste et vérifie les moteurs sur les trois OS à chaque commit.
 - `rustlook-core` :
   - `html` : nettoyage (ammonia) puis conversion en arbre d'éléments natifs (paragraphes,
     titres, listes, citations, préformaté, tableaux de données, images) ; images distantes
-    jamais chargées ici, pixels de suivi retirés ; sept mails types avec arbre attendu ;
+    jamais chargées ici, pixels de suivi retirés ; huit mails types avec arbre attendu ;
   - `source::MailSource` : ce que la sync attend d'une boîte ; `source::Session` : ouvrir
     la connexion et se connecter ; `demo::DemoSource` : boîte en mémoire pour les tests et
     le mode `--demo` ;
@@ -106,13 +110,21 @@ teste et vérifie les moteurs sur les trois OS à chaque commit.
     préchargement, purge ;
   - `actions` : actions optimistes avec outbox, rejeu dans l'ordre, attente hors ligne ou
     session expirée, annulation locale si le serveur refuse ;
+  - `meetings` : la réunion d'une invitation, et la réponse qu'on y donne (décision 42) ;
   - `calendar` : événements d'une période et détail d'un événement, lus à part du courrier ;
-  - `config` : `config.toml` (thème, langue, navigateur, sync, notifications, calendrier, expéditeurs
-    de confiance, MCP, raccourcis) ;
+  - `update` : quelle version proposer, contrôle et installation du fichier (décision 35) ;
+  - `config` : `config.toml` (thème, langue, navigateur, écritures permises, sync, notifications,
+    calendrier, images, mises à jour, MCP, raccourcis) ;
   - dossiers de l'application par OS, journalisation avec redaction.
 - `rustlook-ui` (binaire `rustlook`) :
   - `mailboxes` : les boîtes de la fenêtre, celle qui est affichée, ajout et retrait (décision 40) ;
   - `calendar` : l'onglet Calendrier, qui prend la place du courrier (décision 44) ;
+  - `meeting` : la carte d'une invitation (décision 42) ; `person` : la fiche d'une personne ;
+  - `settings` : la fenêtre Réglages, ceux de Rustlook et ceux de la boîte (décision 36) ;
+  - `notifications` et `chime` : nouveau courrier, son, nombre de non lus (décision 43) ;
+  - `shell`, `tray` et `instance` : ce qui reste quand la fenêtre est fermée, l'icône système,
+    l'instance unique (décision 38) ; `updates` : les mises à jour (décision 35) ;
+  - `agent` : la réponse écrite par un agent, et l'annonce de ce que les agents ont changé ;
   - trois panneaux redimensionnables (dossiers, liste virtualisée groupée par date,
     lecture), barre d'état, thème clair ou sombre, anglais et français ;
   - tout au clavier : `j`/`k`, `Entrée`, `g i`, `/`, palette `Ctrl+K`, raccourcis
@@ -122,8 +134,9 @@ teste et vérifie les moteurs sur les trois OS à chaque commit.
     conversation dans le dossier ;
   - recherche locale avec opérateurs, mots surlignés, complément serveur quand le cache
     trouve peu ou sur `Entrée` ;
-  - images distantes bloquées par défaut, chargées à la demande (`i`) ou pour un expéditeur
-    de confiance (`Maj+I`) par un client HTTP minimal (`pictures`) ; images `cid:` du
+  - images distantes chargées d'office pour les collègues seulement (réglable, décision 34),
+    sinon à la demande (`i`) ou pour un expéditeur de confiance (`Maj+I`), par un client HTTP
+    minimal (`pictures`) ; images `cid:` du
     message toujours affichées ; pièces jointes ouvertes par l'OS (`p`), jamais exécutées ;
   - panneau de rédaction à la place du panneau de lecture : `c`, `r`, `a`, `f`, `Tab`
     entre les champs, `Ctrl+Entrée` puis confirmation pour envoyer, `Échap` garde le
@@ -133,6 +146,13 @@ teste et vérifie les moteurs sur les trois OS à chaque commit.
     boîte inventée en mémoire ;
   - tests qui montent la vraie fenêtre et envoient de vraies touches ; feature `driver`
     pour piloter l'application et prendre des captures.
+- `rustlook-mcp` (décisions 39 et 41) :
+  - serveur MCP sur 127.0.0.1 (`server`, `auth`, `token`) et ses dix outils (`tools`) : boîtes,
+    liste, message, conversation, recherche, pièce jointe, brouillon, envoi, déplacement,
+    suppression ;
+  - `install` : configuration en un clic de Claude Code, Codex CLI, Copilot CLI, VS Code et
+    Cursor ;
+  - `writer` : la réponse rédigée par Claude Code ou Codex.
 - `rustlook-dev` :
   - `paths` : dossiers utilisés ;
   - `engine-check` : vérifie le moteur web de la machine sur une page locale, sans compte ;
@@ -148,7 +168,10 @@ teste et vérifie les moteurs sur les trois OS à chaque commit.
     adressé au propriétaire de la boîte, et relit la boîte après chaque étape ; chaque
     famille demande son option (`--drafts`, `--marks`, `--moves`, `--send-to-self`,
     `--attachments`, `--replies`, `--settings`, `--automatic-replies`, `--meetings`), qui vaut accord de l'utilisateur. Lancé les 2026-12-16,
-    2026-12-17 et 2026-12-18 (`--replies`) ;
+    2026-12-17, 2026-12-18 (`--replies`) et 2026-12-26 (`--settings`) ;
+  - `settings-check` : lit les réglages de la boîte et dit lesquels Rustlook comprend, noms et
+    types seulement ;
+  - `render-page` : écrit la page que la web view montrerait pour un fichier HTML ;
   - `read-check` : lit la vraie boîte comme le fait l'application (propriétaire, dossiers,
     liste de la boîte de réception, calendrier, corps, sync dans un cache jetable) et dit ce qui a
     marché, en nombres seulement, sans rien modifier ; `--no-sign-in` renonce au lieu
@@ -174,7 +197,7 @@ travail locales, non versionnées.
    (erreurs, journal de découverte) et un writer `tracing` dans `rustlook-core` qui filtre
    chaque ligne de log.
 5. **Stockage : `rusqlite` avec SQLite embarqué**, WAL, une migration SQL par version de
-   schéma. Le schéma métier arrive avec M2, après la découverte des endpoints.
+   schéma.
 6. **Dossiers** : dossier de données local de l'OS, nommé `Rustlook` (cache, profil du
    navigateur, logs) ; `RUSTLOOK_HOME` regroupe tout sous une racine pour le développement.
 
@@ -257,9 +280,10 @@ travail locales, non versionnées.
 
 22. **Images distantes : un client HTTP propre à Rustlook, réduit au minimum.** GPUI n'en
     a pas par défaut. `GET` en `http(s)` seulement, sans cookie, identifiant ni referrer,
-    taille et durée bornées, aucune adresse de la machine ou du réseau local. C'est le seul
-    accès réseau hors de la page Outlook Web, et il ne part que si l'utilisateur a demandé
-    les images. Documenté dans `SECURITY.md`.
+    taille et durée bornées, aucune adresse de la machine ou du réseau local. Il ne part que
+    pour les images que le réglage de la décision 34 permet, ou que l'utilisateur demande. Le
+    seul autre accès réseau hors de la page Outlook Web est la recherche de mises à jour
+    (décision 35). Documenté dans `SECURITY.md`.
 23. **Une pièce jointe n'est jamais exécutée.** Les types que l'OS lancerait (programmes,
     scripts, installeurs, raccourcis) et les fichiers sans extension sont seulement montrés
     dans leur dossier. Le nom du fichier, fourni par l'expéditeur, est assaini et chaque
@@ -302,8 +326,8 @@ travail locales, non versionnées.
     initiales restent pour qui n'a pas de photo.
 33. **Images des collègues** : un expéditeur que le serveur dit interne (`MailboxType` =
     `Mailbox`) montre ses images distantes sans demander, comme dans Outlook (logos des
-    signatures) ; jamais dans le courrier indésirable ; `[images] trust_organization =
-    false` l'arrête. Les autres restent bloquées par défaut. La liste d'Outlook Web dit
+    signatures) ; jamais dans le courrier indésirable ; `[images] remote = "ask"` l'arrête
+    (décision 34). Les autres restent bloquées par défaut. La liste d'Outlook Web dit
     `OneOff` pour tous (25 sur 25 vérifiés) : seul `GetItem` le dit (12 `Mailbox` sur 25),
     donc c'est lu avec le corps (colonnes `sender_internal` et `sender_checked_at`,
     migrations 5 et 6) ; les corps déjà en cache sont redemandés une fois à l'ouverture.
@@ -495,9 +519,9 @@ travail locales, non versionnées.
   vrai moteur de chaque OS sur une page locale (`engine-check`) ; ce qui demande une vraie
   session se vérifie à la main sur Windows et Linux, comme le 2026-12-17, à chaque nouvelle
   écriture.
-- **Mise à jour jamais jouée de bout en bout.** Il faut deux versions publiées qui la
-  contiennent. Le remplacement est testé sur des fichiers temporaires (avec `ditto` et
-  `codesign` sur macOS). Restent à essayer à la main sur chaque OS : une vraie mise à jour, le
+- **Mise à jour jamais jouée de bout en bout.** Les versions la contiennent depuis v0.3.0 :
+  l'essai est possible, d'une version publiée à la suivante. Le remplacement est testé sur des
+  fichiers temporaires (avec `ditto` et `codesign` sur macOS). Restent à essayer à la main sur chaque OS : une vraie mise à jour, le
   redémarrage, et le `.deb` par `pkexec`, qui n'a été lancé nulle part.
 - **Plusieurs boîtes à essayer avec deux vrais comptes** : ajout, passage de l'une à l'autre,
   redémarrage, retrait, et sous Windows la connexion du second compte. Les tests n'utilisent que
