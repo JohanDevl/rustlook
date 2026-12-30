@@ -131,11 +131,11 @@ Not counted in the parity: Outlook has no equivalent.
 
 | Feature | State | Note |
 |---|---|---|
-| Local MCP server, off by default | Partial | Tested on the demo mailbox, not tried on a real one yet |
-| Read and search the mail the user allows | Partial | Folder by folder. Same |
-| Save drafts, send, move, delete | Partial | One permission each, off by default. Same |
+| Local MCP server, off by default | Done | |
+| Read and search the mail the user allows | Done | Folder by folder |
+| Save drafts, send, move, delete | Done | One permission each, off by default |
 | One-click setup for Claude Code, Codex CLI, Copilot CLI, VS Code and Cursor | Partial | Tested on made-up settings, not tried in each program yet |
-| Have an agent of this computer write a reply | Partial | Claude Code and Codex. Not tried with a real answer yet |
+| Have an agent of this computer write a reply | Partial | Only with Claude Code or Codex. Tried on a real mailbox |
 
 ## Out of scope
 
