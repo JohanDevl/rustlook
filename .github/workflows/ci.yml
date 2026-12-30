@@ -1,11 +1,27 @@
 name: CI
 
 # The repository is public, so GitHub-hosted runners cost nothing: every push and pull request
-# builds and tests on Linux, Windows and macOS.
+# builds and tests on Linux, Windows and macOS, unless it only changes documentation. The
+# ruleset of `release` requires these checks, and a pull request to `release` always has them:
+# it raises the version of Cargo.toml (branch-policy.yml).
+# Keep the ignored paths the same here, twice. release.yml ignores them too, and the CI itself.
+# Nothing that is built or tested may be among them.
 on:
   push:
     branches: ["**"]
+    paths-ignore:
+      - "**/*.md"
+      - "**/LICENSE*"
+      - "assets/screenshots/**"
+      - ".github/ISSUE_TEMPLATE/**"
+      - ".github/CODEOWNERS"
   pull_request:
+    paths-ignore:
+      - "**/*.md"
+      - "**/LICENSE*"
+      - "assets/screenshots/**"
+      - ".github/ISSUE_TEMPLATE/**"
+      - ".github/CODEOWNERS"
   workflow_dispatch:
     inputs:
       os:
@@ -68,7 +84,7 @@ jobs:
 
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          save-if: ${{ github.ref == 'refs/heads/main' || github.ref == 'refs/heads/develop' }}
+          save-if: ${{ github.ref == 'refs/heads/release' || github.ref == 'refs/heads/develop' }}
 
       - name: Format
         if: runner.os == 'Linux' && !inputs.engine_only

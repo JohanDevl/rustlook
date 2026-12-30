@@ -4,7 +4,7 @@ name: Audit
 # file changes, and every week, since a new advisory can concern a lock file that did not move.
 on:
   push:
-    branches: [main]
+    branches: [release]
     paths: ["**/Cargo.toml", "Cargo.lock", ".github/workflows/audit.yml"]
   pull_request:
     paths: ["**/Cargo.toml", "Cargo.lock", ".github/workflows/audit.yml"]

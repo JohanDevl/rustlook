@@ -1,12 +1,12 @@
 name: Branch policy
 
-# `main` only receives pull requests from `develop`: every change goes through `develop`
-# first. Every merge into `main` is a release, so it must also raise the version of
-# Cargo.toml. The ruleset of `main` requires the check by its name, "Source is develop":
+# `release` only receives pull requests from `develop`: every change goes through `develop`
+# first. Every merge into `release` publishes one, so it must also raise the version of
+# Cargo.toml. The ruleset of `release` requires the check by its name, "Source is develop":
 # renaming the job means changing the ruleset too.
 on:
   pull_request:
-    branches: [main]
+    branches: [release]
 
 permissions:
   contents: read
@@ -24,11 +24,11 @@ jobs:
           BASE_REPO: ${{ github.repository }}
         run: |
           if [ "$HEAD_REF" != develop ] || [ "$HEAD_REPO" != "$BASE_REPO" ]; then
-            echo "::error::Pull requests to main must come from the develop branch of this repository, not from $HEAD_REPO:$HEAD_REF. Target develop instead."
+            echo "::error::Pull requests to release must come from the develop branch of this repository, not from $HEAD_REPO:$HEAD_REF. Target develop instead."
             exit 1
           fi
           echo "Source is $HEAD_REPO:$HEAD_REF"
-      # The merge of the pull request into main, so the version that main would get.
+      # The merge of the pull request into release, so the version that release would get.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -36,14 +36,14 @@ jobs:
         run: |
           version_of() { sed -n 's/^version = "\(.*\)"/\1/p' | head -1; }
           version="$(version_of < Cargo.toml)"
-          git fetch --quiet --depth=1 origin refs/heads/main
-          main_version="$(git show FETCH_HEAD:Cargo.toml | version_of)"
-          if [ -z "$version" ] || [ -z "$main_version" ]; then
+          git fetch --quiet --depth=1 origin refs/heads/release
+          release_version="$(git show FETCH_HEAD:Cargo.toml | version_of)"
+          if [ -z "$version" ] || [ -z "$release_version" ]; then
             echo "::error file=Cargo.toml::could not read the version of Cargo.toml"
             exit 1
           fi
-          if [ "$version" = "$main_version" ]; then
-            echo "::error file=Cargo.toml::main is already at version $version. Raise the version of Cargo.toml on develop (then cargo check, for Cargo.lock) before merging into main."
+          if [ "$version" = "$release_version" ]; then
+            echo "::error file=Cargo.toml::release is already at version $version. Raise the version of Cargo.toml on develop (then cargo check, for Cargo.lock) before merging into release."
             exit 1
           fi
           # ls-remote exits with 2 when the tag is missing; any other failure stops here.
@@ -54,7 +54,7 @@ jobs:
               echo "::error file=Cargo.toml::v$version is already released. Give Cargo.toml a version that was never released."
               exit 1
               ;;
-            2) echo "main goes from $main_version to $version" ;;
+            2) echo "release goes from $release_version to $version" ;;
             *)
               echo "::error::could not list the tags (git ls-remote exited with $status)"
               exit 1
