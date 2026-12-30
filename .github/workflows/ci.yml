@@ -1,11 +1,27 @@
 name: CI
 
 # The repository is public, so GitHub-hosted runners cost nothing: every push and pull request
-# builds and tests on Linux, Windows and macOS.
+# builds and tests on Linux, Windows and macOS, unless it only changes documentation. The
+# ruleset of `main` requires these checks, and a pull request to `main` always has them: it
+# raises the version of Cargo.toml (branch-policy.yml).
+# Keep the ignored paths the same here, twice, and in release.yml. Nothing that is built or
+# tested may be among them.
 on:
   push:
     branches: ["**"]
+    paths-ignore:
+      - "**/*.md"
+      - "**/LICENSE*"
+      - "assets/screenshots/**"
+      - ".github/ISSUE_TEMPLATE/**"
+      - ".github/CODEOWNERS"
   pull_request:
+    paths-ignore:
+      - "**/*.md"
+      - "**/LICENSE*"
+      - "assets/screenshots/**"
+      - ".github/ISSUE_TEMPLATE/**"
+      - ".github/CODEOWNERS"
   workflow_dispatch:
     inputs:
       os:
