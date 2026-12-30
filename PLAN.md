@@ -1,551 +1,509 @@
-# Plan de Rustlook
+# Plan of Rustlook
 
-Suivi des jalons, des décisions et des problèmes ouverts. Mis à jour à chaque jalon. L'état
-des fonctionnalités, comparé à Outlook, est dans [ROADMAP.md](ROADMAP.md).
+Tracks the milestones, the decisions and the open problems. Updated at each milestone. The state
+of the features, compared to Outlook, is in [ROADMAP.md](ROADMAP.md).
 
-## Statut
+## Status
 
-| Jalon | Contenu | Statut |
+| Milestone | Content | Status |
 |---|---|---|
-| **M0** | Dépôt, étude de rusty-teams, squelette du workspace, CI | **Terminé** (2026-12-16) : dépôt privé créé, CI verte sur Linux, Windows et macOS |
-| **M1** | Bridge : moteur web, connexion, détection de session, `rustlook-dev whoami` | macOS : **fait**, `whoami` vérifié sur la vraie session, qui survit au redémarrage du moteur (vérifié à froid). Linux et Windows : moteurs validés en CI (WebView2 et Chromium sous Windows), et **essais réels faits par l'utilisateur** sur ses machines (2026-12-17) |
-| **M1.5** | Découverte et documentation des endpoints d'Outlook Web, fixtures anonymisées | **Fait** : lecture et écritures vérifiées sur la vraie boîte (dossiers, liste, message, pièce jointe, recherche, annuaire, brouillon, envoi, déplacement, marquage) |
-| **M2** | Sync des dossiers et des messages vers SQLite | **Fait** (macOS vérifié ici, Windows et Linux par l'utilisateur) : sync initiale et incrémentale testées sur fixtures, et essai réel en lecture seule (22 dossiers, 584 messages en cache) |
-| **M3** | UI de lecture GPUI, au clavier | **Fait** (macOS vérifié ici, Windows et Linux par l'utilisateur) : dossiers, lecture, lu/non lu, suivi, archiver, supprimer, déplacer, au clavier ; chaque requête prouvée sur la vraie boîte. L'affichage du vrai courrier reste à valider par l'utilisateur |
-| **M4** | Recherche locale (FTS5) et serveur | **Fait** (macOS vérifié ici, Windows et Linux par l'utilisateur) : recherche locale avec opérateurs et surlignage, complément serveur fusionné sans doublon, vérifié sur la vraie boîte |
-| **M5** | Rédaction : nouveau message, réponses, transfert, brouillons, pièces jointes | **Fait** (macOS vérifié ici, Windows et Linux par l'utilisateur) : pièces jointes par `CreateAttachment` (une par fichier, à l'envoi, sans doublon après un échec), prouvées sur la vraie boîte le 2026-12-17 (`write-check --drafts --attachments --send-to-self --moves` : ajout, pas de doublon, envoi à soi-même reçu avec son fichier). Réponses et transferts créés à partir de l'original côté serveur (décision 37), prouvés sur la vraie boîte le 2026-12-18. Brouillon et envoi prouvés sur la vraie boîte (envoi à soi-même) |
-| M6 | Temps réel et notifications (bonus) | **En cours** : notifications, son, nombre de non lus et « Ne pas déranger » faits (décision 43), testés dans la fenêtre de test, à essayer à la main sur les trois OS. Reste le temps réel : le courrier est relevé toutes les 30 s ou 5 min |
-| M7 | Calendrier en lecture seule (bonus) | **Construit, essayé sur la vraie boîte** : onglet Calendrier (jour, semaine de travail, semaine), toutes les boîtes ensemble, détail d'un événement, prochain rendez-vous dans la barre d'état (décision 44). Reste à essayer avec deux vrais comptes |
-| M8 | Agents IA (bonus) | **Construit, essayé sur la vraie boîte** : serveur MCP local (lecture par dossier ; brouillons, envoi, déplacement, suppression, chacun avec sa permission, tout désactivé par défaut), configuration en un clic de cinq clients, réponse rédigée par Claude Code ou Codex (`w`). Reste à essayer la configuration en un clic dans chacun des cinq clients (décision 39) |
-| M9 | Packaging et finitions (bonus) | **En cours** : releases automatiques à chaque push sur `release` qui porte une nouvelle version de `Cargo.toml` : tag `v<version>` créé puis release publiée (`.github/workflows/release.yml`) : `.dmg`/`.zip` de `Rustlook.app` (macOS arm64), `.exe` (Windows x64), AppImage, `.deb`, `.tar.gz` (Linux x64, Ubuntu 22.04), `rustlook-dev` pour chaque OS, sommes SHA-256, notes générées. Chaque push sur `develop`, sauf s'il ne touche que la documentation ou la CI, publie les mêmes fichiers en pré-release `nightly-<date>-<heure>` (UTC). **De v0.1.0 (2026-12-17) à v0.6.1 (2026-12-28), sept versions publiées**, 9 fichiers chacune. Paquet macOS lancé en local (signature ad hoc, icône, bundle) ; fichiers Windows et Linux contrôlés dans leur forme et leur contenu, pas encore lancés sur ces OS. Mises à jour depuis l'application, canaux stable et nightly. Signature Apple prête dans la CI, en attente du certificat (`packaging/macos/SIGNING.md`). Reste : signature Microsoft, `.msi` |
+| **M0** | Repository, study of rusty-teams, workspace skeleton, CI | **Done** (2026-12-16): private repository created, CI green on Linux, Windows and macOS |
+| **M1** | Bridge: web engine, sign-in, session detection, `rustlook-dev whoami` | macOS: **done**, `whoami` checked on the real session, which survives a restart of the engine (checked from a cold start). Linux and Windows: engines validated in CI (WebView2 and Chromium on Windows), and **real trials made by the user** on their machines (2026-12-17) |
+| **M1.5** | Discovery and documentation of the endpoints of Outlook Web, anonymized fixtures | **Done**: reads and writes checked on the real mailbox (folders, list, message, attachment, search, directory, draft, sending, moving, marking) |
+| **M2** | Sync of folders and messages to SQLite | **Done** (macOS checked here, Windows and Linux by the user): first and incremental sync tested on fixtures, and a real read-only trial (22 folders, 584 messages in the cache) |
+| **M3** | GPUI reading interface, from the keyboard | **Done** (macOS checked here, Windows and Linux by the user): folders, reading, read/unread, flag, archive, delete, move, from the keyboard; each request proven on the real mailbox. How real mail looks is still to be validated by the user |
+| **M4** | Local (FTS5) and server search | **Done** (macOS checked here, Windows and Linux by the user): local search with operators and highlighting, completed by the server and merged without duplicates, checked on the real mailbox |
+| **M5** | Writing: new message, replies, forward, drafts, attachments | **Done** (macOS checked here, Windows and Linux by the user): attachments through `CreateAttachment` (one per file, when sending, no duplicate after a failure), proven on the real mailbox on 2026-12-17 (`write-check --drafts --attachments --send-to-self --moves`: added, no duplicate, message to oneself received with its file). Replies and forwards made from the original on the server (decision 37), proven on the real mailbox on 2026-12-18. Drafts and sending proven on the real mailbox (message to oneself) |
+| M6 | Real time and notifications (bonus) | **In progress**: notifications, sound, unread count and "Do not disturb" done (decision 43), tested in the test window, to be tried by hand on the three OS. Real time is left: mail is checked for every 30 s or 5 min |
+| M7 | Read-only calendar (bonus) | **Built, tried on the real mailbox**: Calendar tab (day, work week, week), every mailbox together, details of an event, next event in the status bar (decision 44). Still to be tried with two real accounts |
+| M8 | AI agents (bonus) | **Built, tried on the real mailbox**: local MCP server (reading folder by folder; drafts, sending, moving, deleting, each with its permission, all off by default), one-click setup of five clients, reply written by Claude Code or Codex (`w`). The one-click setup is still to be tried in each of the five clients (decision 39) |
+| M9 | Packaging and finishing (bonus) | **In progress**: automatic releases on each push to `release` that carries a new version of `Cargo.toml`: tag `v<version>` created, then release published (`.github/workflows/release.yml`): `.dmg`/`.zip` of `Rustlook.app` (macOS arm64), `.exe` (Windows x64), AppImage, `.deb`, `.tar.gz` (Linux x64, Ubuntu 22.04), `rustlook-dev` for each OS, SHA-256 checksums, generated notes. Each push to `develop`, unless it only touches the documentation or the CI, publishes the same files as a pre-release `nightly-<date>-<time>` (UTC). **From v0.1.0 (2026-12-17) to v0.6.1 (2026-12-28), seven versions published**, 9 files each. macOS package started locally (ad hoc signature, icon, bundle); Windows and Linux files checked in form and content, not started on these OS yet. Updates from the app, stable and nightly channels. Apple signature ready in the CI, waiting for the certificate (`packaging/macos/SIGNING.md`). Left: Microsoft signature, `.msi` |
 
-**Essais sur la vraie boîte (macOS, 2026-12-16).** Lecture : `read-check` passe (propriétaire,
-22 dossiers, liste, corps, image intégrée, recherche serveur, annuaire, sync). Écritures :
-l'utilisateur a lancé lui-même `write-check` avec `--drafts`, puis `--drafts --marks
---moves`, puis `--drafts --marks --moves --send-to-self` ; les quatre familles ont passé,
-chaque effet relu dans la boîte. Seuls des brouillons créés par l'outil et adressés à
-l'utilisateur ont été touchés ; ils sont aux éléments supprimés. Le premier essai d'envoi a
-révélé qu'un brouillon envoyé reste quelques secondes dans Brouillons (l'outil et le moteur
-en tiennent compte depuis).
+**Trials on the real mailbox (macOS, 2026-12-16).** Reads: `read-check` passes (owner, 22 folders,
+list, body, embedded picture, server search, directory, sync). Writes: the user ran `write-check`
+themselves with `--drafts`, then `--drafts --marks --moves`, then `--drafts --marks --moves
+--send-to-self`; the four kinds passed, each effect read back in the mailbox. Only drafts created
+by the tool and addressed to the user were touched; they are in Deleted Items. The first sending
+trial showed that a sent draft stays a few seconds in Drafts (the tool and the engine have
+accounted for it since).
 
-**Essai Linux préparé** : `scripts/linux-trial/run.sh` monte un bureau Linux dans Docker
-(Chromium, écran virtuel vu dans le navigateur par noVNC, sur la machine seulement) pour
-faire `read-check`, `write-check` et lancer l'application sur une vraie session depuis un
-Mac. L'image se construit ; le reste n'a pas encore tourné (essai Linux remis à plus tard
-par l'utilisateur).
+**Linux trial prepared**: `scripts/linux-trial/run.sh` sets up a Linux desktop in Docker
+(Chromium, a virtual screen seen in the browser through noVNC, on this machine only) to run
+`read-check`, `write-check` and the app on a real session from a Mac. The image builds; the rest
+has not run yet (the user put the Linux trial off).
 
-**Windows et Linux (2026-12-17).** L'utilisateur a fait lui-même, sur ses machines, les
-essais réels de Rustlook sur Windows et sur Linux, et les a déclarés réussis. Le détail de
-ces essais (sorties de `read-check` et `write-check`, moteur utilisé sous Windows,
-distribution Linux) n'a pas été transmis ; le compléter ici quand il le sera. La CI compile,
-teste et vérifie les moteurs sur les trois OS à chaque commit.
+**Windows and Linux (2026-12-17).** The user tried Rustlook for real on Windows and on Linux, on
+their own machines, and reported success. The details of these trials (output of `read-check` and
+`write-check`, engine used on Windows, Linux distribution) were not passed on; add them here when
+they are. The CI compiles, tests and checks the engines on the three OS at each commit.
 
-**Objectif atteint** : M0 à M5 fonctionnent sur Windows, Linux et macOS.
+**Goal reached**: M0 to M5 work on Windows, Linux and macOS.
 
-## Ce qui existe
+## What exists
 
-- Workspace Cargo de six crates : `rustlook-bridge`, `rustlook-store`, `rustlook-core`,
-  `rustlook-ui` (binaire `rustlook`), `rustlook-mcp`, `rustlook-dev`.
-  Sens des dépendances : `ui -> mcp -> core -> (bridge, store)`.
-- `rustlook-bridge` :
-  - client CDP minimal (`cdp`) sur WebSocket local, ou servi par le moteur lui-même ;
-  - moteur Chromium (`engine::chromium`) : détection Chrome, Edge, Chromium, Brave, profil
-    isolé, `--remote-debugging-port=0` lu dans `DevToolsActivePort`, fenêtre visible pour la
-    connexion puis relancée sans fenêtre (headless), arrêt propre, reprise d'un navigateur laissé par un run planté ;
-  - moteur WebView2 (`engine::webview2`, Windows) : fenêtre native sur un thread dédié, CDP
-    par l'API native `CallDevToolsProtocolMethod`, aucun port ouvert ;
-  - script injecté versionné (`script/rustlook.js`) : `__rustlook.call` fait le `fetch` dans
-    la page et ne renvoie que `{status, quelques en-têtes, json}` ;
-  - file d'appels (`queue`) : concurrence bornée, backoff exponentiel, respect de
-    `Retry-After` sur 429 et 503, une écriture n'est jamais rejouée après un timeout ;
-  - `LiveBridge` : état de session (déconnecté, connexion en cours, connecté, expiré),
-    affichage et masquage de la fenêtre ; trait `Bridge` et `MockBridge` pour les tests ;
-  - refus de toute URL hors d'Outlook Web et des domaines Microsoft qu'il utilise ;
-  - filtre de redaction des secrets ; le script de la page efface en plus tout champ dont
-    le nom évoque un jeton avant qu'une réponse ne quitte la page ;
-  - `engine::session_restore` : la session survit au redémarrage du moteur (décision 16) ;
-  - `owa` : `whoami`, dossiers (`FindFolder`), liste des messages (`FindItem`), message
-    complet (`GetItem`), pièces jointes, recherche, personnes, photos, fiche d'une personne
-    (`personas`), invitations (`meetings`), calendrier, réglages de la boîte (`settings`),
-    écritures (`write` : brouillons, réponses, envoi, marques, déplacements, réponses aux
-    invitations), enveloppes et erreurs EWS-JSON ;
-    fixtures anonymisées dans `fixtures/owa/`.
-- `rustlook-store` :
-  - SQLite en WAL, migrations versionnées par `user_version` (testées sur base vide, sur
-    chaque version précédente et sur une base trop récente) ;
-  - schéma : `accounts`, `folders`, `messages`, `attachments`, `outbox`, `events`, `messages_fts`
-    (FTS5, `unicode61 remove_diacritics 2`) ;
-  - personnes de la boîte (expéditeurs et destinataires, les plus écrits d'abord) pour
-    compléter les destinataires hors ligne ; leurs photos (`photos`) ;
-  - calendrier (`events`, `event_details`, `event_ranges`), et réunion d'une invitation gardée
-    avec son message ;
-  - recherche locale : mots par préfixe, sans accents ni casse, opérateurs `from:`, `to:`,
+- Cargo workspace of six crates: `rustlook-bridge`, `rustlook-store`, `rustlook-core`,
+  `rustlook-ui` (binary `rustlook`), `rustlook-mcp`, `rustlook-dev`.
+  Dependencies point one way: `ui -> mcp -> core -> (bridge, store)`.
+- `rustlook-bridge`:
+  - minimal CDP client (`cdp`) over a local WebSocket, or served by the engine itself;
+  - Chromium engine (`engine::chromium`): finds Chrome, Edge, Chromium, Brave, isolated profile,
+    `--remote-debugging-port=0` read from `DevToolsActivePort`, window visible for the sign-in then
+    started again without a window (headless), clean stop, takes over a browser left by a run that
+    crashed;
+  - WebView2 engine (`engine::webview2`, Windows): native window on a thread of its own, CDP
+    through the native API `CallDevToolsProtocolMethod`, no open port;
+  - versioned injected script (`script/rustlook.js`): `__rustlook.call` does the `fetch` in the
+    page and only returns `{status, a few headers, json}`;
+  - call queue (`queue`): bounded concurrency, exponential backoff, respects `Retry-After` on 429
+    and 503, a write is never replayed after a timeout;
+  - `LiveBridge`: state of the session (signed out, signing in, signed in, expired), showing and
+    hiding the window; `Bridge` trait and `MockBridge` for the tests;
+  - refuses any URL outside Outlook Web and the Microsoft domains it uses;
+  - redaction filter for secrets; the script of the page also erases any field whose name suggests
+    a token before an answer leaves the page;
+  - `engine::session_restore`: the session survives a restart of the engine (decision 16);
+  - `owa`: `whoami`, folders (`FindFolder`), message list (`FindItem`), full message (`GetItem`),
+    attachments, search, people, photos, card of a person (`personas`), invitations (`meetings`),
+    calendar, settings of the mailbox (`settings`), writes (`write`: drafts, replies, sending,
+    marks, moves, answers to invitations), EWS-JSON envelopes and errors; anonymized fixtures in
+    `fixtures/owa/`.
+- `rustlook-store`:
+  - SQLite in WAL mode, migrations versioned by `user_version` (tested on an empty database, on
+    each previous version and on a database that is too recent);
+  - schema: `accounts`, `folders`, `messages`, `attachments`, `outbox`, `events`, `messages_fts`
+    (FTS5, `unicode61 remove_diacritics 2`);
+  - people of the mailbox (senders and recipients, those written to most first) to complete
+    recipients offline; their photos (`photos`);
+  - calendar (`events`, `event_details`, `event_ranges`), and the meeting of an invitation, kept
+    with its message;
+  - local search: words by prefix, regardless of accents and case, operators `from:`, `to:`,
     `subject:`, `has:attachment`, `is:unread`, `is:read`, `is:flagged`, `before:`, `after:`,
-    surlignage des correspondances ;
-  - actions locales (lu, drapeau, déplacement, suppression) qui tiennent les compteurs des
-    dossiers à jour ; purge des corps anciens.
-- `rustlook-core` :
-  - `html` : nettoyage (ammonia) puis conversion en arbre d'éléments natifs (paragraphes,
-    titres, listes, citations, préformaté, tableaux de données, images) ; images distantes
-    jamais chargées ici, pixels de suivi retirés ; huit mails types avec arbre attendu ;
-  - `source::MailSource` : ce que la sync attend d'une boîte ; `source::Session` : ouvrir
-    la connexion et se connecter ; `demo::DemoSource` : boîte en mémoire pour les tests et
-    le mode `--demo` ;
-  - `compose` : le message en cours d'écriture (`Draft`), réponse, réponse à tous et
-    transfert avec citation de l'original, Markdown converti en HTML, lecture des champs
-    de destinataires, contrôles avant envoi, pièces jointes avec limite de taille ;
-  - `drafts` : brouillon enregistré sur le serveur et reflété dans le cache, envoi,
-    abandon, réouverture d'un brouillon tel qu'il a été tapé, complétion des destinataires
-    (cache d'abord, annuaire ensuite) ;
-  - `attachments` : téléchargement à la demande, fichier gardé sur disque, nom de fichier
-    assaini (il vient de l'expéditeur), liste des types que l'OS exécuterait ;
-  - `html::highlight` : mots cherchés marqués dans un document ;
-  - recherche serveur (`search_server`) : ce que le serveur trouve rejoint le cache ;
-  - `owa_source::OwaSource` : la boîte d'Outlook Web à travers le bridge ; n'écrit que ce
-    qui lui est permis (décision 17) ;
-    seuls les dossiers de courrier sont gardés, les dossiers connus d'abord ;
-  - moteur en lecture seule (`MailEngine::read_only`) : toute action est refusée avant de
-    toucher le cache ou le serveur ;
-  - `engine::MailEngine` : première sync, sync incrémentale, corps à la demande,
-    préchargement, purge ;
-  - `actions` : actions optimistes avec outbox, rejeu dans l'ordre, attente hors ligne ou
-    session expirée, annulation locale si le serveur refuse ;
-  - `meetings` : la réunion d'une invitation, et la réponse qu'on y donne (décision 42) ;
-  - `calendar` : événements d'une période et détail d'un événement, lus à part du courrier ;
-  - `update` : quelle version proposer, contrôle et installation du fichier (décision 35) ;
-  - `config` : `config.toml` (thème, langue, navigateur, écritures permises, sync, notifications,
-    calendrier, images, mises à jour, MCP, raccourcis) ;
-  - dossiers de l'application par OS, journalisation avec redaction.
-- `rustlook-ui` (binaire `rustlook`) :
-  - `mailboxes` : les boîtes de la fenêtre, celle qui est affichée, ajout et retrait (décision 40) ;
-  - `calendar` : l'onglet Calendrier, qui prend la place du courrier (décision 44) ;
-  - `meeting` : la carte d'une invitation (décision 42) ; `person` : la fiche d'une personne ;
-  - `settings` : la fenêtre Réglages, ceux de Rustlook et ceux de la boîte (décision 36) ;
-  - `notifications` et `chime` : nouveau courrier, son, nombre de non lus (décision 43) ;
-  - `shell`, `tray` et `instance` : ce qui reste quand la fenêtre est fermée, l'icône système,
-    l'instance unique (décision 38) ; `updates` : les mises à jour (décision 35) ;
-  - `agent` : la réponse écrite par un agent, et l'annonce de ce que les agents ont changé ;
-  - trois panneaux redimensionnables (dossiers, liste virtualisée groupée par date,
-    lecture), barre d'état, thème clair ou sombre, anglais et français ;
-  - tout au clavier : `j`/`k`, `Entrée`, `g i`, `/`, palette `Ctrl+K`, raccourcis
-    modifiables dans `config.toml` ;
-  - liste par message ou par conversation (`Maj+G`) : une ligne par conversation du
-    dossier, `[` et `]` pour parcourir ses messages, les actions portent alors sur toute la
-    conversation dans le dossier ;
-  - recherche locale avec opérateurs, mots surlignés, complément serveur quand le cache
-    trouve peu ou sur `Entrée` ;
-  - images distantes chargées d'office pour les collègues seulement (réglable, décision 34),
-    sinon à la demande (`i`) ou pour un expéditeur de confiance (`Maj+I`), par un client HTTP
-    minimal (`pictures`) ; images `cid:` du
-    message toujours affichées ; pièces jointes ouvertes par l'OS (`p`), jamais exécutées ;
-  - panneau de rédaction à la place du panneau de lecture : `c`, `r`, `a`, `f`, `Tab`
-    entre les champs, `Ctrl+Entrée` puis confirmation pour envoyer, `Échap` garde le
-    brouillon, fichiers par sélecteur ou glisser-déposer ;
-  - `rustlook` ouvre la vraie boîte (lecture et écriture, cache sur disque, relève périodique,
-    écran de connexion, moteur fermé proprement à la sortie) ; `rustlook --demo` ouvre une
-    boîte inventée en mémoire ;
-  - tests qui montent la vraie fenêtre et envoient de vraies touches ; feature `driver`
-    pour piloter l'application et prendre des captures.
-- `rustlook-mcp` (décisions 39 et 41) :
-  - serveur MCP sur 127.0.0.1 (`server`, `auth`, `token`) et ses dix outils (`tools`) : boîtes,
-    liste, message, conversation, recherche, pièce jointe, brouillon, envoi, déplacement,
-    suppression ;
-  - `install` : configuration en un clic de Claude Code, Codex CLI, Copilot CLI, VS Code et
-    Cursor ;
-  - `writer` : la réponse rédigée par Claude Code ou Codex.
-- `rustlook-dev` :
-  - `paths` : dossiers utilisés ;
-  - `engine-check` : vérifie le moteur web de la machine sur une page locale, sans compte ;
-  - `signin` : ouvre la fenêtre de connexion et attend la session ;
-  - `discover` : journalise la forme des appels d'Outlook Web (URL, actions, noms
-    d'en-têtes, structure des payloads), sans aucune valeur ni secret ;
-  - `eval` : évalue une expression dans la page connectée et n'affiche que la forme du
-    résultat, pour explorer Outlook Web sans en sortir de valeur ;
-  - `whoami` : le nom et l'adresse du propriétaire de la boîte ;
-  - `call` : rejoue des appels en lecture seule (liste fermée d'actions) et n'affiche que
-    la forme des réponses ;
-  - `write-check` : essaie les écritures sur un brouillon que l'outil crée lui-même,
-    adressé au propriétaire de la boîte, et relit la boîte après chaque étape ; chaque
-    famille demande son option (`--drafts`, `--marks`, `--moves`, `--send-to-self`,
-    `--attachments`, `--replies`, `--settings`, `--automatic-replies`, `--meetings`), qui vaut accord de l'utilisateur. Lancé les 2026-12-16,
-    2026-12-17, 2026-12-18 (`--replies`) et 2026-12-26 (`--settings`) ;
-  - `settings-check` : lit les réglages de la boîte et dit lesquels Rustlook comprend, noms et
-    types seulement ;
-  - `render-page` : écrit la page que la web view montrerait pour un fichier HTML ;
-  - `read-check` : lit la vraie boîte comme le fait l'application (propriétaire, dossiers,
-    liste de la boîte de réception, calendrier, corps, sync dans un cache jetable) et dit ce qui a
-    marché, en nombres seulement, sans rien modifier ; `--no-sign-in` renonce au lieu
-    d'ouvrir la fenêtre de connexion.
-- CI GitHub Actions : format, clippy, build, tests et `engine-check`. Matrice Linux, Windows
-  et macOS à chaque push et sur chaque PR, sauf pour la documentation seule (dépôt public : runners gratuits). Release
-  construite et publiée quand une nouvelle version de `Cargo.toml` arrive sur `release`. Circuit : branche → PR vers `develop` → PR de `develop` vers `release`.
+    matches highlighted;
+  - local actions (read, flag, move, delete) that keep the counts of the folders up to date;
+    old bodies are dropped.
+- `rustlook-core`:
+  - `html`: sanitizing (ammonia), then conversion to a tree of native elements (paragraphs,
+    headings, lists, quotes, preformatted text, data tables, pictures); remote pictures are never
+    loaded here, tracking pixels are removed; eight sample mails with the expected tree;
+  - `source::MailSource`: what the sync expects of a mailbox; `source::Session`: opening the
+    connection and signing in; `demo::DemoSource`: a mailbox in memory for the tests and the
+    `--demo` mode;
+  - `compose`: the message being written (`Draft`), reply, reply to all and forward with the
+    original quoted, Markdown converted to HTML, reading of the recipient fields, checks before
+    sending, attachments with a size limit;
+  - `drafts`: draft saved on the server and mirrored in the cache, sending, discarding, reopening
+    a draft as it was typed, completion of recipients (cache first, then directory);
+  - `attachments`: downloaded on demand, file kept on disk, file name sanitized (it comes from the
+    sender), list of the types the OS would run;
+  - `html::highlight`: the words searched for, marked in a document;
+  - server search (`search_server`): what the server finds joins the cache;
+  - `owa_source::OwaSource`: the mailbox of Outlook Web through the bridge; it only writes what it
+    is allowed to (decision 17); only mail folders are kept, the well-known ones first;
+  - read-only engine (`MailEngine::read_only`): any action is refused before it touches the cache
+    or the server;
+  - `engine::MailEngine`: first sync, incremental sync, bodies on demand, preloading, dropping of
+    old bodies;
+  - `actions`: optimistic actions with an outbox, replayed in order, waiting while offline or with
+    an expired session, undone locally if the server refuses;
+  - `meetings`: the meeting of an invitation, and the answer given to it (decision 42);
+  - `calendar`: events of a period and details of an event, read apart from the mail;
+  - `update`: which version to offer, check and installation of the file (decision 35);
+  - `config`: `config.toml` (theme, language, browser, allowed writes, sync, notifications,
+    calendar, pictures, updates, MCP, keys);
+  - folders of the app on each OS, logging with redaction.
+- `rustlook-ui` (binary `rustlook`):
+  - `mailboxes`: the mailboxes of the window, the one shown, adding and removing (decision 40);
+  - `calendar`: the Calendar tab, which takes the place of the mail (decision 44);
+  - `meeting`: the card of an invitation (decision 42); `person`: the card of a person;
+  - `settings`: the Settings window, those of Rustlook and those of the mailbox (decision 36);
+  - `notifications` and `chime`: new mail, sound, unread count (decision 43);
+  - `shell`, `tray` and `instance`: what stays when the window is closed, the tray icon, the
+    single instance (decision 38); `updates`: the updates (decision 35);
+  - `agent`: the reply written by an agent, and the news of what agents changed;
+  - three resizable panes (folders, virtualized list grouped by date, reading), status bar, light
+    or dark theme, English and French;
+  - everything from the keyboard: `j`/`k`, `Enter`, `g i`, `/`, palette `Ctrl+K`, keys that can be
+    changed in `config.toml`;
+  - list by message or by conversation (`Shift+G`): one line per conversation of the folder, `[`
+    and `]` to go through its messages; actions then apply to the whole conversation in the folder;
+  - local search with operators, words highlighted, completed by the server when the cache finds
+    little or on `Enter`;
+  - remote pictures load by themselves for colleagues only (can be changed, decision 34),
+    otherwise on demand (`i`) or for a trusted sender (`Shift+I`), through a minimal HTTP client
+    (`pictures`); `cid:` pictures of the message always shown; attachments opened by the OS (`p`),
+    never run;
+  - writing pane in place of the reading pane: `c`, `r`, `a`, `f`, `Tab` between the fields,
+    `Ctrl+Enter` then a confirmation to send, `Esc` keeps the draft, files by picker or drag and
+    drop;
+  - `rustlook` opens the real mailbox (read and write, cache on disk, periodic check, sign-in
+    screen, engine closed cleanly on exit); `rustlook --demo` opens an invented mailbox in memory;
+  - tests that mount the real window and send real keys; `driver` feature to drive the app and
+    take screenshots.
+- `rustlook-mcp` (decisions 39 and 41):
+  - MCP server on 127.0.0.1 (`server`, `auth`, `token`) and its ten tools (`tools`): mailboxes,
+    list, message, conversation, search, attachment, draft, sending, moving, deleting;
+  - `install`: one-click setup of Claude Code, Codex CLI, Copilot CLI, VS Code and Cursor;
+  - `writer`: the reply written by Claude Code or Codex.
+- `rustlook-dev`:
+  - `paths`: folders used;
+  - `engine-check`: checks the web engine of the machine on a local page, without an account;
+  - `signin`: opens the sign-in window and waits for the session;
+  - `discover`: logs the shape of the calls of Outlook Web (URLs, actions, header names, structure
+    of the payloads), without any value or secret;
+  - `eval`: evaluates an expression in the signed-in page and only prints the shape of the result,
+    to explore Outlook Web without taking a value out of it;
+  - `whoami`: the name and address of the owner of the mailbox;
+  - `call`: replays read-only calls (closed list of actions) and only prints the shape of the
+    answers;
+  - `write-check`: tries the writes on a draft the tool creates itself, addressed to the owner of
+    the mailbox, and reads the mailbox back after each step; each kind needs its option
+    (`--drafts`, `--marks`, `--moves`, `--send-to-self`, `--attachments`, `--replies`,
+    `--settings`, `--automatic-replies`, `--meetings`), which stands for the consent of the user.
+    Run on 2026-12-16, 2026-12-17, 2026-12-18 (`--replies`) and 2026-12-26 (`--settings`);
+  - `settings-check`: reads the settings of the mailbox and says which ones Rustlook understands,
+    names and types only;
+  - `render-page`: writes the page the web view would show for an HTML file;
+  - `read-check`: reads the real mailbox as the app does (owner, folders, list of the inbox,
+    calendar, bodies, sync in a throwaway cache) and says what worked, in numbers only, without
+    changing anything; `--no-sign-in` gives up instead of opening the sign-in window.
+- GitHub Actions CI: format, clippy, build, tests and `engine-check`. Linux, Windows and macOS
+  matrix on each push and each PR, except for documentation alone (public repository: free
+  runners). Release built and published when a new version of `Cargo.toml` reaches `release`. Path
+  of a change: branch → PR to `develop` → PR from `develop` to `release`.
 
-## Décisions
+## Decisions
 
-Une ligne par décision. Le détail (contexte, options, conséquences) est dans des notes de
-travail locales, non versionnées.
+A summary of each decision. The details (context, options, consequences) are in local working
+notes, which are not versioned.
 
-1. **Aucun jeton côté Rust.** Tous les appels passent par un `fetch` exécuté dans la page
-   Outlook Web. rusty-teams emprunte les jetons de la page pour appeler depuis Rust : Rustlook
-   ne le fait pas.
-2. **Pile UI : `gpui-kit` 1.x**, une seule dépendance qui apporte GPUI 0.3 (crate officielle),
-   `gpui-base` et `gpui-component` (liste virtualisée, panneaux redimensionnables, champs de
-   saisie). C'est aussi la pile de rusty-teams.
-3. **Toolchain épinglée : Rust 1.100.1** dans `rust-toolchain.toml`, identique en local et en
-   CI. La MSRV annoncée est 1.100, seule version testée.
-4. **Redaction en deux étages** : `rustlook_bridge::redact` pour tout texte qui sort du bridge
-   (erreurs, journal de découverte) et un writer `tracing` dans `rustlook-core` qui filtre
-   chaque ligne de log.
-5. **Stockage : `rusqlite` avec SQLite embarqué**, WAL, une migration SQL par version de
-   schéma.
-6. **Dossiers** : dossier de données local de l'OS, nommé `Rustlook` (cache, profil du
-   navigateur, logs) ; `RUSTLOOK_HOME` regroupe tout sous une racine pour le développement.
+1. **No token on the Rust side.** Every call goes through a `fetch` run in the Outlook Web page.
+   rusty-teams borrows the tokens of the page to call from Rust: Rustlook does not.
+2. **UI stack: `gpui-kit` 1.x**, a single dependency that brings GPUI 0.3 (official crate),
+   `gpui-base` and `gpui-component` (virtualized list, resizable panes, input fields). It is also
+   the stack of rusty-teams.
+3. **Pinned toolchain: Rust 1.100.1** in `rust-toolchain.toml`, the same locally and in CI. The
+   announced MSRV is 1.100, the only version tested.
+4. **Redaction in two layers**: `rustlook_bridge::redact` for any text that leaves the bridge
+   (errors, discovery log) and a `tracing` writer in `rustlook-core` that filters each log line.
+5. **Storage: `rusqlite` with embedded SQLite**, WAL, one SQL migration per version of the schema.
+6. **Folders**: local data folder of the OS, named `Rustlook` (cache, browser profile, logs);
+   `RUSTLOOK_HOME` puts everything under one root for development.
 
-7. **Client CDP maison** sur `tokio-tungstenite` (environ 250 lignes), comme rusty-teams,
-   plutôt que `chromiumoxide` : il suffit d'envoyer des commandes et de recevoir des
-   événements, et le même canal sert à WebView2 qui n'a pas de WebSocket.
-8. **Navigateur caché = Chromium headless** (Linux, macOS ; comme rusty-teams). Visible
-   seulement pour la connexion (`--app`), puis relancé en `--headless=new` avec le
-   user-agent d'un Chrome normal ; démarrage direct en headless quand une session est
-   attendue. Chaque relance garde la session par la marque « crash » (décision sur
-   `session_restore`), vérifié par `engine-check` (fenêtre → headless → fenêtre → nouveau
-   démarrage headless) et par `read-check` sur la vraie boîte (headless, tout passe).
-   macOS le range en « BackgroundOnly » : ni fenêtre ni icône dans le Dock. Le hors écran
-   ne marche pas (macOS ramène la fenêtre sur un écran). Sous Windows, la fenêtre hôte de
-   WebView2 est simplement masquée.
-9. **Emprunt de session dans la page.** Outlook Web authentifie ses appels par un en-tête
-   `Authorization` (jeton MSAL), sans cookie « canary ». Le script injecté observe les
-   appels que la page fait elle-même à `/owa/service.svc`, garde huit en-têtes de session
-   dans une fermeture, et les repose sur les appels de Rustlook marqués `with_session`,
-   uniquement vers l'origine de la page. Rien n'est renvoyé à Rust, ni loggé, ni stocké.
-   Une page compte comme connectée dès qu'elle a fait un tel appel. Le moteur démarre sur
-   une page vide pour que le script soit en place avant Outlook Web.
-10. **Le journal de découverte ne contient que des formes** : noms de clés et types. Les
-    valeurs ne touchent jamais le disque, sauf quelques constantes de protocole (`__type`,
-    `Action`, `BaseShape`…).
-11. **Rendu des mails : arbre d'éléments natifs**, pas de WebView ni de moteur HTML embarqué.
-    Le HTML est nettoyé puis réduit à quelques éléments que GPUI dessine. Limites : pas de
-    couleurs ni de polices du mail, colonnes linéarisées. Repli prévu : « Ouvrir dans
-    Outlook Web ».
-12. **Sync** : N derniers messages à la première sync, puis page par page jusqu'à une page
-    sans nouveauté ; seuls la boîte de réception et les dossiers dont les compteurs ont
-    bougé sont relus. Un vrai delta sera utilisé si Outlook Web en offre un.
-13. **Actions optimistes par outbox** : effet immédiat dans le cache, rejeu dans l'ordre,
-    attente sans perte hors ligne ou session expirée, annulation locale en cas de refus.
-    Pas de sync tant que des actions attendent.
-14. **Cœur indépendant d'Outlook Web** : `rustlook-core` ne connaît que le trait
-    `MailSource`. Une boîte en mémoire (`DemoSource`) sert aux tests et au mode démo.
-15. **Un seul processus par profil de navigateur**, garanti par un verrou de fichier dans
-    le profil : un second Rustlook prendrait la main sur le navigateur du premier et le
-    fermerait en sortant. Le verrou tombe avec son processus, même après un crash.
+7. **Our own CDP client** on `tokio-tungstenite` (about 250 lines), like rusty-teams, rather than
+   `chromiumoxide`: all it takes is sending commands and receiving events, and the same channel
+   serves WebView2, which has no WebSocket.
+8. **Hidden browser = headless Chromium** (Linux, macOS; like rusty-teams). Visible only for the
+   sign-in (`--app`), then started again with `--headless=new` and the user agent of a normal
+   Chrome; started headless at once when a session is expected. Each restart keeps the session
+   through the "crashed" mark (decision 16), checked by `engine-check` (window → headless → window
+   → new headless start) and by `read-check` on the real mailbox (headless, everything passes).
+   macOS files it under "BackgroundOnly": no window and no Dock icon. Off-screen does not work
+   (macOS brings the window back on a screen). On Windows, the host window of WebView2 is simply
+   hidden.
+9. **Borrowing the session inside the page.** Outlook Web authenticates its calls with an
+   `Authorization` header (MSAL token), without a "canary" cookie. The injected script watches the
+   calls the page itself makes to `/owa/service.svc`, keeps eight session headers in a closure, and
+   puts them on the calls of Rustlook marked `with_session`, only towards the origin of the page.
+   Nothing is returned to Rust, logged or stored. A page counts as signed in as soon as it has made
+   such a call. The engine starts on an empty page so that the script is in place before Outlook
+   Web.
+10. **The discovery log only holds shapes**: key names and types. Values never touch the disk,
+    except a few protocol constants (`__type`, `Action`, `BaseShape`…).
+11. **Mail rendering: a tree of native elements**, no WebView and no embedded HTML engine. The HTML
+    is sanitized then reduced to a few elements that GPUI draws. Limits: none of the colors and
+    fonts of the mail, columns laid out one after the other. Planned fallback: "Open in Outlook
+    Web".
+12. **Sync**: the N latest messages on the first sync, then page by page until a page with nothing
+    new; only the inbox and the folders whose counts moved are read again. A real delta will be
+    used if Outlook Web offers one.
+13. **Optimistic actions through an outbox**: immediate effect in the cache, replayed in order,
+    waiting without loss while offline or with an expired session, undone locally if refused. No
+    sync while actions are waiting.
+14. **A core independent of Outlook Web**: `rustlook-core` only knows the `MailSource` trait. A
+    mailbox in memory (`DemoSource`) serves the tests and the demo mode.
+15. **A single process per browser profile**, guaranteed by a file lock in the profile: a second
+    Rustlook would take over the browser of the first one and close it on exit. The lock falls with
+    its process, even after a crash.
 
-16. **La session survit au redémarrage en marquant le dernier arrêt comme « planté »**
-    (moteur Chromium, sur les trois OS). Beaucoup d'organisations interdisent « Rester
-    connecté » : la session vit alors dans des cookies de session, que Chromium écrit sur
-    disque mais ne relit qu'après un crash ou une restauration de session. Avant chaque
-    démarrage, Rustlook écrit `profile.exit_type = "Crashed"` dans les `Preferences` de son
-    propre profil, et `--hide-crash-restore-bubble` masque l'offre de restauration.
-    Rustlook ne lit ni n'écrit aucun cookie. Écartés : `--restore-last-session` (remplace
-    la fenêtre d'app par une fenêtre de navigateur) et la préférence `restore_on_startup`
-    (sans effet en mode app).
-17. **Écritures ouvertes famille par famille, et seulement une fois prouvées.** Cinq
-    familles : marques, déplacements, brouillons, envoi, pièces jointes. Le moteur refuse une action dont
-    la famille n'est pas permise, avant de toucher le cache ou le serveur. Sur Outlook Web,
-    l'application n'accorde que l'intersection des réglages (`[mailbox] writes`, tout par
-    défaut, `[]` pour la lecture seule) et de la liste `PROVEN` du code. Les cinq
-    familles y sont depuis les essais `write-check` des 2026-12-16 et 2026-12-17. Seule
-    exception : les réponses aux invitations, permises avant leur essai (décision 42).
-18. **Windows : WebView2 par défaut, Chromium au choix.** WebView2 perd les cookies de
-    session à l'arrêt, quoi qu'on fasse (marque de crash, `--restore-last-session`, attente
-    de 40 s avant l'arrêt : trois essais en CI, même résultat). Rendre ces cookies
-    persistants depuis Rustlook reviendrait à manipuler des cookies et à contourner un
-    choix de l'organisation : écarté. WebView2 reste le moteur par défaut (connexion
-    persistante quand l'organisation l'autorise, connexion silencieuse par le compte
-    Windows sinon, `AllowSingleSignOnUsingOSPrimaryAccount`). `[engine] kind = "chromium"`
-    fait utiliser Edge ou Chrome sous Windows aussi, où la décision 16 s'applique : vérifié
-    en CI avec Chrome.
-19. **Rédaction en Markdown, converti en HTML à l'enregistrement et à l'envoi.** GPUI édite
-    bien du texte brut, pas du texte riche ; le Markdown garde gras, listes et liens au
-    clavier, et produit un HTML petit et propre. Le HTML tapé dans un message est envoyé
-    comme du texte. Le Markdown d'un brouillon est gardé dans le cache à côté du brouillon,
-    pour le rouvrir tel qu'il a été tapé.
-20. **Rien ne part sans confirmation.** L'envoi passe par un seul appel du moteur
-    (`send_draft`), que seule la boîte de dialogue de confirmation déclenche, sauf si
-    l'utilisateur a donné aux agents le droit d'envoyer (décision 39). Un envoi
-    échoué laisse le brouillon et n'est jamais rejoué tout seul. Une réponse à une invitation
-    se confirme dans sa carte (décision 42).
-21. **Le brouillon vit sur le serveur**, dans le dossier Brouillons, comme dans Outlook :
-    enregistré 1,5 s après la dernière frappe, les appels en file pour ne jamais créer
-    deux brouillons. `Échap` ferme et garde, l'abandon supprime aussi côté serveur.
+16. **The session survives a restart by marking the last stop as "crashed"** (Chromium engine, on
+    the three OS). Many organizations forbid "Stay signed in": the session then lives in session
+    cookies, which Chromium writes to disk but only reads back after a crash or a session restore.
+    Before each start, Rustlook writes `profile.exit_type = "Crashed"` in the `Preferences` of its
+    own profile, and `--hide-crash-restore-bubble` hides the offer to restore. Rustlook neither
+    reads nor writes any cookie. Ruled out: `--restore-last-session` (replaces the app window with
+    a browser window) and the `restore_on_startup` preference (no effect in app mode).
+17. **Writes opened kind by kind, and only once proven.** Five kinds: marks, moves, drafts,
+    sending, attachments. The engine refuses an action whose kind is not allowed, before it touches
+    the cache or the server. On Outlook Web, the app only grants the intersection of the settings
+    (`[mailbox] writes`, everything by default, `[]` for read-only) and of the `PROVEN` list of the
+    code. The five kinds have been there since the `write-check` trials of 2026-12-16 and
+    2026-12-17. Only exception: the answers to invitations, allowed before their trial
+    (decision 42).
+18. **Windows: WebView2 by default, Chromium by choice.** WebView2 loses session cookies when it
+    stops, whatever is done (crash mark, `--restore-last-session`, waiting 40 s before the stop:
+    three trials in CI, same result). Making these cookies persistent from Rustlook would amount to
+    handling cookies and going around a choice of the organization: ruled out. WebView2 stays the
+    default engine (sign-in that persists when the organization allows it, silent sign-in through
+    the Windows account otherwise, `AllowSingleSignOnUsingOSPrimaryAccount`). `[engine] kind =
+    "chromium"` uses Edge or Chrome on Windows too, where decision 16 applies: checked in CI with
+    Chrome.
+19. **Writing in Markdown, converted to HTML when saving and sending.** GPUI edits plain text well,
+    not rich text; Markdown keeps bold, lists and links on the keyboard, and gives a small and clean
+    HTML. HTML typed in a message is sent as text. The Markdown of a draft is kept in the cache
+    beside the draft, to reopen it as it was typed.
+20. **Nothing leaves without a confirmation.** Sending goes through a single call of the engine
+    (`send_draft`), which only the confirmation dialog triggers, unless the user gave agents the
+    right to send (decision 39). A failed send leaves the draft and is never replayed by itself. An
+    answer to an invitation is confirmed in its card (decision 42).
+21. **The draft lives on the server**, in the Drafts folder, as in Outlook: saved 1.5 s after the
+    last keystroke, with the calls queued so that two drafts are never created. `Esc` closes and
+    keeps, discarding also deletes on the server.
 
-22. **Images distantes : un client HTTP propre à Rustlook, réduit au minimum.** GPUI n'en
-    a pas par défaut. `GET` en `http(s)` seulement, sans cookie, identifiant ni referrer,
-    taille et durée bornées, aucune adresse de la machine ou du réseau local. Il ne part que
-    pour les images que le réglage de la décision 34 permet, ou que l'utilisateur demande. Le
-    seul autre accès réseau hors de la page Outlook Web est la recherche de mises à jour
-    (décision 35). Documenté dans `SECURITY.md`.
-23. **Une pièce jointe n'est jamais exécutée.** Les types que l'OS lancerait (programmes,
-    scripts, installeurs, raccourcis) et les fichiers sans extension sont seulement montrés
-    dans leur dossier. Le nom du fichier, fourni par l'expéditeur, est assaini et chaque
-    pièce jointe a son propre dossier.
-24. **Recherche serveur fusionnée par le cache.** Les messages trouvés par le serveur sont
-    ajoutés au cache, dans leur dossier ; la recherche locale est relancée et donne un seul
-    résultat fusionné, avec opérateurs et surlignage. Un résultat serveur n'écrase jamais
-    un message déjà en cache (il peut porter une action locale en attente).
+22. **Remote pictures: an HTTP client of Rustlook's own, reduced to the minimum.** GPUI has none by
+    default. `GET` over `http(s)` only, without cookie, credential or referrer, bounded size and
+    duration, no address of the machine or of the local network. It only runs for the pictures that
+    the setting of decision 34 allows, or that the user asks for. The only other network access
+    outside the Outlook Web page is the search for updates (decision 35). Documented in
+    `SECURITY.md`.
+23. **An attachment is never run.** The types the OS would start (programs, scripts, installers,
+    shortcuts) and files without an extension are only shown in their folder. The file name, given
+    by the sender, is sanitized, and each attachment has a folder of its own.
+24. **Server search merged by the cache.** The messages the server finds are added to the cache, in
+    their folder; the local search runs again and gives a single merged result, with operators and
+    highlighting. A server result never overwrites a message already in the cache (it may carry a
+    local action that is waiting).
 
-25. **Recherche serveur par le service de recherche d'Outlook Web**
-    (`/searchservice/api/v2/query`), avec la session de la page. `FindItem` avec
-    `QueryString` est accepté mais ne rend rien, et refuse plusieurs dossiers à la fois.
-    Les identifiants rendus par la recherche sont ceux des listes dans un autre alphabet
-    (`-` pour `/`, `_` pour `+`) : Rustlook les reconvertit pour reconnaître les messages
-    déjà en cache. Trouvé en essayant sur la vraie boîte.
-27. **Destinataires complétés par les suggestions de personnes d'Outlook Web**
-    (`/search/api/v1/suggestions`), après les personnes du cache ; seuls le nom et
-    l'adresse sont demandés. Vérifié sur la vraie boîte.
-26. **Pièces jointes par `GetAttachment`** sur l'origine de la page (contenu en base64 dans
-    le JSON), pas par l'hôte de téléchargement d'Outlook Web qui demande un jeton.
+25. **Server search through the search service of Outlook Web** (`/searchservice/api/v2/query`),
+    with the session of the page. `FindItem` with `QueryString` is accepted but returns nothing,
+    and refuses several folders at once. The ids the search returns are those of the lists in
+    another alphabet (`-` for `/`, `_` for `+`): Rustlook converts them back to recognize the
+    messages already in the cache. Found by trying on the real mailbox.
+26. **Attachments through `GetAttachment`** on the origin of the page (base64 content in the JSON),
+    not through the download host of Outlook Web, which asks for a token.
+27. **Recipients completed by the people suggestions of Outlook Web**
+    (`/search/api/v1/suggestions`), after the people of the cache; only the name and the address
+    are asked for. Checked on the real mailbox.
 
-28. **Rien n'est supprimé définitivement.** Supprimer déplace vers les éléments supprimés
-    (`MoveItem`, ou `DeleteItem` en `MoveToDeletedItems`) ; supprimer un message qui y est
-    déjà ne fait rien sur Outlook Web. Vider la corbeille reste l'affaire d'Outlook.
-29. **Un brouillon envoyé traîne quelques secondes côté serveur** : le moteur retient les
-    brouillons qu'il vient d'envoyer et les ignore dans la sync de Brouillons pendant trois
-    minutes, pour qu'ils ne réapparaissent pas comme non envoyés.
+28. **Nothing is deleted for good.** Deleting moves to Deleted Items (`MoveItem`, or `DeleteItem`
+    with `MoveToDeletedItems`); deleting a message that is already there does nothing on Outlook
+    Web. Emptying that folder is left to Outlook.
+29. **A sent draft lingers a few seconds on the server**: the engine remembers the drafts it has
+    just sent and ignores them in the sync of Drafts for three minutes, so that they do not come
+    back as not sent.
 
-30. **Apparence d'Outlook** : barre bleue avec la recherche en haut, barre de commandes,
-    couleurs Fluent 2 en clair et en sombre, avatars, liseré bleu des non-lus, message sur
-    une carte. Thème dans `rustlook-ui/assets/theme.json`.
-31. **Messages dans la web view de l'OS** (macOS, Windows ; remplace en partie la
-    décision 11) : HTML gardé avec son style par un second sanitizer, page sans script ni
-    réseau (politique de sécurité du contenu), images seulement en `data:` construits par
-    Rustlook, liens vers le navigateur. Rendu natif gardé pour Linux, les tests et
-    `[general] mail_view = "native"`.
-32. **Photos des gens** : `GetPersonaPhoto` d'Outlook Web, lu en binaire par le script de
-    la page (version 4, option `binary`, 2 Mo au plus). Gardées dans le cache (table
-    `photos`, migration 4), absences comprises, une semaine avant de redemander. Les
-    initiales restent pour qui n'a pas de photo.
-33. **Images des collègues** : un expéditeur que le serveur dit interne (`MailboxType` =
-    `Mailbox`) montre ses images distantes sans demander, comme dans Outlook (logos des
-    signatures) ; jamais dans le courrier indésirable ; `[images] remote = "ask"` l'arrête
-    (décision 34). Les autres restent bloquées par défaut. La liste d'Outlook Web dit
-    `OneOff` pour tous (25 sur 25 vérifiés) : seul `GetItem` le dit (12 `Mailbox` sur 25),
-    donc c'est lu avec le corps (colonnes `sender_internal` et `sender_checked_at`,
-    migrations 5 et 6) ; les corps déjà en cache sont redemandés une fois à l'ouverture.
-34. **Fenêtre Réglages** (`Cmd+,` / `Ctrl+,`, roue dentée de la barre de titre) : images du
-    web, thème, conversations, fermeture ; chaque choix est enregistré dans `config.toml` et appliqué
-    tout de suite. **Images du web** : `[images] remote = "organization"` par défaut (sûr :
-    seuls les collègues chargent les leurs sans demander), `"ask"` ou `"always"` (comme
-    Outlook) ; jamais dans le courrier indésirable ; les images jointes au mail
-    s'affichent toujours.
-35. **Mises à jour depuis l'application** : canal `stable` (les releases, par défaut) ou
-    `nightly` (les pré-releases), recherche au démarrage puis toutes les 6 h, installation et
-    redémarrage au clic. Jamais de retour à une version plus ancienne, à cause du schéma du
-    cache.
-36. **Les réglages d'Outlook dans Rustlook** (complète la décision 34). La même fenêtre a
-    ceux de Rustlook, enregistrés dans `config.toml` à chaque changement, et ceux de la boîte,
-    page par page comme dans Outlook sur le web, lus et enregistrés sur le serveur
-    (`owa::settings`). Rien ne part avant « Enregistrer » ; après l'écriture tout est relu, et
-    ce que le serveur n'a pas gardé est dit. Les réponses automatiques demandent une
-    confirmation.
-    - Rustlook suit la densité et les lignes de la liste, le moment où un message est marqué
-      comme lu, ce qui s'ouvre après un déplacement, le champ Cci. Les autres disent qu'ils
-      n'agissent que dans Outlook sur le web.
-    - Ce qui a son propre éditeur (règles, signatures, catégories…) a un lien vers Outlook.
-    - Deux familles d'écritures de plus (décision 17) : `settings`, dans `PROVEN` depuis
-      l'essai `write-check --settings` du 2026-12-26, et `replies`, **pas encore** : sur
-      Outlook Web les réponses automatiques sont en lecture seule.
-    - `GetOwaUserConfiguration` donnerait presque tout d'un coup, mais sa réponse porte des
-      jetons de téléchargement : jamais demandé.
-37. **Réponses et transferts créés à partir de l'original** : `CreateItem` avec
-    `ReplyToItem`, `ReplyAllToItem` ou `ForwardItem`, en `SaveOnly` ; le brouillon est ensuite
-    modifié et envoyé comme les autres. Rustlook écrit tout le message (destinataires, listes
-    vides comprises, et citation) : le serveur n'ajoute personne. La version de l'original est
-    relue juste avant, car une simple lecture la change. Les fichiers de l'original suivent un
-    transfert et sont affichés, sans pouvoir être retirés. Si Outlook Web refuse (original
-    disparu), le texte est gardé dans un nouveau message. Après une panne ou un délai dépassé,
-    l'erreur est rendue telle quelle : l'enregistrement suivant peut créer un second
-    brouillon, comme pour tout nouveau message. Un transfert
-    enregistré sans les fichiers de son original le dit dans le panneau, et l'envoi s'arrête
-    une fois pour prévenir. Formes EWS standard, non capturées ; prouvées par
-    `write-check --drafts --attachments --send-to-self --replies --moves`, lancé par
-    l'utilisateur sur sa boîte (macOS, 2026-12-18) : toutes les étapes ont passé.
+30. **The look of Outlook**: blue bar with the search at the top, command bar, Fluent 2 colors in
+    light and dark, avatars, blue edge on unread messages, message on a card. Theme in
+    `rustlook-ui/assets/theme.json`.
+31. **Messages in the web view of the OS** (macOS, Windows; replaces decision 11 in part): HTML
+    kept with its style by a second sanitizer, page without script or network (content security
+    policy), pictures only as `data:` built by Rustlook, links to the browser. Native rendering
+    kept for Linux, the tests and `[general] mail_view = "native"`.
+32. **Photos of people**: `GetPersonaPhoto` of Outlook Web, read as binary by the script of the
+    page (version 4, `binary` option, 2 MB at most). Kept in the cache (`photos` table,
+    migration 4), missing ones included, for a week before asking again. Initials stay for those
+    without a photo.
+33. **Pictures of colleagues**: a sender the server calls internal (`MailboxType` = `Mailbox`) shows
+    their remote pictures without asking, as in Outlook (logos of signatures); never in junk mail;
+    `[images] remote = "ask"` stops it (decision 34). The others stay blocked by default. The list
+    of Outlook Web says `OneOff` for everybody (25 out of 25 checked): only `GetItem` tells (12
+    `Mailbox` out of 25), so it is read with the body (columns `sender_internal` and
+    `sender_checked_at`, migrations 5 and 6); bodies already in the cache are asked for once more
+    when opened.
+34. **Settings window** (`Cmd+,` / `Ctrl+,`, cogwheel of the title bar): pictures from the web,
+    theme, conversations, closing; each choice is saved in `config.toml` and applied at once.
+    **Pictures from the web**: `[images] remote = "organization"` by default (safe: only
+    colleagues load theirs without asking), `"ask"` or `"always"` (as Outlook does); never in junk
+    mail; pictures attached to the mail always show.
+35. **Updates from the app**: `stable` channel (the releases, by default) or `nightly` (the
+    pre-releases), looked for at the start then every 6 h, installation and restart on a click.
+    Never back to an older version, because of the schema of the cache.
+36. **The settings of Outlook in Rustlook** (completes decision 34). The same window has those of
+    Rustlook, saved in `config.toml` at each change, and those of the mailbox, page by page as in
+    Outlook on the web, read from and saved on the server (`owa::settings`). Nothing leaves before
+    "Save"; after the write everything is read again, and what the server did not keep is told.
+    Automatic replies ask for a confirmation.
+    - Rustlook follows the density and the lines of the list, when a message is marked as read,
+      what opens after a move, the Bcc field. The others say that they only act in Outlook on the
+      web.
+    - What has an editor of its own (rules, signatures, categories…) has a link to Outlook.
+    - Two more kinds of writes (decision 17): `settings`, in `PROVEN` since the `write-check
+      --settings` trial of 2026-12-26, and `replies`, **not yet**: on Outlook Web the automatic
+      replies are read-only.
+    - `GetOwaUserConfiguration` would give almost everything at once, but its answer carries
+      download tokens: never asked for.
+37. **Replies and forwards made from the original**: `CreateItem` with `ReplyToItem`,
+    `ReplyAllToItem` or `ForwardItem`, as `SaveOnly`; the draft is then changed and sent like the
+    others. Rustlook writes the whole message (recipients, empty lists included, and quote): the
+    server adds nobody. The version of the original is read again just before, since merely reading
+    it changes it. The files of the original go along with a forward and are shown, but cannot be
+    taken out. If Outlook Web refuses (original gone), the text is kept in a new message. After a
+    breakdown or a timeout, the error is reported as it is: the next save may create a second
+    draft, as for any new message. A forward saved without the files of its original says so in the
+    pane, and sending stops once to warn. Standard EWS shapes, not captured; proven by `write-check
+    --drafts --attachments --send-to-self --replies --moves`, run by the user on their mailbox
+    (macOS, 2026-12-18): every step passed.
 
-38. **Fermer la fenêtre laisse Rustlook actif, une seule instance.** La fenêtre est vraiment
-    fermée, sur les trois OS ; `AppState` reste, et une nouvelle fenêtre le reprend (dossier,
-    recherche, message ouvert). Un seul mécanisme, testé sans écran, plutôt que cacher la
-    fenêtre, ce que Wayland ne permet pas. Elle revient par l'icône système, un second
-    lancement ou, sur macOS, le Dock. Sans icône, ou avec `[general] close_to_tray = false`,
-    fermer quitte : rien ne doit tourner sans moyen de le retrouver. C'est pourquoi Linux
-    passe par `ksni`, qui signale l'absence de zone de notification, et non par `tray-icon`,
-    qui la tait. Un message en cours est d'abord enregistré ; si c'est impossible, la fenêtre
-    (ou le panneau, avec Échap) reste et le dit, et fermer à nouveau abandonne. **Instance
-    unique** : un verrou dans le dossier de données dit qui tourne ; le second lancement
-    demande la fenêtre par une socket Unix ou un tube nommé, puis s'arrête. Pendant la
-    fermeture du premier, il attend puis prend la suite. Un échec ici n'empêche jamais
-    l'application de démarrer. La démo n'est pas concernée.
-39. **Agents IA : chaque droit est séparé et désactivé par défaut.** Le serveur MCP vit dans
-    l'application (un seul processus par profil de navigateur, décision 15), sur 127.0.0.1,
-    avec un jeton gardé dans son propre fichier et une vérification de `Host` et `Origin`.
-    Lire se règle dossier par dossier ; enregistrer des brouillons, envoyer, déplacer et
-    supprimer ont chacun leur permission, relue à chaque appel et bornée par `[mailbox]`.
-    L'envoi ne demande alors plus de confirmation, à la demande de l'utilisateur ; en échange,
-    un agent n'envoie que les brouillons qu'il a créés depuis le démarrage et que personne n'a
-    ouverts, un par un, sans nouvel essai après un échec. Supprimer s'arrête aux éléments
-    supprimés. La fenêtre annonce chaque changement. **Réponse rédigée (`w`)** : l'agent reçoit
-    le texte et rend du texte. Vérifié contre une fausse API locale : Claude Code n'a aucun
-    outil ; Codex n'a ni shell, ni web, ni serveur MCP, mais garde un outil d'édition de fichiers
-    (retenu par son bac à sable en lecture seule) et des sous-agents. Les autres agents ne
-    sont pas proposés, faute d'avoir pu vérifier la même chose. Une partie du code vient de
-    rusty-teams (MIT, `crates/rustlook-mcp/LICENSE-rusty-teams`).
-40. **Plusieurs boîtes dans une fenêtre, une seule affichée à la fois** (choix de
-    l'utilisateur, plutôt qu'une boîte commune ou une instance par compte ; comptes
-    Microsoft 365 professionnels seulement). Un `AppState` reste une boîte ; `Mailboxes` en
-    tient plusieurs, et la fenêtre suit celle qui est affichée. La première boîte garde ses
-    fichiers dans le dossier de données : ni migration, ni nouvelle connexion. Les autres sont
-    dans `<données>/mailboxes/<n>/` (cache, profil de navigateur, pièces jointes) et ces
-    dossiers sont la liste, sans copie dans `config.toml`. Retirer une boîte pose d'abord une
-    marque `removed`, puis efface ; ce qui reste part au démarrage suivant. La première ne se
-    retire pas : c'est elle qui fait tourner le serveur MCP. **Ne jamais mélanger deux boîtes** : après chaque
-    connexion, le propriétaire est comparé à celui du cache. Si c'est quelqu'un d'autre, la
-    session est effacée avant toute synchronisation ; une boîte déjà présente n'est pas ajoutée
-    deux fois. Sous Windows, la connexion silencieuse par le compte du système ne sert qu'à la
-    première. Les réglages sont communs. Les boîtes non affichées sont relevées au rythme de
-    l'arrière-plan. Un message en cours est enregistré dans sa boîte avant d'en changer.
-41. **Les agents atteignent toutes les boîtes, ou celles que l'utilisateur choisit** (à sa
-    demande ; complète la décision 39). Un seul serveur, un seul jeton ; `[mcp] mailboxes` ou
-    `all_mailboxes` dit quelles boîtes existent pour les agents. Au départ, la première seule :
-    une boîte ajoutée ne s'ouvre pas d'elle-même. Les droits sont communs aux boîtes ouvertes,
-    les dossiers se choisissent dans chacune. Chaque cache numérote ses messages à partir de 1 :
-    les identifiants donnés aux agents contiennent donc le numéro de la boîte, pour qu'une
-    suppression ne touche jamais le message de même numéro d'une autre. Un nouveau message doit
-    nommer sa boîte dès qu'il y en a plusieurs ; une réponse part de celle du message. Retirer
-    une boîte retire aussi son accès, car son numéro peut resservir.
-42. **Invitations : une carte au-dessus du message, et une réponse en deux temps** (à la demande
-    de l'utilisateur, d'après Outlook sur le web). La carte dit quand, où, qui organise, ce qui
-    est en conflit, et la réponse déjà donnée ; elle montre aussi les réponses reçues, avec
-    l'heure proposée, et les annulations.
-    - Un bouton (ou `y`, `t`, `n`) prépare la réponse dans la carte : message, e-mail ou non à
-      l'organisateur, autre heure. « Suivre » s'y ajoute quand le calendrier dit que la réunion
-      s'y prête (`IsFollowableMeeting`). Rien ne part avant « Envoyer la réponse » : c'est la
-      confirmation de la décision 20, sans boîte de dialogue de plus. Le formulaire est dans la
-      carte parce que la web view recouvre tout ce qui flotterait sur le message.
-    - La réponse part tout de suite et ne passe pas par l'outbox, comme un envoi : elle n'est
-      jamais rejouée. Après un échec, Rustlook demande de regarder le calendrier.
-    - Les détails sont lus à part du corps (`GetItem` avec toutes les propriétés, puis
-      `GetCalendarEvent` pour la réunion du calendrier) : s'ils échouent, le message s'ouvre
-      quand même. Le cache les garde. `GetItem` ne donne jamais le lieu, même demandé : seul
-      `GetCalendarEvent` le dit (vu le 2026-12-27 sur de vraies invitations).
-    - Écritures : `RespondToMeetingMessage`, la requête du volet de lecture d'Outlook sur le web,
-      lue dans ses scripts publics le 2026-12-27 (ils n'envoient jamais `AcceptItem`), et
-      `CreateItem` avec `RemoveItem`. Suivre est une réponse `Tentative` avec `Attendance` et
-      `Mode` à 3. Famille `meetings`, dans `PROVEN`
-      depuis le 2026-12-27 **avant son essai**, par choix de l'utilisateur : seule exception à
-      la décision 17.
-    - Le lien pour rejoindre vient de l'expéditeur : seules les pages `https` de Teams, Zoom,
-      Google Meet et Webex ont un bouton.
-    - Les agents ne peuvent pas répondre aux invitations.
-43. **Notifications par GPUI, décidées par le moteur.** GPUI sait déjà afficher une notification
-    du système sur les trois OS : aucune dépendance de plus.
-    - Le moteur dit ce qui est nouveau (`take_arrivals`) : non lu, dans la boîte de réception,
-      reçu après le plus récent message connu (à dix minutes près), et inconnu des autres
-      dossiers. Jamais à la première sync. Gardé à part du rapport de sync : une sync qui échoue
-      après la boîte de réception ne perd rien.
-    - `notifications` vit sans fenêtre et suit toutes les boîtes. Rien quand la boîte de réception
-      concernée est affichée au premier plan ; une seule notification au-delà de trois messages ;
-      retirée une fois le message lu, sauf sous Linux où le protocole ne le permet pas.
-    - Le clic retrouve le message par son identifiant du serveur, car macOS garde les
-      notifications d'une exécution à l'autre et le cache peut redonner ses propres numéros. Un
-      message en cours d'écriture est d'abord enregistré.
-    - Les notifications de GPUI sont muettes : le son est joué par Rustlook (`chime`), et
-      désactivé par défaut parce qu'il ne suit pas le mode Ne pas déranger du système.
-    - macOS n'affiche de notification que pour l'application lancée depuis son paquet, pas par
-      `cargo run`. L'autorisation est demandée au démarrage, sinon la première serait perdue.
-    - Une session expirée est signalée une fois : sans elle, plus aucun message n'arriverait.
-44. **Calendrier : un onglet, et toutes les boîtes ensemble** (à la demande de l'utilisateur).
-    Le courrier montre une boîte à la fois ; un agenda sert à savoir où l'on doit être, quel que
-    soit le compte. Chaque boîte a sa couleur, et se masque d'un clic (`[calendar]
-    hidden_mailboxes`, par numéro ; retirer une boîte libère son numéro).
-    - Lecture seule : aucune écriture nouvelle. On répond depuis l'invitation (décision 42), on
-      crée dans Outlook.
-    - Les événements sont lus par semaine, du lundi, avec `GetCalendarView` sur le calendrier
-      principal, dates demandées en UTC. La semaine en cours et la suivante sont toujours suivies,
-      pour le prochain rendez-vous ; les autres quand elles sont affichées, au plus toutes les
-      cinq minutes sauf `Ctrl+R`.
-    - La lecture vient après la sync du courrier et à part : son échec se dit dans le calendrier
-      et ne retient jamais un message. Le cache (`events`, `event_details`, `event_ranges`) garde
-      ce qui a été lu, et sait distinguer une semaine vide d'une semaine jamais lue.
-    - Les touches du courrier ne font rien tant que le calendrier est affiché : `e` ou `#`
-      agiraient sur un message qu'on ne voit pas.
-    - Jours et heures de travail, premier jour de la semaine et événements refusés suivent les
-      réglages d'Outlook déjà lus par Rustlook.
-    - Les agents n'y ont pas accès.
+38. **Closing the window leaves Rustlook running, as a single instance.** The window is really
+    closed, on the three OS; `AppState` stays, and a new window takes it up again (folder, search,
+    open message). A single mechanism, tested without a screen, rather than hiding the window,
+    which Wayland does not allow. It comes back through the tray icon, a second start or, on macOS,
+    the Dock. Without an icon, or with `[general] close_to_tray = false`, closing quits: nothing
+    may run without a way to find it again. That is why Linux goes through `ksni`, which reports
+    that there is no notification area, and not through `tray-icon`, which keeps quiet about it. A
+    message being written is saved first; if that is impossible, the window (or the pane, with Esc)
+    stays and says so, and closing again discards it. **Single instance**: a lock in the data
+    folder says who runs; the second start asks for the window through a Unix socket or a named
+    pipe, then stops. While the first one is closing, it waits and then takes over. A failure here
+    never keeps the app from starting. The demo is not concerned.
+39. **AI agents: each right is separate and off by default.** The MCP server lives in the app (a
+    single process per browser profile, decision 15), on 127.0.0.1, with a token kept in a file of
+    its own and a check of `Host` and `Origin`. Reading is set folder by folder; saving drafts,
+    sending, moving and deleting each have their permission, read again at each call and bounded by
+    `[mailbox]`. Sending then no longer asks for a confirmation, at the request of the user; in
+    return, an agent only sends the drafts it created since the start and that nobody opened, one
+    by one, without a new try after a failure. Deleting stops at Deleted Items. The window tells of
+    each change. **Written reply (`w`)**: the agent gets text and gives text back. Checked against a
+    fake local API: Claude Code has no tool; Codex has no shell, web or MCP server, but keeps a tool
+    that edits files (held back by its read-only sandbox) and sub-agents. Other agents are not
+    offered, since the same could not be checked. Part of the code comes from rusty-teams (MIT,
+    `crates/rustlook-mcp/LICENSE-rusty-teams`).
+40. **Several mailboxes in one window, one shown at a time** (a choice of the user, rather than a
+    common inbox or an instance per account; Microsoft 365 work accounts only). An `AppState` stays
+    one mailbox; `Mailboxes` holds several, and the window follows the one that is shown. The first
+    mailbox keeps its files in the data folder: no migration, no new sign-in. The others are in
+    `<data>/mailboxes/<n>/` (cache, browser profile, attachments), and these folders are the list,
+    without a copy in `config.toml`. Removing a mailbox first sets a `removed` mark, then erases;
+    what is left goes at the next start. The first one cannot be removed: it is the one that runs
+    the MCP server. **Never mix two mailboxes**: after each connection, the owner is compared with
+    the one of the cache. If it is somebody else, the session is erased before any sync; a mailbox
+    that is already there is not added twice. On Windows, the silent sign-in through the account of
+    the system only serves the first one. The settings are common. The mailboxes that are not shown
+    are checked at the background pace. A message being written is saved in its mailbox before
+    switching to another.
+41. **Agents reach every mailbox, or those the user picks** (at their request; completes
+    decision 39). One server, one token; `[mcp] mailboxes` or `all_mailboxes` says which mailboxes
+    exist for agents. At the start, only the first one: an added mailbox does not open by itself.
+    The rights are common to the open mailboxes, the folders are picked in each. Each cache numbers
+    its messages from 1: the ids given to agents therefore hold the number of the mailbox, so that
+    a deletion never hits the message with the same number in another one. A new message has to name
+    its mailbox as soon as there are several; a reply leaves from the one of the message. Removing
+    a mailbox also removes its access, since its number may be used again.
+42. **Invitations: a card above the message, and an answer in two steps** (at the request of the
+    user, after Outlook on the web). The card says when, where, who organizes, what conflicts, and
+    the answer already given; it also shows the answers received, with the time proposed, and the
+    cancellations.
+    - A button (or `y`, `t`, `n`) prepares the answer in the card: message, email to the organizer
+      or not, another time. "Follow" is added when the calendar says that the meeting allows it
+      (`IsFollowableMeeting`). Nothing leaves before "Send the answer": it is the confirmation of
+      decision 20, without one more dialog. The form is in the card because the web view covers
+      anything that would float over the message.
+    - The answer leaves at once and does not go through the outbox, like a send: it is never
+      replayed. After a failure, Rustlook asks to look at the calendar.
+    - The details are read apart from the body (`GetItem` with every property, then
+      `GetCalendarEvent` for the meeting of the calendar): if they fail, the message still opens.
+      The cache keeps them. `GetItem` never gives the place, even when asked: only
+      `GetCalendarEvent` does (seen on 2026-12-27 on real invitations).
+    - Writes: `RespondToMeetingMessage`, the request of the reading pane of Outlook on the web,
+      read in its public scripts on 2026-12-27 (they never send `AcceptItem`), and `CreateItem`
+      with `RemoveItem`. Following is a `Tentative` answer with `Attendance` and `Mode` set to 3.
+      `meetings` kind, in `PROVEN` since 2026-12-27 **before its trial**, by choice of the user:
+      the only exception to decision 17.
+    - The link to join comes from the sender: only `https` pages of Teams, Zoom, Google Meet and
+      Webex get a button.
+    - Agents cannot answer invitations.
+43. **Notifications through GPUI, decided by the engine.** GPUI already knows how to show a
+    notification of the system on the three OS: no dependency added.
+    - The engine says what is new (`take_arrivals`): unread, in the inbox, received after the
+      latest known message (give or take ten minutes), and unknown to the other folders. Never on
+      the first sync. Kept apart from the sync report: a sync that fails after the inbox loses
+      nothing.
+    - `notifications` lives without a window and follows every mailbox. Nothing when the inbox
+      concerned is shown in front; a single notification beyond three messages; taken back once the
+      message is read, except on Linux where the protocol does not allow it.
+    - The click finds the message by its server id, since macOS keeps notifications from one run to
+      the next and the cache may give its own numbers again. A message being written is saved first.
+    - The notifications of GPUI are silent: the sound is played by Rustlook (`chime`), and off by
+      default because it does not follow the Do not disturb mode of the system.
+    - macOS only shows notifications for the app started from its bundle, not by `cargo run`. The
+      permission is asked for at the start, otherwise the first one would be lost.
+    - An expired session is reported once: without it, no message would arrive any more.
+44. **Calendar: a tab, and every mailbox together** (at the request of the user). The mail shows one
+    mailbox at a time; an agenda is for knowing where one has to be, whatever the account. Each
+    mailbox has its color, and hides on a click (`[calendar] hidden_mailboxes`, by number; removing
+    a mailbox frees its number).
+    - Read-only: no new write. Invitations are answered from the invitation (decision 42), events
+      are created in Outlook.
+    - Events are read by week, from Monday, with `GetCalendarView` on the main calendar, dates
+      asked for in UTC. The current week and the next one are always followed, for the next event;
+      the others when they are shown, at most every five minutes except with `Ctrl+R`.
+    - The reading comes after the sync of the mail and apart from it: its failure is told in the
+      calendar and never holds a message back. The cache (`events`, `event_details`,
+      `event_ranges`) keeps what was read, and can tell an empty week from a week never read.
+    - The keys of the mail do nothing while the calendar is shown: `e` or `#` would act on a message
+      nobody sees.
+    - Working days and hours, first day of the week and declined events follow the settings of
+      Outlook that Rustlook already reads.
+    - Agents have no access to it.
 
-## Problèmes ouverts
+## Open problems
 
-- **Windows sans « Rester connecté » ni compte Windows d'entreprise** : avec WebView2,
-  la connexion est redemandée à chaque démarrage (décision 18). Le README le dit et donne
-  le réglage qui l'évite.
-- **Fichiers d'un transfert** : ils suivent le message, mais Rustlook ne sait pas en retirer
-  un (`DeleteAttachment` reste à écrire et à prouver).
-- **Écriture des réponses automatiques à essayer** avec `rustlook-dev write-check
-  --automatic-replies` et l'accord du propriétaire de la boîte. L'essai refuse de démarrer tant
-  qu'elles sont activées.
-  Ensuite seulement, `replies` passe à `true` dans `PROVEN`.
-- **Réponses aux invitations à essayer** avec `rustlook-dev write-check --meetings` et l'accord
-  du propriétaire de la boîte. On ne peut pas répondre à sa propre invitation : un autre compte
-  doit d'abord en envoyer, avec pour objet « Rustlook write check » suivi de `accept`,
-  `tentative`, `follow`, `decline`, `propose`, `silent` ou `remove` (cette dernière ensuite annulée).
-  L'essai dit ce qui n'a pas été essayé. `write-check --clean --moves` supprime aussi ces
-  invitations : ne pas le lancer avant l'essai. Les réponses sont déjà permises dans
-  l'application (décision 42) : si un cas échoue, le corriger ou remettre `meetings` à `false`
-  dans `PROVEN`. Un premier lancement, le 2026-12-27, n'a trouvé aucune invitation à essayer.
-- **Calendrier à essayer avec deux vrais comptes.** Avec une vraie boîte, il marche
-  (essayé par le propriétaire). La fixture `get-calendar-view.json` reste écrite à la main.
-- **Une réunion suivie, relue** : aucune n'a encore été vue. Si le serveur ne rend ni
-  `Attendance` ni `ResponseMode`, la carte dira « provisoire » à la prochaine ouverture.
-- **Marques et déplacements prouvés sur un brouillon de l'outil**, et la suppression sur
-  des messages reçus et envoyés : les mêmes requêtes servent aux autres messages, mais
-  l'usage réel dans l'application reste à observer.
-- **Web view à vérifier à l'œil.** Les captures du pilote GPUI ne la montrent pas : son
-  contenu est vérifié par `rustlook-dev render-page` dans un navigateur, sa position par les
-  journaux. Reste à confirmer par l'utilisateur dans l'application, en particulier le
-  clavier après un clic dans un message.
-- **Brouillon écrit ailleurs** : rouvert comme texte brut (mise en forme perdue), et ses
-  pièces jointes ne sont pas reprises.
-- **Outlook Web redirige vers `outlook.cloud.microsoft`.** Les trois hôtes
-  (`outlook.office.com`, `outlook.office365.com`, `outlook.cloud.microsoft`) sont acceptés et
-  les appels utilisent des chemins relatifs à l'origine de la page.
-- **Tests réels sur Windows et Linux.** Le développement se fait sur macOS. La CI lance le
-  vrai moteur de chaque OS sur une page locale (`engine-check`) ; ce qui demande une vraie
-  session se vérifie à la main sur Windows et Linux, comme le 2026-12-17, à chaque nouvelle
-  écriture.
-- **Mise à jour jamais jouée de bout en bout.** Les versions la contiennent depuis v0.3.0 :
-  l'essai est possible, d'une version publiée à la suivante. Le remplacement est testé sur des
-  fichiers temporaires (avec `ditto` et `codesign` sur macOS). Restent à essayer à la main sur chaque OS : une vraie mise à jour, le
-  redémarrage, et le `.deb` par `pkexec`, qui n'a été lancé nulle part.
-- **Plusieurs boîtes à essayer avec deux vrais comptes** : ajout, passage de l'une à l'autre,
-  redémarrage, retrait, et sous Windows la connexion du second compte. Les tests n'utilisent que
-  des boîtes inventées. Chaque boîte a son navigateur (environ 230 Mo mesurés pour une sur macOS).
-  `o` ouvre Outlook dans le navigateur de l'utilisateur, sans choisir le compte.
-- **Toolchains anciennes sur macOS récent.** Sur la machine de développement, Rust 1.96 et
-  antérieur ne chargent plus les proc-macros (éditeur de liens du système trop récent).
-  D'où la toolchain épinglée.
+- **Windows without "Stay signed in" nor a Windows work account**: with WebView2, the sign-in is
+  asked for again at each start (decision 18). The README says so and gives the setting that avoids
+  it.
+- **Files of a forward**: they go along with the message, but Rustlook cannot take one out
+  (`DeleteAttachment` is still to be written and proven).
+- **Writing the automatic replies is to be tried** with `rustlook-dev write-check
+  --automatic-replies` and the consent of the owner of the mailbox. The trial refuses to start
+  while they are on. Only then does `replies` become `true` in `PROVEN`.
+- **Answers to invitations are to be tried** with `rustlook-dev write-check --meetings` and the
+  consent of the owner of the mailbox. One cannot answer one's own invitation: another account has
+  to send some first, with the subject "Rustlook write check" followed by `accept`, `tentative`,
+  `follow`, `decline`, `propose`, `silent` or `remove` (the last one then cancelled). The trial says
+  what was not tried. `write-check --clean --moves` also deletes these invitations: do not run it
+  before the trial. The answers are already allowed in the app (decision 42): if a case fails, fix
+  it or put `meetings` back to `false` in `PROVEN`. A first run, on 2026-12-27, found no invitation
+  to try.
+- **Calendar to be tried with two real accounts.** With one real mailbox, it works (tried by the
+  owner). The `get-calendar-view.json` fixture is still written by hand.
+- **A followed meeting, read again**: none was seen yet. If the server gives neither `Attendance`
+  nor `ResponseMode`, the card will say "tentative" the next time it opens.
+- **Marks and moves proven on a draft of the tool**, and deletion on received and sent messages:
+  the same requests serve the other messages, but real use in the app is still to be observed.
+- **Web view to be checked by eye.** The screenshots of the GPUI driver do not show it: its content
+  is checked by `rustlook-dev render-page` in a browser, its position by the logs. Still to be
+  confirmed by the user in the app, in particular the keyboard after a click in a message.
+- **Draft written elsewhere**: reopened as plain text (formatting lost), and its attachments are not
+  taken over.
+- **Outlook Web redirects to `outlook.cloud.microsoft`.** The three hosts (`outlook.office.com`,
+  `outlook.office365.com`, `outlook.cloud.microsoft`) are accepted and the calls use paths relative
+  to the origin of the page.
+- **Real tests on Windows and Linux.** Development happens on macOS. The CI starts the real engine
+  of each OS on a local page (`engine-check`); what needs a real session is checked by hand on
+  Windows and Linux, as on 2026-12-17, at each new write.
+- **Update never played from end to end.** The versions have had it since v0.3.0: the trial is
+  possible, from one published version to the next. The replacement is tested on temporary files
+  (with `ditto` and `codesign` on macOS). Still to be tried by hand on each OS: a real update, the
+  restart, and the `.deb` through `pkexec`, which was not run anywhere.
+- **Several mailboxes to be tried with two real accounts**: adding, going from one to the other,
+  restarting, removing, and on Windows the sign-in of the second account. The tests only use
+  invented mailboxes. Each mailbox has its browser (about 230 MB measured for one on macOS). `o`
+  opens Outlook in the browser of the user, without choosing the account.
+- **Old toolchains on recent macOS.** On the development machine, Rust 1.96 and earlier no longer
+  load proc-macros (the linker of the system is too recent). Hence the pinned toolchain.
+- **Tray icon to be tried by hand** on the three OS: the tests cover closing, the return of the
+  window and the hand-over between two starts, not the icon itself nor bringing the window to the
+  front.
 
-- **Icône système à essayer à la main** sur les trois OS : les tests couvrent la fermeture,
-  le retour de la fenêtre et le passage de relais entre deux lancements, pas l'icône
-  elle-même ni la mise au premier plan.
+## Next step
 
-## Prochaine étape
+What depends on the user:
 
-Ce qui dépend de l'utilisateur :
+1. Pass on the details of the Windows and Linux trials, to note them here.
+2. Use the app on their mailbox (macOS) and report what is wrong: how mail looks, actions, writing,
+   one-click setup of the AI clients.
 
-1. Transmettre le détail des essais Windows et Linux, pour le noter ici.
-2. Utiliser l'application sur sa boîte (macOS) et signaler ce qui ne va pas : affichage
-   des mails, actions, rédaction, configuration en un clic des clients IA.
+Without waiting:
 
-Sans attendre :
-
-3. La suite est dans [ROADMAP.md](ROADMAP.md), section « Next » : démarrage avec la
-   session, puis temps réel (M6). Le calendrier (M7) reste à essayer avec deux vrais comptes. Une
-   release se publie en montant la version de `Cargo.toml`, puis en fusionnant `develop` dans
-   `release`.
+3. What follows is in [ROADMAP.md](ROADMAP.md), section "Next": start at login, then real time
+   (M6). The calendar (M7) is still to be tried with two real accounts. A release is published by
+   raising the version of `Cargo.toml`, then merging `develop` into `release`.
