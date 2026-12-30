@@ -154,7 +154,7 @@ teste et vérifie les moteurs sur les trois OS à chaque commit.
     marché, en nombres seulement, sans rien modifier ; `--no-sign-in` renonce au lieu
     d'ouvrir la fenêtre de connexion.
 - CI GitHub Actions : format, clippy, build, tests et `engine-check`. Matrice Linux, Windows
-  et macOS à chaque push et sur chaque PR (dépôt public : runners gratuits). Release
+  et macOS à chaque push et sur chaque PR, sauf pour la documentation seule (dépôt public : runners gratuits). Release
   construite et publiée quand une nouvelle version de `Cargo.toml` arrive sur `main`. Circuit : branche → PR vers `develop` → PR de `develop` vers `main`.
 
 ## Décisions
