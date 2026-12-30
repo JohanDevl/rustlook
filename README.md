@@ -133,19 +133,19 @@ Rustlook the first time: allow it in System Settings > Privacy & Security, **Ope
 the read and write checks that try Rustlook on a new machine.
 
 A release is made by raising the version of `Cargo.toml` (`[workspace.package]`, then
-`cargo check` to update `Cargo.lock`) on `develop`, and merging `develop` into `main`. On
-every push to `main`, `.github/workflows/release.yml` reads that version: if the tag
+`cargo check` to update `Cargo.lock`) on `develop`, and merging `develop` into `release`. On
+every push to `release`, `.github/workflows/release.yml` reads that version: if the tag
 `v<version>` does not exist yet, it builds and packages for the three OS
 (`scripts/package/`), creates the tag on that commit and publishes the release. A version
-with a suffix (`0.3.0-rc.1`) gives a pre-release. A pull request to `main` that does not change
+with a suffix (`0.3.0-rc.1`) gives a pre-release. A pull request to `release` that does not change
 the version, or that takes one already released, cannot be merged.
 [Signing the macOS packages](packaging/macos/SIGNING.md) says how to have them signed by Apple.
 
 Every push to `develop` builds the same files as a **nightly**, to try what comes next before it
 is released: a [pre-release](https://github.com/JohanDevl/rustlook/releases) named
 `nightly-<date>-<time>` (UTC), with files such as `rustlook-nightly-20261226-1530-macos-arm64.dmg`.
-A new push cancels the nightly still being built. A push that only changes documentation builds
-nothing.
+A new push cancels the nightly still being built. A push that only changes documentation or the CI
+gives no nightly.
 A nightly uses the same settings and mail cache as the release. If it moved the cache to a newer
 schema, the release refuses to open it afterwards: start the nightly with `RUSTLOOK_HOME` set to a
 folder of its own to keep the two apart.
@@ -478,8 +478,8 @@ Dependencies point one way: `ui -> mcp -> core -> (bridge, store)`.
 
 ## Contributing
 
-`develop` is the default branch. Every pull request targets `develop`; `main` only receives
-pull requests from `develop`, and releases are tagged on `main`. A merge into `main` needs CI
+`develop` is the default branch. Every pull request targets `develop`; `release` only receives
+pull requests from `develop`, and releases are tagged on it. A merge into `release` needs CI
 to pass on Linux, Windows and macOS.
 
 An issue stays open until its fix is released. GitHub closes an issue as soon as `Fixes #12`

@@ -3,7 +3,7 @@
 `release.yml` signs and notarizes the macOS files as soon as five secrets are set in the
 repository. There is nothing to change in the code.
 
-| Secrets | Releases (`main`) and nightlies (`develop`) |
+| Secrets | Releases (`release`) and nightlies (`develop`) |
 |---|---|
 | None | Built and published, not signed by Apple |
 | All five | Signed and notarized |
@@ -57,9 +57,9 @@ Then delete both files from the disk. Never commit them.
 
 ## 5. Check the first signed build
 
-The next push to `develop` that changes more than documentation publishes a signed nightly. Its
-notes say that it is signed and notarized. Download the `.dmg` with a browser, drag Rustlook to
-Applications, then:
+The next push to `develop` that changes more than documentation or the CI publishes a signed
+nightly. Its notes say that it is signed and notarized. Download the `.dmg` with a browser, drag
+Rustlook to Applications, then:
 
 ```sh
 spctl --assess --type execute --verbose /Applications/Rustlook.app
@@ -68,7 +68,7 @@ xcrun stapler validate /Applications/Rustlook.app
 
 The first one must answer `accepted` and `source=Notarized Developer ID`. Signed builds run under
 the hardened runtime of macOS, which the ad hoc ones do not: also try the Microsoft sign-in (with a
-passkey if you use one), reading a message, and a notification, before releasing from `main`.
+passkey if you use one), reading a message, and a notification, before merging into `release`.
 
 ## Later
 
