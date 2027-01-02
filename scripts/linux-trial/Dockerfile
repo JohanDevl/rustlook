@@ -1,6 +1,6 @@
 # A Linux desktop in a container, to try Rustlook on a real Microsoft 365 session from a
 # machine that is not running Linux. See scripts/linux-trial/run.sh.
-FROM rust:1.100-trixie
+FROM rust:1.101-trixie
 
 RUN apt-get update && apt-get install --no-install-recommends -y \
         chromium fonts-dejavu fonts-noto-color-emoji \
@@ -24,7 +24,7 @@ COPY desktop.sh /usr/local/bin/desktop.sh
 RUN chmod +x /usr/local/bin/desktop.sh
 
 # Every Rustlook folder (cache, browser profile with the session, settings) in the volume.
-ENV DISPLAY=:1 CARGO_TARGET_DIR=/target RUSTUP_TOOLCHAIN=1.100 RUSTLOOK_HOME=/home/trial/rustlook
+ENV DISPLAY=:1 CARGO_TARGET_DIR=/target RUSTUP_TOOLCHAIN=1.101 RUSTLOOK_HOME=/home/trial/rustlook
 USER trial
 WORKDIR /src
 CMD ["/usr/local/bin/desktop.sh"]
