@@ -161,22 +161,6 @@ impl Row {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_line_of_the_list_is_one_line_whatever_the_message_says() {
-        assert_eq!(
-            one_line("Bonjour,\r\n\r\nChers collaborateurs,\n\tvoici"),
-            "Bonjour, Chers collaborateurs, voici"
-        );
-        assert_eq!(one_line("  Ho Ho Ho !  \n"), "Ho Ho Ho !");
-        assert_eq!(one_line("RE:\u{a0}Plan"), "RE: Plan");
-        assert_eq!(one_line(""), "");
-    }
-}
-
 /// What a search adds to the lines of the list.
 struct Found<'a> {
     terms: Vec<&'a str>,
@@ -3049,5 +3033,21 @@ impl Render for Workspace {
             view.borrow_mut().place(None);
         }
         tree
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_line_of_the_list_is_one_line_whatever_the_message_says() {
+        assert_eq!(
+            one_line("Bonjour,\r\n\r\nChers collaborateurs,\n\tvoici"),
+            "Bonjour, Chers collaborateurs, voici"
+        );
+        assert_eq!(one_line("  Ho Ho Ho !  \n"), "Ho Ho Ho !");
+        assert_eq!(one_line("RE:\u{a0}Plan"), "RE: Plan");
+        assert_eq!(one_line(""), "");
     }
 }

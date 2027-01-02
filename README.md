@@ -12,7 +12,7 @@
   <a href="https://github.com/JohanDevl/rustlook/actions/workflows/ci.yml?query=branch%3Adevelop"><img src="https://img.shields.io/github/actions/workflow/status/JohanDevl/rustlook/ci.yml?branch=develop&amp;label=CI" alt="State of the CI on develop"></a>
   <a href="https://github.com/JohanDevl/rustlook/actions/workflows/audit.yml"><img src="https://img.shields.io/github/actions/workflow/status/JohanDevl/rustlook/audit.yml?branch=develop&amp;label=audit" alt="State of the RustSec audit of the dependencies"></a>
   <a href="#download"><img src="https://img.shields.io/badge/platforms-Windows%20%7C%20Linux%20%7C%20macOS-4c566a" alt="Platforms: Windows, Linux and macOS"></a>
-  <a href="#build-from-source"><img src="https://img.shields.io/badge/Rust-1.100%2B-4c566a?logo=rust" alt="Rust 1.100 or newer"></a>
+  <a href="#build-from-source"><img src="https://img.shields.io/badge/Rust-1.101%2B-4c566a?logo=rust" alt="Rust 1.101 or newer"></a>
   <a href="#license"><img src="https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-4c566a" alt="License: MIT or Apache 2.0"></a>
 </p>
 
@@ -443,7 +443,7 @@ run. The text goes to the provider of the agent, with your own account there.
 
 ## Build from source
 
-Rust 1.100 or newer (MSRV). The toolchain is pinned in `rust-toolchain.toml`, so `rustup`
+Rust 1.101 or newer (MSRV). The toolchain is pinned in `rust-toolchain.toml`, so `rustup`
 installs the right one by itself.
 
 ```bash

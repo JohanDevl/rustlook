@@ -198,7 +198,7 @@ mod linux {
         fn entry(text: Text, request: Request) -> MenuItem<Item> {
             StandardItem {
                 label: t(text).to_owned(),
-                activate: Box::new(move |item: &mut Item| _ = item.requests.send(request)),
+                activate: Box::new(move |item: &mut Item, _| _ = item.requests.send(request)),
                 ..StandardItem::default()
             }
             .into()
@@ -233,7 +233,7 @@ mod linux {
             }
         }
 
-        fn activate(&mut self, _: i32, _: i32) {
+        fn activate(&mut self, _: i32, _: i32, _: Option<String>) {
             _ = self.requests.send(Request::Show);
         }
 

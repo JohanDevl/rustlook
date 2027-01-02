@@ -181,8 +181,8 @@ notes, which are not versioned.
 2. **UI stack: `gpui-kit` 1.x**, a single dependency that brings GPUI 0.3 (official crate),
    `gpui-base` and `gpui-component` (virtualized list, resizable panes, input fields). It is also
    the stack of rusty-teams.
-3. **Pinned toolchain: Rust 1.100.1** in `rust-toolchain.toml`, the same locally and in CI. The
-   announced MSRV is 1.100, the only version tested.
+3. **Pinned toolchain: Rust 1.101.0** in `rust-toolchain.toml`, the same locally and in CI. The
+   announced MSRV is 1.101, the only version tested.
 4. **Redaction in two layers**: `rustlook_bridge::redact` for any text that leaves the bridge
    (errors, discovery log) and a `tracing` writer in `rustlook-core` that filters each log line.
 5. **Storage: `rusqlite` with embedded SQLite**, WAL, one SQL migration per version of the schema.
