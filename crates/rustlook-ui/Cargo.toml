@@ -50,7 +50,7 @@ block2 = "0.6"
 
 # The sound of new mail.
 [target.'cfg(windows)'.dependencies]
-windows = { version = "0.62", features = ["Win32_Foundation", "Win32_Media_Audio"] }
+windows = { version = "0.101", features = ["Win32_Foundation", "Win32_Media_Audio"] }
 
 # The logo as the icon of `rustlook.exe`, which the window and the taskbar show.
 [target.'cfg(windows)'.build-dependencies]
